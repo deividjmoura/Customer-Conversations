@@ -158,6 +158,7 @@ function startHttpServer() {
         ingestionSucceeded: metrics.ingestionSucceeded,
         ingestionFailed: metrics.ingestionFailed,
         lastConnectedAt: metrics.lastConnectedAt,
+        lastCloseCode,
       });
     }
     if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized" });
@@ -325,7 +326,9 @@ async function connect() {
       ...(waVersion ? { version: waVersion } : {}),
       auth: state,
       logger,
-      browser: Browsers.ubuntu("Customer Conversations"),
+      // Prefer a standard Chrome fingerprint on Ubuntu. Custom names have
+      // historically caused pairing friction on some accounts.
+      browser: Browsers.ubuntu("Chrome"),
       connectTimeoutMs: 60_000,
       keepAliveIntervalMs: 30_000,
       syncFullHistory: false,
@@ -390,9 +393,10 @@ async function connect() {
         console.error("WhatsApp connection closed:", status ?? "unknown");
 
         // Pairing may persist partial creds.me before the user enters the code.
-        // Reset only an unregistered session on 401/408; never erase a registered one.
+        // Also reset on 516 (common on some Business accounts right after pair-success).
+        // Never erase a registered session automatically.
         if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode: status })) {
-          console.warn("Unregistered WhatsApp pairing state expired; resetting auth data.");
+          console.warn("Unregistered WhatsApp pairing state expired or rejected; resetting auth data.", { statusCode: status });
           await resetUnregisteredAuthAndReconnect();
           return;
         }
