@@ -38,7 +38,7 @@ begin
   if p_connection_id is null
      or p_external_message_id is null
      or length(p_external_message_id) not between 1 and 200
-     or p_direction is null or p_direction not in ('inbound', 'outbound')
+     or p_direction is distinct from 'inbound'
      or p_message_type is null or p_message_type not in ('text', 'image', 'audio', 'video', 'document')
      or p_customer_phone is null
      or p_customer_phone !~ '^\+[1-9][0-9]{7,14}$'
@@ -86,13 +86,13 @@ begin
     media_size_bytes, status, sender_name, sent_at
   )
   values (
-    v_org_id, v_conversation_id, p_external_message_id, p_direction,
+    v_org_id, v_conversation_id, p_external_message_id, 'inbound',
     p_message_type, nullif(left(coalesce(p_content, ''), 65536), ''),
     nullif(left(coalesce(p_media_mime_type, ''), 160), ''),
     nullif(left(coalesce(p_media_filename, ''), 255), ''),
     case when p_media_size_bytes between 0 and 104857600
       then p_media_size_bytes else null end,
-    case when p_direction = 'outbound' then 'sent'::public.message_status else null end,
+    null,
     nullif(left(coalesce(p_sender_name, ''), 120), ''),
     p_sent_at
   )
@@ -110,7 +110,7 @@ begin
 
   update public.conversations
   set last_message_at = greatest(coalesce(last_message_at, p_sent_at), p_sent_at),
-      unread_count = unread_count + case when p_direction = 'inbound' then 1 else 0 end,
+      unread_count = unread_count + 1,
       updated_at = now()
   where id = v_conversation_id
     and organization_id = v_org_id;
@@ -156,6 +156,46 @@ $$;
 revoke all on function public.set_baileys_connection_status(uuid, text)
   from public, anon, authenticated;
 grant execute on function public.set_baileys_connection_status(uuid, text)
+  to service_role;
+
+-- Expose only the configured phone for server-side identity verification.
+create or replace function public.get_baileys_connection_identity(
+  p_connection_id uuid
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_phone_number text;
+begin
+  if coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+  if p_connection_id is null then
+    raise exception 'invalid_connection' using errcode = '22023';
+  end if;
+
+  select wc.phone_number
+    into v_phone_number
+  from public.whatsapp_connections wc
+  join public.sellers s
+    on s.id = wc.seller_id
+   and s.organization_id = wc.organization_id
+  where wc.id = p_connection_id;
+
+  if v_phone_number is null then
+    raise exception 'connection_not_found_or_invalid' using errcode = 'P0002';
+  end if;
+
+  return v_phone_number;
+end;
+$;
+
+revoke all on function public.get_baileys_connection_identity(uuid)
+  from public, anon, authenticated;
+grant execute on function public.get_baileys_connection_identity(uuid)
   to service_role;
 
 notify pgrst, 'reload schema';
