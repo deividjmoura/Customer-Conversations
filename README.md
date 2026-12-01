@@ -106,6 +106,8 @@ Estrutura em `supabase/migrations/`:
 | `0006_security_hardening_readonly.sql` | Isolamento por tenant, mensagens somente leitura e auditoria com escopo de organização. |
 | `0007_profile_least_privilege.sql` | Permite atualizar somente o nome de exibição do próprio perfil. |
 | `0008_readonly_client_privileges.sql` | Remove privilégios de cliente anônimo e bloqueia mutações diretas por clientes autenticados. |
+| `0009_private_rls_helpers_readonly.sql` | Move o helper de tenant para schema interno e remove políticas de escrita obsoletas. |
+| `0010_index_remaining_foreign_keys.sql` | Adiciona índices às chaves estrangeiras restantes. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)** e **[SECURITY.md](./SECURITY.md)**.
 
@@ -123,8 +125,8 @@ simulado nesta etapa. Veja as pendências no final do
 - RLS habilitado em todas as tabelas e view com `security_invoker = true`.
 - Clientes anônimos sem privilégios nas tabelas do schema `public`.
 - Clientes autenticados com leitura apenas; exceções pontuais são descritas em [SECURITY.md](./SECURITY.md).
+- Helper de tenant isolado no schema `private`; auditoria exposta somente pela RPC validada.
 - Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
-- Acessos administrativos às conversas registrados em auditoria.
 
 ## Escopo da etapa
 
