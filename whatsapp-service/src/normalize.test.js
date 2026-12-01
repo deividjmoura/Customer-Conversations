@@ -25,13 +25,12 @@ test("aceita JID de telefone quando o alias alternativo é LID", () => {
   assert.equal(event.customer_phone, "+5511999999999");
 });
 
-test("normaliza mensagem enviada pela conta conectada sem criar envio", () => {
+test("descarta mensagens enviadas pela própria conta", () => {
   const event = normalizeBaileysMessage({
     ...base,
     key: { ...base.key, fromMe: true },
   });
-  assert.equal(event.direction, "outbound");
-  assert.equal(event.customer_name, null);
+  assert.equal(event, null);
 });
 
 test("ignora grupos, status, broadcast e identificadores LID", () => {
