@@ -107,7 +107,7 @@ Estrutura em `supabase/migrations/`:
 | `0007_profile_least_privilege.sql` | Permite atualizar somente o nome de exibição do próprio perfil. |
 | `0008_readonly_client_privileges.sql` | Remove privilégios de cliente anônimo e bloqueia mutações diretas por clientes autenticados. |
 | `0009_private_rls_helpers_readonly.sql` | Move o helper de tenant para schema interno e remove políticas de escrita obsoletas. |
-| `0010_index_remaining_foreign_keys.sql` | Adiciona índices às chaves estrangeiras restantes. |
+| `0010_index_remaining_foreign_keys.sql` | Adiciona índices às chaves estrangeiras restantes. |\n| `0011_baileys_ingestion.sql` | RPCs privadas de ingestão Baileys, idempotência e isolamento por organização. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)** e **[SECURITY.md](./SECURITY.md)**.
 

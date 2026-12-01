@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { normalizeBaileysMessage } from "./normalize.js";
+
+const base = {
+  key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
+  messageTimestamp: 1796122800,
+  pushName: "Cliente",
+  message: { conversation: "Olá" },
+};
+
+test("normaliza mensagem direta recebida", () => {
+  const event = normalizeBaileysMessage(base);
+  assert.equal(event.direction, "inbound");
+  assert.equal(event.customer_phone, "+5511999999999");
+  assert.equal(event.content, "Olá");
+  assert.equal(event.message_type, "text");
+});
+
+test("normaliza mensagem enviada pela conta conectada sem criar envio", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, fromMe: true },
+  });
+  assert.equal(event.direction, "outbound");
+  assert.equal(event.customer_name, null);
+});
+
+test("ignora grupos, status, broadcast e identificadores LID", () => {
+  for (const remoteJid of [
+    "123@g.us",
+    "status@broadcast",
+    "123@broadcast",
+    "abc@lid",
+  ]) {
+    assert.equal(normalizeBaileysMessage({
+      ...base, key: { ...base.key, remoteJid },
+    }), null);
+  }
+});
+
+test("ignora mensagens sem ID, timestamp ou conteúdo suportado", () => {
+  assert.equal(normalizeBaileysMessage({ ...base, key: { ...base.key, id: "" } }), null);
+  assert.equal(normalizeBaileysMessage({ ...base, messageTimestamp: undefined }), null);
+  assert.equal(normalizeBaileysMessage({ ...base, message: { protocolMessage: {} } }), null);
+});
+
+test("extrai legenda e metadados de mídia sem baixar arquivos", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    message: { imageMessage: { caption: "Foto", mimetype: "image/jpeg", fileLength: 1234 } },
+  });
+  assert.equal(event.message_type, "image");
+  assert.equal(event.content, "Foto");
+  assert.equal(event.media_size_bytes, 1234);
+});

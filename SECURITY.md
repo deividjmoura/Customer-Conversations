@@ -4,7 +4,7 @@
 
 O Customer Conversations é um visualizador administrativo de conversas.
 O navegador não deve gravar mensagens, conversas ou cadastros de clientes.
-A ingestão futura deverá ocorrer por um serviço confiável, fora do cliente.
+A ingestão ocorre por um serviço Baileys independente, fora do cliente web, usando RPCs restritas ao papel `service_role`.
 
 ## Fronteiras de segurança
 

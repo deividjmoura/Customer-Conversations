@@ -1,13 +1,6 @@
-// =====================================================================
-// Camada de integração WhatsApp — CONTRATO APENAS.
-//
-// `WhatsAppConnector` é a interface que qualquer conector externo
-// (Baileys, WPPConnect, Cloud API) deverá implementar no futuro.
-// A aplicação consome apenas estes métodos, jamais a biblioteca
-// subjacente — isso mantém o frontend e o banco desacoplados.
-//
-// Nenhuma implementação concreta é fornecida nesta etapa.
-// =====================================================================
+// Contrato de domínio para eventos de WhatsApp normalizados.
+// A implementação Baileys roda como serviço independente em whatsapp-service/;
+// o Next.js não importa nem mantém sockets WhatsApp.
 
 import type { NormalizedInboundEvent } from "./types";
 
@@ -27,22 +20,9 @@ export interface PersistedMessage {
 }
 
 export interface WhatsAppConnector {
-  /** Identificador do provedor. */
-  readonly provider: string;
-
-  /**
-   * Recebe um evento normalizado e o persiste (criando cliente,
-   * conversa e mensagem conforme necessário). A implementação
-   * concreta será adicionada na fase de integração real.
-   */
+  readonly provider: "baileys";
   handleInbound(event: NormalizedInboundEvent): Promise<PersistedMessage>;
 }
 
-// Ponto de extensão documentado para o futuro conector:
-//   export class BaileysConnector implements WhatsAppConnector { ... }
-//   export class WppConnectConnector implements WhatsAppConnector { ... }
-//   export class CloudApiConnector implements WhatsAppConnector { ... }
-
 export const WHATSAPP_INTEGRATION_NOTE =
-  "A integração real com o WhatsApp será implementada em etapa futura. " +
-  "Nenhum conector está ativo e nenhuma conexão é simulada.";
+  "A conexão é mantida pelo serviço Baileys independente; a aplicação web apenas consulta os dados persistidos.";

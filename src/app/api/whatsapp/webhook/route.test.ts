@@ -11,7 +11,7 @@ function jsonRequest(body: unknown): NextRequest {
 }
 
 describe("POST /api/whatsapp/webhook", () => {
-  it("falha fechado mesmo com um evento válido enquanto não há assinatura", async () => {
+  it("permanece desativado e não aceita eventos externos", async () => {
     const res = await POST(
       jsonRequest({
         provider: "baileys",
@@ -30,7 +30,7 @@ describe("POST /api/whatsapp/webhook", () => {
     expect(body.persisted).toBe(false);
   });
 
-  it("não tenta interpretar payloads inválidos enquanto o endpoint está desativado", async () => {
+  it("mantém a rota externa desativada sem interpretar payloads", async () => {
     const req = new Request("http://localhost/api/whatsapp/webhook", {
       method: "POST",
       headers: { "content-type": "application/json" },
