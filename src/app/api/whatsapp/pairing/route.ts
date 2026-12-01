@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   let accountType: "personal" | "business";
   try {
     const body = await request.json();
-    phone = String(body.phone || "").replace(/\D/g, "");
+    const rawPhone = String(body.phone || "").trim();\n    const digits = rawPhone.replace(/\D/g, "");\n    // A leading + means the user supplied an international country code.\n    // Without +, 10/11 digits are treated as a Brazilian local number.\n    phone = rawPhone.startsWith("+")\n      ? digits\n      : digits.length === 10 || digits.length === 11\n        ? `55${digits}`\n        : digits;
     accountType = body.accountType === "personal" ? "personal" : "business";
   } catch {
     return NextResponse.json({ error: "Informe o número do WhatsApp." }, { status: 400 });
