@@ -9,8 +9,6 @@ Documentação relacionada:
 - [SECURITY.md](./SECURITY.md) — controles e matriz de permissões
 - [DEPLOY.md](./DEPLOY.md) — publicação na Vercel
 
----
-
 ## 0. Requisitos
 
 - Node.js `>= 18.18.0`
@@ -73,6 +71,8 @@ No SQL Editor do Supabase, aplique, um por vez e na ordem:
 5. `0006_security_hardening_readonly.sql`
 6. `0007_profile_least_privilege.sql`
 7. `0008_readonly_client_privileges.sql`
+8. `0009_private_rls_helpers_readonly.sql`
+9. `0010_index_remaining_foreign_keys.sql`
 
 **Não aplique `0003_seed_demo.sql` em um ambiente que receberá
 conversas reais.** Ela contém dados fictícios e é destinada apenas a
@@ -103,6 +103,7 @@ Confirme que:
 - Só `profiles.full_name` pode ser atualizado pelo próprio usuário.
 - `profiles.role` e `profiles.organization_id` não podem ser alterados
   pelo cliente.
+- O helper de tenant está no schema interno `private`.
 - A view `conversation_summaries` usa `security_invoker = true`.
 
 Veja os comandos e resultados esperados em [SECURITY.md](./SECURITY.md).
