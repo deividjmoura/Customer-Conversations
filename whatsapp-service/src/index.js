@@ -24,6 +24,7 @@ let pairingTimer = null;
 let stopping = false;
 let activeSocket = null;
 let identityRejected = false;
+let sessionRegistered = false;
 
 function sendJson(response, status, payload) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -51,8 +52,8 @@ function startHttpServer() {
     if (request.method === "GET" && path === "/status") {
       return sendJson(response, 200, {
         connected: Boolean(activeSocket?.user),
-        registered: Boolean(activeSocket?.authState?.creds?.registered),
-        ready: Boolean(activeSocket && !activeSocket.user),
+        registered: sessionRegistered,
+        ready: Boolean(activeSocket && !sessionRegistered),
       });
     }
     if (request.method === "POST" && path === "/pairing") {
@@ -65,7 +66,7 @@ function startHttpServer() {
         if (!activeSocket || !activeSocket.requestPairingCode) {
           return sendJson(response, 503, { error: "O serviço WhatsApp ainda está iniciando. Tente novamente em alguns segundos." });
         }
-        if (activeSocket.authState?.creds?.registered) {
+        if (sessionRegistered) {
           return sendJson(response, 409, { error: "Este serviço já possui uma sessão WhatsApp conectada." });
         }
         const configuredPhone = await supabase.getConfiguredPhone();
@@ -89,6 +90,7 @@ function startHttpServer() {
 async function connect() {
   if (stopping) return;
   const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+  sessionRegistered = Boolean(state.creds.registered);
   const socket = makeWASocket({
     auth: state,
     logger,
@@ -101,7 +103,10 @@ async function connect() {
     emitOwnEvents: true,
   });
   activeSocket = socket;
-  socket.ev.on("creds.update", saveCreds);
+  socket.ev.on("creds.update", async () => {
+    sessionRegistered = Boolean(state.creds.registered);
+    await saveCreds();
+  });
 
   socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
     if (connection === "open") {
