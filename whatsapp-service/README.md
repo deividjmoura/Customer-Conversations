@@ -1,58 +1,60 @@
 # Customer Conversations · Baileys connector
 
-Serviço privado de ingestão de mensagens via sessão WhatsApp Web vinculada, inspirado na ponte do SEGA_stats_bot. Não usa WhatsApp Cloud API, não envia mensagens e não executa respostas automáticas.
+Serviço privado de ingestão de mensagens recebidas via sessão WhatsApp Web vinculada. Usa Baileys, não usa WhatsApp Cloud API e não envia mensagens, respostas ou comandos.
 
-## Modelo de execução
+## Arquitetura e limite de conexão
 
-- Serviço Node.js independente, destinado à Railway.
-- Um processo e uma sessão por registro de `whatsapp_connections`.
-- O volume persistente deve ser montado em `/app/data`.
-- A sessão Baileys fica em `/app/data/whatsapp-auth`.
-- O serviço usa apenas RPCs restritas no Supabase para persistir mensagens.
-- A chave `service_role` fica exclusivamente nas variáveis privadas do serviço Railway.
-- Não configurar `SUPABASE_SERVICE_ROLE_KEY` na Vercel nem no navegador.
+- Cada deployment do serviço suporta **uma única conexão WhatsApp**, definida por `WHATSAPP_CONNECTION_ID`.
+- O proxy da aplicação Vercel também usa um único `WHATSAPP_CONNECTION_ID` por deployment. Portanto, a arquitetura atual é de uma conexão por conjunto Vercel + Railway. Para vários vendedores/conexões no mesmo app, será necessário redesenhar o roteamento para resolver o connection ID pelo tenant autenticado e manter sessões isoladas por ID, ou separar também o deployment da aplicação.
+- O mesmo processo, socket, volume de autenticação e conjunto de métricas pertencem exclusivamente a esse ID.
+- Para operar vários vendedores/conexões, crie um deployment Railway separado para cada conexão, com `WHATSAPP_CONNECTION_ID`, volume de autenticação e token próprios. Não compartilhe o volume entre deployments.
+- O endpoint `/pairing` só gera código para o telefone cadastrado na conexão configurada. A rota administrativa do app registra/atualiza a conexão antes de solicitar o código.
 
-## Variáveis Railway
+## Fluxo de pareamento e retentativa
 
-| Variável | Obrigatória | Descrição |
+1. O administrador informa o número no app.
+2. O app normaliza o telefone e registra ou atualiza a conexão existente, preservando o ID e o vendedor.
+3. O app solicita o código ao endpoint privado `POST /pairing`.
+4. O serviço valida o token, a identidade do telefone configurado e solicita o código ao Baileys, com timeout de 15 segundos.
+5. O administrador informa o código no WhatsApp em **Dispositivos conectados → Conectar dispositivo → Conectar com número de telefone**.
+
+Se o Railway estiver indisponível, ainda iniciando ou não devolver o código, o app informa que **a conexão foi registrada, mas o pareamento falhou**. A conexão permanece cadastrada com estado pendente para permitir retentativa. O administrador deve repetir o fluxo com o **mesmo número e a mesma conexão**. Não exclua o registro, não crie outro ID e não apague o volume para contornar uma falha transitória.
+
+A repetição do registro é idempotente para o mesmo `WHATSAPP_CONNECTION_ID`: atualiza telefone/tipo na conexão da organização autorizada e preserva o vendedor. Números já vinculados a outra conexão continuam bloqueados.
+
+## Ciclo de vida, retry e recuperação
+
+- Reconexão exponencial com jitter: base 5s, 10s, 20s, 40s... até o teto de 5 minutos.
+- No máximo 8 tentativas consecutivas. O contador zera quando a sessão conecta e a identidade é verificada.
+- Ao atingir o limite, o serviço grava estado `error` e aguarda reinício manual ou agendado.
+- Logout e divergência de identidade não são retentados automaticamente.
+- Após corrigir o telefone cadastrado no banco, o administrador pode chamar `POST /reconnect` com o token privado para limpar a rejeição anterior e iniciar nova verificação. Alternativamente, reinicie o deployment.
+- O serviço impede chamadas concorrentes de `connect()`, encerra socket antigo antes de substituí-lo e ignora eventos de fechamento de sockets obsoletos.
+
+## Diagnóstico
+
+| Estado | Significado | Ação |
 | --- | --- | --- |
-| `WHATSAPP_CONNECT_ENABLED` | Sim | Deve ser `true` somente depois da configuração. |
-| `SUPABASE_URL` | Sim | URL HTTPS do projeto Supabase dedicado. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave service_role, somente no serviço privado Railway. |
-| `WHATSAPP_CONNECTION_ID` | Sim | UUID da conexão já cadastrada em `public.whatsapp_connections`. |
-| `WHATSAPP_PAIRING_TOKEN` | Sim | Segredo aleatório com pelo menos 32 caracteres; compartilhado somente com a variável server-side `WHATSAPP_SERVICE_TOKEN` da Vercel. |
-| `WHATSAPP_AUTH_DIR` | Não | Diretório da sessão; padrão `/app/data/whatsapp-auth`. |
-| `PORT` | Não | Porta HTTP do Railway; padrão `3001`. |
-| `WHATSAPP_AUTH_DIR` | Não | Diretório da sessão; padrão `/app/data/whatsapp-auth`. |
-| `LOG_LEVEL` | Não | Nível Pino; padrão `warn`. |
+| `pending` | Registro criado, mas pareamento/sessão ainda não concluído. | Repetir pareamento com o mesmo número e ID; conferir `/health` e `/status`. |
+| `disconnected` | Sessão caiu por falha transitória ou ainda está reconectando. | Aguardar backoff; observar `reconnectAttempts` em `/health`. |
+| `error` | Logout, divergência de identidade ou limite de tentativas. | Conferir telefone configurado e identidade; depois reiniciar ou usar `POST /reconnect` quando aplicável. |
 
-A conexão precisa existir no banco e apontar para um vendedor da mesma organização. O serviço não cria organizações, vendedores ou conexões.
+`GET /health` expõe apenas métricas operacionais não sensíveis: número total de reconexões, tentativas consecutivas, ingestões bem-sucedidas/falhas e horário da última conexão verificada. `GET /status` exige token e informa estado da sessão.
 
-## Instalação
-
-1. Aplique `supabase/migrations/0011_baileys_ingestion.sql` no projeto Supabase dedicado.
-2. Crie a conexão em `whatsapp_connections` pelo fluxo administrativo autorizado. Não invente nem reutilize IDs de outra organização.
-3. Crie um serviço Railway apontando para este repositório e defina o Root Directory como `whatsapp-service`.
-4. Monte um Railway Volume em `/app/data`.
-5. Configure `WHATSAPP_CONNECT_ENABLED=true`, `WHATSAPP_PAIR_PHONE` com o número da conta (DDI + DDD + número, somente dígitos) e as demais variáveis obrigatórias.
-6. Faça o deploy. Copie o código temporário dos logs privados e use no WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com número.
-7. Confirme que a sessão persiste no volume. Em reinicializações seguintes, o serviço deve reconectar sem novo pareamento. Desative/remova `WHATSAPP_PAIR_PHONE` após parear.
-
-Nunca publique códigos de pareamento, arquivos de autenticação, chaves ou números pessoais em commits, tickets ou logs compartilhados.
-
-## Limites de ingestão e privacidade
+## Privacidade, idempotência e logs
 
 - Somente chats individuais com JID `@s.whatsapp.net`.
-- Grupos, status, broadcasts e JIDs LID não são ingeridos.
-- Eventos `notify` e `append` são aceitos, mas somente mensagens recebidas são persistidas. Mensagens próprias (`fromMe`) são descartadas.
-- Sincronização de histórico é desativada.
-- Mensagens de protocolo, reações, revogações e tipos não suportados são ignorados.
-- Mídias não são baixadas; somente tipo, legenda e metadados básicos são armazenados.
-- Entrega repetida é idempotente no banco.
-- O conector não importa a lista de contatos nem inicia conversas.
-- Não há nenhuma chamada de envio de mensagem no serviço.
+- Grupos, status, broadcasts, LID isolado e mensagens próprias são descartados.
+- Histórico completo é desativado; mídias não são baixadas.
+- Ingestão é processada em lotes com concorrência máxima 5. Falhas individuais são contabilizadas sem interromper o restante do lote.
+- A persistência usa RPC idempotente no Supabase e a chave única `(conversation_id, external_message_id)` impede duplicação.
+- Logs não incluem corpo de mensagens, telefones, códigos de pareamento, credenciais ou conteúdo de sessão. Logs operacionais usam mensagens genéricas.
+- A chave `service_role` e o token de pareamento existem somente em variáveis privadas do serviço Railway e no proxy server-side da Vercel.
 
-Baileys é uma biblioteca comunitária não oficial e pode sofrer instabilidade, mudanças ou restrições pelo WhatsApp. Uso interno não elimina esses riscos.
+## Operação e configuração
+
+- [ENVIRONMENT.md](./ENVIRONMENT.md): variáveis e limites operacionais.
+- [DEPLOY.md](./DEPLOY.md): deploy, retentativas e diagnóstico.
 
 ## Desenvolvimento e testes
 
@@ -63,4 +65,4 @@ npm install
 npm test
 ```
 
-Os testes de normalização não conectam ao WhatsApp nem acessam o Supabase.
+Os testes não conectam ao WhatsApp nem acessam o Supabase.

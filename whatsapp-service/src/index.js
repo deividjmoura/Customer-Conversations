@@ -8,8 +8,17 @@ import pino from "pino";
 import { loadConfig } from "./config.js";
 import { normalizeBaileysMessage } from "./normalize.js";
 import { createSupabaseRpc } from "./supabase.js";
-import { shouldReconnect, resolveCloseStatus, buildIdentityDecision } from "./lifecycle.js";
+import {
+  shouldReconnect,
+  resolveCloseStatus,
+  buildIdentityDecision,
+  reconnectDelayMs,
+  canStartConnection,
+  settleInBatches,
+  identityIsVerified,
+} from "./lifecycle.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
+import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
 
 const config = loadConfig();
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
@@ -17,9 +26,17 @@ const supabase = config.enabled ? createSupabaseRpc(config) : null;
 let reconnectTimer = null;
 let pairingTimer = null;
 let stopping = false;
+let connecting = false;
 let activeSocket = null;
 let identityRejected = false;
 let sessionRegistered = false;
+let reconnectAttempts = 0;
+const metrics = {
+  reconnects: 0,
+  ingestionSucceeded: 0,
+  ingestionFailed: 0,
+  lastConnectedAt: null,
+};
 
 function sendJson(response, status, payload) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -35,28 +52,54 @@ async function readJson(request) {
   return body ? JSON.parse(body) : {};
 }
 
+function authorized(request) {
+  return matchesBearerToken(request.headers.authorization, config.pairingToken);
+}
+
 function startHttpServer() {
   const server = createServer(async (request, response) => {
     const path = new URL(request.url || "/", "http://localhost").pathname;
     if (request.method === "GET" && path === "/health") {
-      return sendJson(response, 200, { ok: true });
+      return sendJson(response, 200, {
+        ok: true,
+        reconnects: metrics.reconnects,
+        reconnectAttempts,
+        ingestionSucceeded: metrics.ingestionSucceeded,
+        ingestionFailed: metrics.ingestionFailed,
+        lastConnectedAt: metrics.lastConnectedAt,
+      });
     }
-    if (request.headers.authorization !== `Bearer ${config.pairingToken}`) {
-      return sendJson(response, 401, { error: "unauthorized" });
+    if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized" });
+
+    if (request.method === "POST" && path === "/reconnect") {
+      if (connecting || activeSocket) return sendJson(response, 409, { error: "connection_already_active" });
+      identityRejected = false;
+      reconnectAttempts = 0;
+      void connect().catch(() => {
+        console.error("Manual WhatsApp reconnect failed.");
+        scheduleReconnect();
+      });
+      return sendJson(response, 202, { accepted: true });
     }
     if (request.method === "GET" && path === "/status") {
       return sendJson(response, 200, {
         connected: Boolean(activeSocket?.user),
         registered: sessionRegistered,
         ready: Boolean(activeSocket && !sessionRegistered),
+        reconnectAttempts,
+        reconnects: metrics.reconnects,
+        ingestionSucceeded: metrics.ingestionSucceeded,
+        ingestionFailed: metrics.ingestionFailed,
+        lastConnectedAt: metrics.lastConnectedAt,
       });
     }
+
     if (request.method === "POST" && path === "/pairing") {
       try {
         const body = await readJson(request);
         const phone = String(body.phone || "").replace(/\D/g, "");
         if (!/^\d{10,15}$/.test(phone)) {
-          return sendJson(response, 400, { error: "Informe o telefone com código do país e DDD." });
+          return sendJson(response, 400, { error: "Informe um telefone válido com DDD e código do país." });
         }
         if (!activeSocket || !activeSocket.requestPairingCode) {
           return sendJson(response, 503, { error: "O serviço WhatsApp ainda está iniciando. Tente novamente em alguns segundos." });
@@ -68,100 +111,162 @@ function startHttpServer() {
         if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
           return sendJson(response, 400, { error: "O telefone informado não corresponde ao número configurado para esta conexão." });
         }
-        const code = await activeSocket.requestPairingCode(phone);
+        const code = await promiseWithTimeout(activeSocket.requestPairingCode(phone), 15_000);
         return sendJson(response, 200, { code });
-      } catch (error) {
-        console.error("Pairing request failed:", error.message);
-        return sendJson(response, 502, { error: "Não foi possível gerar o código de pareamento. Tente novamente." });
+      } catch {
+        console.warn("WhatsApp pairing request failed or timed out.");
+        return sendJson(response, 502, { error: "Não foi possível gerar o código de pareamento agora. Tente novamente." });
       }
     }
     return sendJson(response, 404, { error: "not_found" });
   });
+
+  server.requestTimeout = 20_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
   const port = Number(process.env.PORT || 3001);
   server.listen(port, "0.0.0.0", () => console.log(`WhatsApp control API listening on port ${port}.`));
-  server.on("error", (error) => console.error("WhatsApp control API failed:", error.message));
+  server.on("error", () => console.error("WhatsApp control API failed."));
+}
+
+function scheduleReconnect() {
+  if (!shouldReconnect({
+    loggedOut: false,
+    identityRejected,
+    stopping,
+    attempts: reconnectAttempts,
+  })) {
+    if (!stopping && !identityRejected) {
+      console.error("WhatsApp reconnect limit reached; manual or scheduled restart required.");
+      void supabase?.setStatus("error").catch(() => console.error("Could not update connection status."));
+    }
+    return;
+  }
+
+  reconnectAttempts += 1;
+  metrics.reconnects += 1;
+  const delay = reconnectDelayMs(reconnectAttempts);
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    void connect().catch(async () => {
+      console.error("WhatsApp reconnect attempt failed.");
+      try { await supabase?.setStatus("error"); } catch { console.error("Could not update connection status."); }
+      scheduleReconnect();
+    });
+  }, delay);
 }
 
 async function connect() {
-  if (stopping) return;
-  const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
-  sessionRegistered = Boolean(state.creds.registered);
-  const socket = makeWASocket({
-    auth: state,
-    logger,
-    browser: Browsers.ubuntu("Customer Conversations"),
-    connectTimeoutMs: 60_000,
-    keepAliveIntervalMs: 30_000,
-    syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
-    markOnlineOnConnect: false,
-    emitOwnEvents: true,
-  });
-  activeSocket = socket;
-  socket.ev.on("creds.update", async () => {
+  if (!canStartConnection({ connecting, stopping })) return;
+  connecting = true;
+  try {
+    clearTimeout(reconnectTimer);
+    const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
     sessionRegistered = Boolean(state.creds.registered);
-    await saveCreds();
-  });
 
-  socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
-    if (connection === "open") {
-      clearTimeout(pairingTimer);
-      try {
-        const configuredPhone = await supabase.getConfiguredPhone();
-        const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
-        const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
-        if (!decision.verified) {
-          identityRejected = decision.reason === "identity_mismatch";
-          if (identityRejected) {
-            console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
-            try { await supabase.setStatus("error"); } catch (error) {
-              console.error("Could not update connection status:", error.message);
+    if (activeSocket) {
+      const previousSocket = activeSocket;
+      activeSocket = null;
+      try { previousSocket.end(new Error("Replacing stale WhatsApp socket")); } catch {}
+    }
+
+    const socket = makeWASocket({
+      auth: state,
+      logger,
+      browser: Browsers.ubuntu("Customer Conversations"),
+      connectTimeoutMs: 60_000,
+      keepAliveIntervalMs: 30_000,
+      syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
+      markOnlineOnConnect: false,
+      emitOwnEvents: true,
+    });
+    activeSocket = socket;
+    connecting = false;
+
+    socket.ev.on("creds.update", async () => {
+      sessionRegistered = Boolean(state.creds.registered);
+      try { await saveCreds(); } catch { console.error("WhatsApp credential persistence failed."); }
+    });
+
+    socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
+      if (connection === "open") {
+        clearTimeout(pairingTimer);
+        try {
+          const configuredPhone = await supabase.getConfiguredPhone();
+          const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
+          const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
+          if (!decision.verified) {
+            identityRejected = decision.reason === "identity_mismatch";
+            if (identityRejected) {
+              console.error("WhatsApp session rejected: authenticated account does not match configured connection.");
+              try { await supabase.setStatus("error"); } catch { console.error("Could not update connection status."); }
+              socket.end(new Error("WhatsApp account identity mismatch"));
+            } else {
+              console.error("WhatsApp identity unavailable; connection will retry.");
+              socket.end(new Error("WhatsApp identity unavailable"));
             }
-            socket.end(new Error("WhatsApp account identity mismatch"));
-          } else {
-            console.error("WhatsApp identity unavailable; connection will retry.");
-            socket.end(new Error("WhatsApp identity unavailable"));
+            return;
           }
-          return;
+          if (identityIsVerified(decision)) identityRejected = false;
+          reconnectAttempts = 0;
+          metrics.lastConnectedAt = new Date().toISOString();
+          console.log("WhatsApp session connected and identity verified.");
+          await supabase.setStatus("connected");
+        } catch {
+          console.error("Could not verify WhatsApp connection identity.");
+          socket.end(new Error("WhatsApp identity verification failed"));
         }
-        console.log("WhatsApp session connected and identity verified.");
-        await supabase.setStatus("connected");
-      } catch (error) {
-        console.error("Could not verify WhatsApp connection identity:", error.message);
-        socket.end(error);
       }
-    }
-    if (connection === "close") {
-      clearTimeout(pairingTimer);
-      const status = lastDisconnect?.error?.output?.statusCode;
-      const loggedOut = status === DisconnectReason.loggedOut;
-      console.error("WhatsApp connection closed:", status ?? "unknown");
-      try {
-        await supabase.setStatus(resolveCloseStatus({ loggedOut, identityRejected }));
-      } catch (error) {
-        console.error("Could not update connection status:", error.message);
-      }
-      if (shouldReconnect({ loggedOut, identityRejected, stopping })) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => {
-          void connect().catch(error => console.error("Reconnect failed:", error.message));
-        }, 5_000);
-      }
-    }
-  });
 
-  socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
-    if (requestId || !["notify", "append"].includes(type)) return;
-    for (const message of messages ?? []) {
-      try {
-        const event = normalizeBaileysMessage(message);
-        if (!event) continue;
-        await supabase.ingest(event);
-      } catch (error) {
-        console.error("Inbound message persistence failed:", error.message);
+      if (connection === "close") {
+        if (socket !== activeSocket) return;
+        clearTimeout(pairingTimer);
+        activeSocket = null;
+        sessionRegistered = Boolean(state.creds.registered);
+        const status = lastDisconnect?.error?.output?.statusCode;
+        const loggedOut = status === DisconnectReason.loggedOut;
+        console.error("WhatsApp connection closed:", status ?? "unknown");
+        try {
+          await supabase.setStatus(resolveCloseStatus({ loggedOut, identityRejected }));
+        } catch {
+          console.error("Could not update connection status.");
+        }
+        if (shouldReconnect({ loggedOut, identityRejected, stopping, attempts: reconnectAttempts })) {
+          scheduleReconnect();
+        } else if (!stopping && !identityRejected) {
+          console.error("WhatsApp reconnect limit reached; manual or scheduled restart required.");
+          try { await supabase.setStatus("error"); } catch { console.error("Could not update connection status."); }
+        }
       }
-    }
-  });
+    });
+
+    socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      if (requestId || !["notify", "append"].includes(type) || !supabase) return;
+      const events = [];
+      for (const message of messages ?? []) {
+        try {
+          const event = normalizeBaileysMessage(message);
+          if (event) events.push(event);
+        } catch {
+          metrics.ingestionFailed += 1;
+          console.warn("Inbound message normalization failed.");
+        }
+      }
+      const outcomes = await settleInBatches(events, event => supabase.ingest(event), 5);
+      for (const outcome of outcomes) {
+        if (outcome.status === "fulfilled") metrics.ingestionSucceeded += 1;
+        else {
+          metrics.ingestionFailed += 1;
+          console.warn("Inbound message persistence failed.");
+        }
+      }
+    });
+  } catch (error) {
+    connecting = false;
+    clearTimeout(pairingTimer);
+    throw error;
+  }
 }
 
 async function shutdown(signal) {
@@ -173,8 +278,8 @@ async function shutdown(signal) {
   try {
     activeSocket?.end(undefined);
     if (supabase) await supabase.setStatus("disconnected");
-  } catch (error) {
-    console.error("Shutdown cleanup failed:", error.message);
+  } catch {
+    console.error("Shutdown cleanup failed.");
   }
   process.exit(0);
 }
@@ -184,10 +289,10 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 
 startHttpServer();
 if (config.enabled) {
-  connect().catch(async error => {
-    console.error("WhatsApp connector failed to start:", error.message);
+  connect().catch(async () => {
+    console.error("WhatsApp connector failed to start.");
     try { await supabase.setStatus("error"); } catch {}
-    process.exitCode = 1;
+    scheduleReconnect();
   });
 } else {
   console.log("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");

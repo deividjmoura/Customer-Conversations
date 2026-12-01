@@ -4,6 +4,11 @@ import {
   shouldReconnect,
   resolveCloseStatus,
   buildIdentityDecision,
+  reconnectDelayMs,
+  canStartConnection,
+  settleInBatches,
+  MAX_RECONNECT_ATTEMPTS,
+  identityIsVerified,
 } from "./lifecycle.js";
 
 test("shouldReconnect reconecta após falha temporária", () => {
@@ -91,4 +96,47 @@ test("buildIdentityDecision sinaliza identity_unavailable quando telefone config
   });
   assert.equal(decision.verified, false);
   assert.equal(decision.reason, "identity_unavailable");
+});
+
+
+test("backoff cresce exponencialmente com jitter e teto de cinco minutos", () => {
+  assert.equal(reconnectDelayMs(1, () => 0.5), 5_000);
+  assert.equal(reconnectDelayMs(2, () => 0.5), 10_000);
+  assert.equal(reconnectDelayMs(3, () => 0.5), 20_000);
+  assert.equal(reconnectDelayMs(99, () => 1), 300_000);
+  assert.equal(reconnectDelayMs(1, () => 0), 4_000);
+});
+
+test("para após oito tentativas consecutivas", () => {
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: false, stopping: false, attempts: MAX_RECONNECT_ATTEMPTS - 1 }), true);
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: false, stopping: false, attempts: MAX_RECONNECT_ATTEMPTS }), false);
+});
+
+test("guard bloqueia conexão concorrente ou durante shutdown", () => {
+  assert.equal(canStartConnection({ connecting: true, stopping: false }), false);
+  assert.equal(canStartConnection({ connecting: false, stopping: true }), false);
+  assert.equal(canStartConnection({ connecting: false, stopping: false }), true);
+});
+
+test("ingestão em lotes aguarda todos os resultados sem rejeição global", async () => {
+  let active = 0;
+  let maximum = 0;
+  const outcomes = await settleInBatches(Array.from({ length: 12 }, (_, i) => i), async (value) => {
+    active += 1;
+    maximum = Math.max(maximum, active);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    active -= 1;
+    if (value === 3) throw new Error("private payload must not be logged");
+    return value;
+  }, 5);
+  assert.equal(maximum, 5);
+  assert.equal(outcomes.length, 12);
+  assert.equal(outcomes.filter(item => item.status === "rejected").length, 1);
+});
+
+
+test("identity_match limpa explicitamente a rejeição anterior", () => {
+  assert.equal(identityIsVerified({ verified: true, reason: "identity_match" }), true);
+  assert.equal(identityIsVerified({ verified: false, reason: "identity_unavailable" }), false);
+  assert.equal(identityIsVerified({ verified: false, reason: "identity_mismatch" }), false);
 });
