@@ -6,6 +6,7 @@ import makeWASocket, {
 import pino from "pino";
 import { loadConfig } from "./config.js";
 import { normalizeBaileysMessage } from "./normalize.js";
+import { ownerIdentityMatchesPhone } from "./identity.js";
 import { createSupabaseRpc } from "./supabase.js";
 
 const config = loadConfig();
@@ -20,6 +21,7 @@ let reconnectTimer = null;
 let pairingTimer = null;
 let stopping = false;
 let activeSocket = null;
+let identityRejected = false;
 
 async function connect() {
   if (stopping) return;
@@ -54,11 +56,23 @@ async function connect() {
   socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
     if (connection === "open") {
       clearTimeout(pairingTimer);
-      console.log("WhatsApp session connected.");
       try {
+        const configuredPhone = await supabase.getConfiguredPhone();
+        const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
+        if (!ownerIdentityMatchesPhone(authenticatedJids, configuredPhone)) {
+          identityRejected = true;
+          console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
+          try { await supabase.setStatus("error"); } catch (error) {
+            console.error("Could not update connection status:", error.message);
+          }
+          socket.end(new Error("WhatsApp account identity mismatch"));
+          return;
+        }
+        console.log("WhatsApp session connected and identity verified.");
         await supabase.setStatus("connected");
       } catch (error) {
-        console.error("Could not update connection status:", error.message);
+        console.error("Could not verify WhatsApp connection identity:", error.message);
+        socket.end(error);
       }
     }
     if (connection === "close") {
@@ -67,11 +81,11 @@ async function connect() {
       const loggedOut = status === DisconnectReason.loggedOut;
       console.error("WhatsApp connection closed:", status ?? "unknown");
       try {
-        await supabase.setStatus(loggedOut ? "error" : "disconnected");
+        await supabase.setStatus(loggedOut || identityRejected ? "error" : "disconnected");
       } catch (error) {
         console.error("Could not update connection status:", error.message);
       }
-      if (!loggedOut && !stopping) {
+      if (!loggedOut && !identityRejected && !stopping) {
         clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(() => {
           void connect().catch(error => console.error("Reconnect failed:", error.message));
