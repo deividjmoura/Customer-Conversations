@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
       );
     }
     if (typeof result.code !== "string" || !result.code) {
-      return NextResponse.json({ error: "O serviço não retornou um código válido." }, { status: 502 });
+      return NextResponse.json({ error: "A conexão foi registrada, mas o serviço não gerou o código. Tente novamente com o mesmo número; não cadastre outra conexão." }, { status: 502 });
     }
     return NextResponse.json({ code: result.code }, { headers: { "cache-control": "no-store" } });
   } catch {
