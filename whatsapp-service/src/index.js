@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -8,6 +9,7 @@ import { loadConfig } from "./config.js";
 import { normalizeBaileysMessage } from "./normalize.js";
 import { createSupabaseRpc } from "./supabase.js";
 import { shouldReconnect, resolveCloseStatus, buildIdentityDecision } from "./lifecycle.js";
+import { ownerIdentityMatchesPhone } from "./identity.js";
 
 const config = loadConfig();
 if (!config.enabled) {
@@ -22,6 +24,67 @@ let pairingTimer = null;
 let stopping = false;
 let activeSocket = null;
 let identityRejected = false;
+
+function sendJson(response, status, payload) {
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  response.end(JSON.stringify(payload));
+}
+
+async function readJson(request) {
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 2048) throw new Error("request_too_large");
+  }
+  return body ? JSON.parse(body) : {};
+}
+
+function startHttpServer() {
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url || "/", "http://localhost").pathname;
+    if (request.method === "GET" && path === "/health") {
+      return sendJson(response, 200, { ok: true });
+    }
+    if (request.headers.authorization !== `Bearer ${config.pairingToken}`) {
+      return sendJson(response, 401, { error: "unauthorized" });
+    }
+    if (request.method === "GET" && path === "/status") {
+      return sendJson(response, 200, {
+        connected: Boolean(activeSocket?.user),
+        registered: Boolean(activeSocket?.authState?.creds?.registered),
+        ready: Boolean(activeSocket && !activeSocket.user),
+      });
+    }
+    if (request.method === "POST" && path === "/pairing") {
+      try {
+        const body = await readJson(request);
+        const phone = String(body.phone || "").replace(/\D/g, "");
+        if (!/^\d{10,15}$/.test(phone)) {
+          return sendJson(response, 400, { error: "Informe o telefone com código do país e DDD." });
+        }
+        if (!activeSocket || !activeSocket.requestPairingCode) {
+          return sendJson(response, 503, { error: "O serviço WhatsApp ainda está iniciando. Tente novamente em alguns segundos." });
+        }
+        if (activeSocket.authState?.creds?.registered) {
+          return sendJson(response, 409, { error: "Este serviço já possui uma sessão WhatsApp conectada." });
+        }
+        const configuredPhone = await supabase.getConfiguredPhone();
+        if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
+          return sendJson(response, 400, { error: "O telefone informado não corresponde ao número configurado para esta conexão." });
+        }
+        const code = await activeSocket.requestPairingCode(phone);
+        return sendJson(response, 200, { code });
+      } catch (error) {
+        console.error("Pairing request failed:", error.message);
+        return sendJson(response, 502, { error: "Não foi possível gerar o código de pareamento. Tente novamente." });
+      }
+    }
+    return sendJson(response, 404, { error: "not_found" });
+  });
+  const port = Number(process.env.PORT || 3001);
+  server.listen(port, "0.0.0.0", () => console.log(`WhatsApp control API listening on port ${port}.`));
+  server.on("error", (error) => console.error("WhatsApp control API failed:", error.message));
+}
 
 async function connect() {
   if (stopping) return;
@@ -40,19 +103,6 @@ async function connect() {
   activeSocket = socket;
   socket.ev.on("creds.update", saveCreds);
 
-  if (!state.creds.registered && config.pairPhone) {
-    clearTimeout(pairingTimer);
-    pairingTimer = setTimeout(async () => {
-      if (stopping || activeSocket !== socket) return;
-      try {
-        const code = await socket.requestPairingCode(config.pairPhone);
-        console.log("One-time WhatsApp pairing code:", code);
-      } catch (error) {
-        console.error("Could not request pairing code:", error.message);
-      }
-    }, 10_000);
-  }
-
   socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
     if (connection === "open") {
       clearTimeout(pairingTimer);
@@ -60,14 +110,8 @@ async function connect() {
         const configuredPhone = await supabase.getConfiguredPhone();
         const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
         const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
-        // identity_unavailable (telefone configurado ausente) não é divergência
-        // de identidade, mas não podemos confirmar a sessão: termina o socket e
-        // a lógica de reconexão reavalia no próximo "open". Falhas do Supabase
-        // na chamada getConfiguredPhone caem no catch abaixo, também sem marcar
-        // identityRejected, para que a reconexão tente novamente.
         if (!decision.verified) {
           identityRejected = decision.reason === "identity_mismatch";
-
           if (identityRejected) {
             console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
             try { await supabase.setStatus("error"); } catch (error) {
@@ -107,7 +151,6 @@ async function connect() {
   });
 
   socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
-    // History sync is disabled and requestId events are discarded defensively.
     if (requestId || !["notify", "append"].includes(type)) return;
     for (const message of messages ?? []) {
       try {
@@ -115,7 +158,6 @@ async function connect() {
         if (!event) continue;
         await supabase.ingest(event);
       } catch (error) {
-        // Never log message bodies, customer phone numbers or session material.
         console.error("Inbound message persistence failed:", error.message);
       }
     }
@@ -140,6 +182,7 @@ async function shutdown(signal) {
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
+startHttpServer();
 connect().catch(async error => {
   console.error("WhatsApp connector failed to start:", error.message);
   try { await supabase.setStatus("error"); } catch {}
