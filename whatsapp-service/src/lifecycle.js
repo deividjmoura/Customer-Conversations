@@ -62,7 +62,7 @@ export function resolveCloseStatus({ loggedOut, identityRejected }) {
  * - Falha em obter o telefone configurado => `verified: false`, `reason: "identity_unavailable"`
  *   (não deve ser confundido com divergência de identidade).
  */
-export function buildIdentityDecision({Decision({ jids, configuredPhone }) {
+export function buildIdentityDecision({ jids, configuredPhone }) {
   if (configuredPhone === null || configuredPhone === undefined || configuredPhone === "") {
     return { verified: false, reason: "identity_unavailable" };
   }
