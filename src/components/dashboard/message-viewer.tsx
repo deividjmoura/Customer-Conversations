@@ -1,0 +1,284 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import type { ConversationSummary, Message } from "@/lib/types";
+import { ACCOUNT_TYPE_LABELS, MESSAGE_TYPE_LABELS } from "@/lib/types";
+import { cn, formatBytes } from "@/lib/utils";
+import { formatDaySeparator, formatMessageTime } from "@/lib/format";
+import { Avatar } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState, Skeleton, Spinner } from "@/components/ui/feedback";
+import {
+  AlertIcon,
+  AudioIcon,
+  CheckCheckIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  DownloadIcon,
+  FileIcon,
+  ImageIcon,
+  InfoIcon,
+  MessageSquareIcon,
+  PhoneIcon,
+  SendIcon,
+  VideoIcon,
+} from "@/components/ui/icons";
+
+interface MessageViewerProps {
+  conversation: ConversationSummary | null;
+  messages: Message[];
+  loading: boolean;
+  error: string | null;
+  mode: "supabase" | "demo";
+  infoOpen: boolean;
+  onBack: () => void;
+  onToggleInfo: () => void;
+}
+
+function AttachmentCard({ message }: { message: Message }) {
+  const Icon =
+    message.message_type === "image"
+      ? ImageIcon
+      : message.message_type === "audio"
+        ? AudioIcon
+        : message.message_type === "video"
+          ? VideoIcon
+          : FileIcon;
+
+  return (
+    <div className="mt-1 max-w-xs rounded-xl border border-black/5 bg-white p-3 text-slate-700 shadow-sm">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+          <Icon className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-800">
+            {message.media_filename ?? MESSAGE_TYPE_LABELS[message.message_type]}
+          </p>
+          <p className="text-xs text-slate-400">
+            {formatBytes(message.media_size_bytes) ||
+              MESSAGE_TYPE_LABELS[message.message_type]}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled
+          title="Download indisponível na demonstração"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300"
+        >
+          <DownloadIcon className="h-4 w-4" />
+        </button>
+      </div>
+      {message.message_type === "image" && (
+        <div className="mt-2 flex h-32 items-center justify-center rounded-lg bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400">
+          <ImageIcon className="h-6 w-6" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageBubble({ message }: { message: Message }) {
+  const outbound = message.direction === "outbound";
+  const showStatus = outbound && message.status;
+
+  return (
+    <div
+      className={cn(
+        "flex animate-fade-in flex-col",
+        outbound ? "items-end" : "items-start",
+      )}
+    >
+      <div
+        className={cn(
+          "max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-sm",
+          outbound
+            ? "rounded-br-md bg-brand-600 text-white"
+            : "rounded-bl-md bg-white text-slate-800 ring-1 ring-slate-100",
+        )}
+      >
+        {message.message_type === "text" ? (
+          <p className="whitespace-pre-wrap break-words leading-relaxed">
+            {message.content}
+          </p>
+        ) : (
+          <>
+            {message.content && (
+              <p className="mb-1 whitespace-pre-wrap break-words">
+                {message.content}
+              </p>
+            )}
+            <AttachmentCard message={message} />
+          </>
+        )}
+      </div>
+      <div
+        className={cn(
+          "mt-1 flex items-center gap-1 px-1 text-[11px] text-slate-400",
+          outbound ? "flex-row-reverse" : "flex-row",
+        )}
+      >
+        <span>{formatMessageTime(message.sent_at)}</span>
+        {showStatus && (
+          <span className={outbound ? "text-brand-400" : "text-slate-300"}>
+            {message.status === "read" ? (
+              <CheckCheckIcon className="h-3.5 w-3.5" />
+            ) : (
+              <CheckIcon className="h-3.5 w-3.5" />
+            )}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MessageList({ messages }: { messages: Message[] }) {
+  let lastDay = "";
+  return (
+    <div className="space-y-3 px-4 py-6 sm:px-6">
+      {messages.map((m) => {
+        const day = m.sent_at.slice(0, 10);
+        const showSeparator = day !== lastDay;
+        lastDay = day;
+        return (
+          <div key={m.id} className="space-y-3">
+            {showSeparator && (
+              <div className="sticky top-0 z-10 flex justify-center py-1">
+                <span className="rounded-full bg-slate-200/80 px-3 py-0.5 text-xs font-medium capitalize text-slate-600 backdrop-blur">
+                  {formatDaySeparator(m.sent_at)}
+                </span>
+              </div>
+            )}
+            <MessageBubble message={m} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function MessageViewer({
+  conversation,
+  messages,
+  loading,
+  error,
+  mode,
+  infoOpen,
+  onBack,
+  onToggleInfo,
+}: MessageViewerProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+  }, [messages, conversation?.id, loading]);
+
+  if (!conversation) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center bg-slate-50">
+        <EmptyState
+          icon={<MessageSquareIcon className="h-6 w-6" />}
+          title="Selecione uma conversa"
+          description="Escolha uma conversa na lista à esquerda para visualizar o histórico de mensagens."
+          className="h-full"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col bg-slate-50">
+      {/* Cabeçalho da conversa */}
+      <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
+          aria-label="Voltar"
+        >
+          <ChevronLeftIcon className="h-5 w-5" />
+        </button>
+        <Avatar name={conversation.customer_name} src={conversation.customer_avatar} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-sm font-semibold text-slate-900">
+              {conversation.customer_name}
+            </h2>
+            {mode === "demo" && (
+              <Badge variant="warning">Demonstração</Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-1 text-xs text-slate-400">
+            <PhoneIcon className="h-3 w-3" />
+            <span>{conversation.customer_phone}</span>
+            <span className="px-1">·</span>
+            <span className="truncate">{conversation.seller_name}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onToggleInfo}
+          className={cn(
+            "flex h-9 w-9 items-center justify-center rounded-lg lg:hidden",
+            infoOpen ? "bg-brand-50 text-brand-600" : "text-slate-500 hover:bg-slate-100",
+          )}
+          aria-label="Informações do cliente"
+        >
+          <InfoIcon className="h-5 w-5" />
+        </button>
+      </header>
+
+      {/* Histórico */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+        {loading ? (
+          <div className="space-y-4 px-4 py-6 sm:px-6">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={cn(
+                  "flex",
+                  i % 2 === 0 ? "justify-start" : "justify-end",
+                )}
+              >
+                <Skeleton
+                  className={cn(
+                    "h-14 rounded-2xl",
+                    i % 2 === 0 ? "w-2/3" : "w-1/2",
+                  )}
+                />
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="flex h-full items-center justify-center px-6">
+            <div className="flex max-w-sm items-start gap-2 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">
+              <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>Não foi possível carregar as mensagens: {error}</span>
+            </div>
+          </div>
+        ) : messages.length === 0 ? (
+          <EmptyState
+            icon={<MessageSquareIcon className="h-6 w-6" />}
+            title="Sem mensagens"
+            description="Esta conversa ainda não possui mensagens registradas."
+            className="h-full"
+          />
+        ) : (
+          <MessageList messages={messages} />
+        )}
+      </div>
+
+      {/* Composer (somente visualização) */}
+      <div className="border-t border-slate-200 bg-white px-4 py-3">
+        <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-400">
+          <SendIcon className="h-4 w-4" />
+          <span className="flex-1">
+            Envio de mensagens será habilitado na integração com o WhatsApp.
+          </span>
+          <Badge variant="neutral">Somente leitura</Badge>
+        </div>
+      </div>
+    </div>
+  );
+}
