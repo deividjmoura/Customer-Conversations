@@ -21,7 +21,6 @@ A Vercel recebe apenas WHATSAPP_SERVICE_URL, WHATSAPP_SERVICE_TOKEN (mesmo valor
 - Uma sessão conectada e verificada zera o contador de tentativas.
 - Após 8 falhas, o status vira error; reinicie o deployment ou faça `POST /reconnect` autenticado.
 - `POST /reset` autenticado limpa o diretório de autenticação e reinicia o socket. Se a sessão estiver registrada e conectada, exige `{"confirm":true}`.
-- `WHATSAPP_PAIR_PHONE` não é uma variável utilizada pelo serviço e não deve ser configurada. Mantenha somente uma definição de `WHATSAPP_AUTH_DIR`.
 - POST /pairing limita a espera do Baileys a 15s. O servidor HTTP limita request, headers e keep-alive.
 - /health não exige token e expõe somente métricas agregadas não sensíveis. /status, /pairing e /reconnect exigem Bearer token.
 - Mensagens são ingeridas em lotes de até 5. A RPC do banco usa ON CONFLICT (conversation_id, external_message_id) DO NOTHING, mantendo idempotência.
