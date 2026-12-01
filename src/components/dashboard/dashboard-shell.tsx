@@ -104,7 +104,14 @@ export function DashboardShell({
         body: JSON.stringify({ phone, accountType }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Não foi possível gerar o código.");
+      if (!response.ok) {
+        const base = result.error || "Não foi possível gerar o código.";
+        const businessHint =
+          accountType === "business"
+            ? " Algumas contas WhatsApp Business estão falhando no pareamento (erro 516 no servidor). Se o problema persistir, tente com uma conta pessoal ou aguarde atualização do Baileys."
+            : "";
+        throw new Error(base + businessHint);
+      }
       setPairingCode(result.code);
       const expiresInSeconds = typeof result.expiresInSeconds === "number" && Number.isFinite(result.expiresInSeconds)
         ? Math.max(1, Math.floor(result.expiresInSeconds))
@@ -174,6 +181,9 @@ export function DashboardShell({
                 <option value="business">WhatsApp Business</option>
                 <option value="personal">WhatsApp pessoal</option>
               </select>
+              {accountType === "business" && (
+                <p className="-mt-2 text-xs text-amber-700">Algumas contas Business estão com falha temporária no pareamento (erro 516). Se o celular mostrar “Não foi possível conectar o dispositivo”, tente uma conta pessoal ou aguarde correção do Baileys.</p>
+              )}
               <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Número da conta WhatsApp</label>
               <input id="whatsapp-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))} placeholder="+55 47 99616-2721 ou 4796162721" aria-describedby="whatsapp-phone-help" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
               <p id="whatsapp-phone-help" className="-mt-2 text-xs text-slate-500">Aceita número nacional ou internacional, com ou sem formatação. Números brasileiros sem código do país recebem +55 automaticamente.</p>
@@ -188,11 +198,11 @@ export function DashboardShell({
                 <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-emerald-950">{pairingCode}</p>
                 <p className="mt-2 text-sm font-semibold text-emerald-900">
                   {pairingSecondsLeft > 0
-                    ? `Validade: ${Math.floor(pairingSecondsLeft / 60)}:${String(pairingSecondsLeft % 60).padStart(2, "0")}`
+                    ? `Validade: ${Math.floor(pairingSecondsLeft / 60)}:${String(pairingSecondsLeft % 60).padStart(2, "0")} — digite agora`
                     : "Este código expirou. Gere um novo código."}
                 </p>
                 {pairingSecondsLeft > 0 && (
-                  <p className="mt-2 text-sm font-semibold text-emerald-900">Digite este código no WhatsApp agora. Gerar outro invalida este.</p>
+                  <p className="mt-2 text-sm font-semibold text-emerald-900">Digite este código no WhatsApp em até 40 segundos. Gerar outro invalida este.</p>
                 )}
                 <p className="mt-3 text-left text-sm leading-6 text-emerald-900">WhatsApp → Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone. Digite o código acima.</p>
               </div>
