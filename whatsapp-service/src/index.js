@@ -125,6 +125,7 @@ async function resetAuthManually(confirm = false) {
   sessionRegistered = false;
   identityRejected = false;
   reconnectAttempts = 0;
+  metrics.reconnects = 0;
   lastCloseCode = null;
   clearPairingCode();
   clearTimeout(reconnectTimer);
