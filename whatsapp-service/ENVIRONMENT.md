@@ -1,6 +1,6 @@
 # Variáveis do deployment Railway (whatsapp-service)
 
-Cada deployment atende **uma conexão**. Use um volume próprio e um WHATSAPP_CONNECTION_ID exclusivo por deployment.
+Cada deployment atende **uma conexão**. O app Vercel também mantém um WHATSAPP_CONNECTION_ID único no ambiente de produção. Assim, o escopo atual é uma conexão por conjunto Vercel + Railway. Para múltiplas conexões em um mesmo app, será necessário resolver o connection ID pelo tenant autenticado e separar sockets/volumes por conexão, ou usar deployments separados de Vercel e Railway. Use um volume próprio e um WHATSAPP_CONNECTION_ID exclusivo por deployment Railway.
 
 | Variável | Obrigatória | Descrição |
 | --- | --- | --- |
