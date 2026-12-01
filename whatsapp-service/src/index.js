@@ -32,6 +32,7 @@ let pairingTimer = null;
 let stopping = false;
 let connecting = false;
 let activeSocket = null;
+let socketPairingReady = false;
 let identityRejected = false;
 let sessionRegistered = false;
 let activeAuthState = null;
@@ -79,7 +80,7 @@ async function clearAuthDirectory() {
 async function waitForPairingSocket(timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (activeSocket?.requestPairingCode) return activeSocket;
+    if (activeSocket?.requestPairingCode && socketPairingReady) return activeSocket;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   return activeSocket?.requestPairingCode ? activeSocket : null;
@@ -90,6 +91,7 @@ async function resetUnregisteredAuthAndReconnect() {
   authResetInProgress = true;
   const previousSocket = activeSocket;
   activeSocket = null;
+  socketPairingReady = false;
   activeAuthState = null;
   sessionRegistered = false;
   clearPairingCode();
@@ -298,6 +300,7 @@ async function connect() {
     if (activeSocket) {
       const previousSocket = activeSocket;
       activeSocket = null;
+      socketPairingReady = false;
       try { previousSocket.end(new Error("Replacing stale WhatsApp socket")); } catch {}
     }
 
@@ -328,6 +331,7 @@ async function connect() {
       emitOwnEvents: true,
     });
     activeSocket = socket;
+    socketPairingReady = false;
     activeAuthState = state;
     connecting = false;
 
@@ -336,7 +340,11 @@ async function connect() {
       try { await saveCreds(); } catch { console.error("WhatsApp credential persistence failed."); }
     });
 
-    socket.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
+    socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect }) => {
+      // Pairing-code requests must wait until Baileys has completed its initial
+      // handshake and emitted a connecting/QR update. Socket existence alone
+      // does not mean WhatsApp is ready to accept requestPairingCode().
+      if (connection === "connecting" || qr) socketPairingReady = true;
       if (connection === "open") {
         clearTimeout(pairingTimer);
         try {
@@ -370,6 +378,7 @@ async function connect() {
         if (socket !== activeSocket) return;
         clearTimeout(pairingTimer);
         activeSocket = null;
+        socketPairingReady = false;
         sessionRegistered = Boolean(state.creds.registered);
         const status = lastDisconnect?.error?.output?.statusCode;
         lastCloseCode = Number.isInteger(status) ? status : null;
