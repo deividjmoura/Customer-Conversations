@@ -32,6 +32,8 @@ export function DashboardShell({
   const [phone, setPhone] = useState("");
   const [accountType, setAccountType] = useState<"business" | "personal">("business");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingExpiresAt, setPairingExpiresAt] = useState<number | null>(null);
+  const [pairingSecondsLeft, setPairingSecondsLeft] = useState(0);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
 
@@ -58,6 +60,19 @@ export function DashboardShell({
     if (initialConversationId) fetchMessages(initialConversationId);
   }, [initialConversationId, fetchMessages]);
 
+  useEffect(() => {
+    if (!pairingExpiresAt) {
+      setPairingSecondsLeft(0);
+      return;
+    }
+    const updateCountdown = () => {
+      setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
+    };
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, [pairingExpiresAt]);
+
   const handleSelect = useCallback((id: string) => {
     setSelectedId(id);
     setInfoOpen(false);
@@ -77,9 +92,11 @@ export function DashboardShell({
 
   const handlePairing = useCallback(async (event: import("react").FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pairingCode && pairingSecondsLeft > 0) return;
     setPairingLoading(true);
     setPairingError(null);
     setPairingCode(null);
+    setPairingExpiresAt(null);
     try {
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
@@ -89,12 +106,16 @@ export function DashboardShell({
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Não foi possível gerar o código.");
       setPairingCode(result.code);
+      const expiresInSeconds = typeof result.expiresInSeconds === "number" && Number.isFinite(result.expiresInSeconds)
+        ? Math.max(1, Math.floor(result.expiresInSeconds))
+        : 60;
+      setPairingExpiresAt(Date.now() + expiresInSeconds * 1000);
     } catch (err) {
       setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
     } finally {
       setPairingLoading(false);
     }
-  }, [phone, accountType]);
+  }, [phone, accountType, pairingCode, pairingSecondsLeft]);
 
   const selectedConversation = data.conversations.find((c) => c.id === selectedId) ?? null;
   const messages = selectedId ? (messagesCache[selectedId] ?? []) : [];
@@ -111,7 +132,7 @@ export function DashboardShell({
         </div>
         <div className="flex items-center gap-3">
           {data.mode === "supabase" && data.isAdmin && (
-            <Button size="sm" onClick={() => { setPairingOpen(true); setPairingError(null); setPairingCode(null); }}>
+            <Button size="sm" onClick={() => { setPairingOpen(true); setPairingError(null); setPairingCode(null); setPairingExpiresAt(null); }}>
               Conectar WhatsApp
             </Button>
           )}
@@ -156,8 +177,8 @@ export function DashboardShell({
               <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Número da conta WhatsApp</label>
               <input id="whatsapp-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))} placeholder="+55 47 99616-2721 ou 4796162721" aria-describedby="whatsapp-phone-help" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
               <p id="whatsapp-phone-help" className="-mt-2 text-xs text-slate-500">Aceita número nacional ou internacional, com ou sem formatação. Números brasileiros sem código do país recebem +55 automaticamente.</p>
-              <Button type="submit" disabled={pairingLoading || phone.replace(/\D/g, "").length < 8 || phone.replace(/\D/g, "").length > 15} className="w-full">
-                {pairingLoading ? "Gerando código..." : "Gerar código de pareamento"}
+              <Button type="submit" disabled={pairingLoading || (Boolean(pairingCode) && pairingSecondsLeft > 0) || phone.replace(/\D/g, "").length < 8 || phone.replace(/\D/g, "").length > 15} className="w-full">
+                {pairingLoading ? "Gerando código..." : pairingCode && pairingSecondsLeft > 0 ? "Código válido" : "Gerar código de pareamento"}
               </Button>
             </form>
             {pairingError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{pairingError}</p>}
@@ -165,7 +186,15 @@ export function DashboardShell({
               <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
                 <p className="text-sm font-medium text-emerald-900">Seu código de pareamento</p>
                 <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-emerald-950">{pairingCode}</p>
-                <p className="mt-3 text-left text-sm leading-6 text-emerald-900">No celular, abra o WhatsApp → Dispositivos conectados → Conectar dispositivo → Conectar com número de telefone. Digite o código acima.</p>
+                <p className="mt-2 text-sm font-semibold text-emerald-900">
+                  {pairingSecondsLeft > 0
+                    ? `Validade: ${Math.floor(pairingSecondsLeft / 60)}:${String(pairingSecondsLeft % 60).padStart(2, "0")}`
+                    : "Este código expirou. Gere um novo código."}
+                </p>
+                {pairingSecondsLeft > 0 && (
+                  <p className="mt-2 text-sm font-semibold text-emerald-900">Digite este código no WhatsApp agora. Gerar outro invalida este.</p>
+                )}
+                <p className="mt-3 text-left text-sm leading-6 text-emerald-900">WhatsApp → Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone. Digite o código acima.</p>
               </div>
             )}
             <p className="mt-4 text-xs leading-5 text-slate-500">O código é temporário. Não compartilhe com ninguém. Esta integração apenas recebe e exibe mensagens.</p>
