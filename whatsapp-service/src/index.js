@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { mkdir, rm } from "node:fs/promises";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -31,7 +32,13 @@ let connecting = false;
 let activeSocket = null;
 let identityRejected = false;
 let sessionRegistered = false;
+let activeAuthState = null;
+let lastCloseCode = null;
+let pairingCodeState = null;
+let authResetInProgress = false;
 let reconnectAttempts = 0;
+const PAIRING_CODE_COOLDOWN_MS = 45_000;
+const PAIRING_CODE_TTL_MS = 60_000;
 const metrics = {
   reconnects: 0,
   ingestionSucceeded: 0,
@@ -55,6 +62,83 @@ async function readJson(request) {
 
 function authorized(request) {
   return matchesBearerToken(request.headers.authorization, config.pairingToken);
+}
+
+function clearPairingCode() {
+  pairingCodeState = null;
+  clearTimeout(pairingTimer);
+}
+
+async function clearAuthDirectory() {
+  await rm(config.authDir, { recursive: true, force: true });
+  await mkdir(config.authDir, { recursive: true });
+}
+
+async function waitForPairingSocket(timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (activeSocket?.requestPairingCode) return activeSocket;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return activeSocket?.requestPairingCode ? activeSocket : null;
+}
+
+async function resetUnregisteredAuthAndReconnect() {
+  if (authResetInProgress || stopping || sessionRegistered || activeAuthState?.creds?.registered === true) return false;
+  authResetInProgress = true;
+  const previousSocket = activeSocket;
+  activeSocket = null;
+  activeAuthState = null;
+  sessionRegistered = false;
+  clearPairingCode();
+  reconnectAttempts = 0;
+  try {
+    try { previousSocket?.end(new Error("Resetting incomplete WhatsApp pairing state")); } catch {}
+    await clearAuthDirectory();
+    try { await supabase?.setStatus("pending"); } catch { console.error("Could not update connection status."); }
+  } catch {
+    console.error("Could not reset incomplete WhatsApp authentication state.");
+    return false;
+  } finally {
+    authResetInProgress = false;
+  }
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    void connect().catch(() => {
+      console.error("Clean WhatsApp reconnect failed.");
+      scheduleReconnect();
+    });
+  }, 250);
+  return true;
+}
+
+async function resetAuthManually(confirm = false) {
+  const registered = Boolean(activeAuthState?.creds?.registered || sessionRegistered);
+  const connected = Boolean(activeSocket?.user);
+  if (registered && connected && !confirm) return false;
+
+  const previousSocket = activeSocket;
+  activeSocket = null;
+  activeAuthState = null;
+  sessionRegistered = false;
+  identityRejected = false;
+  reconnectAttempts = 0;
+  lastCloseCode = null;
+  clearPairingCode();
+  clearTimeout(reconnectTimer);
+  try {
+    try { previousSocket?.end(new Error("Manual WhatsApp authentication reset")); } catch {}
+    await clearAuthDirectory();
+    await supabase?.setStatus("pending");
+  } catch {
+    console.error("Manual WhatsApp authentication reset failed.");
+    throw new Error("auth_reset_failed");
+  }
+  void connect().catch(() => {
+    console.error("WhatsApp reconnect after manual reset failed.");
+    scheduleReconnect();
+  });
+  return true;
 }
 
 function startHttpServer() {
@@ -83,16 +167,31 @@ function startHttpServer() {
       return sendJson(response, 202, { accepted: true });
     }
     if (request.method === "GET" && path === "/status") {
+      const now = Date.now();
       return sendJson(response, 200, {
         connected: Boolean(activeSocket?.user),
-        registered: sessionRegistered,
+        registered: Boolean(activeAuthState?.creds?.registered || sessionRegistered),
         ready: Boolean(activeSocket && !sessionRegistered),
+        lastCloseCode,
         reconnectAttempts,
-        reconnects: metrics.reconnects,
-        ingestionSucceeded: metrics.ingestionSucceeded,
-        ingestionFailed: metrics.ingestionFailed,
-        lastConnectedAt: metrics.lastConnectedAt,
+        pairingPending: Boolean(pairingCodeState && pairingCodeState.expiresAt > now),
       });
+    }
+
+    if (request.method === "POST" && path === "/reset") {
+      let body = {};
+      try { body = await readJson(request); } catch { return sendJson(response, 400, { error: "Corpo da solicitação inválido." }); }
+      const registered = Boolean(activeAuthState?.creds?.registered || sessionRegistered);
+      const connected = Boolean(activeSocket?.user);
+      if (registered && connected && body.confirm !== true) {
+        return sendJson(response, 409, { error: "A sessão WhatsApp está registrada e conectada. Envie confirm:true para autorizar o reset." });
+      }
+      try {
+        await resetAuthManually(body.confirm === true);
+        return sendJson(response, 202, { accepted: true, message: "Estado de autenticação reiniciado; conexão limpa iniciada." });
+      } catch {
+        return sendJson(response, 500, { error: "Não foi possível reiniciar o estado de autenticação." });
+      }
     }
 
     if (request.method === "POST" && path === "/pairing") {
@@ -102,30 +201,55 @@ function startHttpServer() {
         if (!/^\d{10,15}$/.test(phone)) {
           return sendJson(response, 400, { error: "Informe um telefone válido com DDD e código do país." });
         }
-        if (!activeSocket || !activeSocket.requestPairingCode) {
-          return sendJson(response, 503, { error: "O serviço WhatsApp ainda está iniciando. Tente novamente em alguns segundos." });
+        if (sessionRegistered || activeAuthState?.creds?.registered) {
+          return sendJson(response, 409, { error: "Este serviço já possui uma sessão WhatsApp registrada." });
         }
-        if (sessionRegistered) {
-          return sendJson(response, 409, { error: "Este serviço já possui uma sessão WhatsApp conectada." });
-        }
+
         const configuredPhone = await supabase.getConfiguredPhone();
         if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
           return sendJson(response, 400, { error: "O telefone informado não corresponde ao número configurado para esta conexão." });
         }
-        const code = await promiseWithTimeout(activeSocket.requestPairingCode(phone), 15_000);
-        return sendJson(response, 200, { code });
+
+        const now = Date.now();
+        if (pairingCodeState?.phone === phone &&
+            pairingCodeState.expiresAt > now &&
+            now - pairingCodeState.generatedAt < PAIRING_CODE_COOLDOWN_MS) {
+          return sendJson(response, 200, {
+            code: pairingCodeState.code,
+            expiresInSeconds: Math.max(1, Math.ceil((pairingCodeState.expiresAt - now) / 1000)),
+          });
+        }
+
+        let socket = activeSocket?.requestPairingCode ? activeSocket : await waitForPairingSocket(10_000);
+        if (!socket) {
+          return sendJson(response, 503, { error: "O serviço WhatsApp ainda está reconectando. Aguarde alguns segundos e tente novamente." });
+        }
+
+        if (activeAuthState?.creds?.registered !== true && activeAuthState?.creds?.me) {
+          const reset = await resetUnregisteredAuthAndReconnect();
+          if (!reset) return sendJson(response, 503, { error: "Não foi possível limpar a tentativa de pareamento anterior. Use POST /reset para recuperação manual." });
+          socket = await waitForPairingSocket(10_000);
+          if (!socket) return sendJson(response, 503, { error: "A conexão limpa ainda está iniciando. Tente novamente em alguns segundos." });
+        }
+
+        const code = await promiseWithTimeout(socket.requestPairingCode(phone), 15_000);
+        const generatedAt = Date.now();
+        const expiresAt = generatedAt + PAIRING_CODE_TTL_MS;
+        pairingCodeState = { phone, code, generatedAt, expiresAt };
+        return sendJson(response, 200, { code, expiresInSeconds: Math.ceil(PAIRING_CODE_TTL_MS / 1000) });
       } catch {
         console.warn("WhatsApp pairing request failed or timed out.");
         return sendJson(response, 502, { error: "Não foi possível gerar o código de pareamento agora. Tente novamente." });
       }
     }
+
     return sendJson(response, 404, { error: "not_found" });
   });
 
   server.requestTimeout = 20_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
-  const port = Number(process.env.PORT || 3001);
+  const port = Number(process.env.PORT || 8080);
   server.listen(port, "0.0.0.0", () => console.log(`WhatsApp control API listening on port ${port}.`));
   server.on("error", () => console.error("WhatsApp control API failed."));
 }
@@ -171,12 +295,17 @@ async function connect() {
       try { previousSocket.end(new Error("Replacing stale WhatsApp socket")); } catch {}
     }
 
-    // WhatsApp can reject outdated Web client versions with HTTP 405.
-    // Fetch Baileys' current supported version; the helper returns its bundled
-    // version when the lookup fails, so startup remains available offline.
-    const latest = await fetchLatestBaileysVersion();
-    const waVersion = Array.isArray(latest?.version) ? latest.version : undefined;
-    if (latest?.error) {
+    // HTTP 405 can indicate that WhatsApp Web rejected the bundled client version.
+    // Keep startup resilient: use the latest supported version when reachable,
+    // otherwise let Baileys use its bundled version.
+    let waVersion;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      if (Array.isArray(latest?.version)) waVersion = latest.version;
+      if (latest?.error || !waVersion) {
+        console.warn("Could not resolve latest WhatsApp Web version; using bundled version.");
+      }
+    } catch {
       console.warn("Could not fetch latest WhatsApp Web version; using bundled version.");
     }
 
@@ -193,6 +322,7 @@ async function connect() {
       emitOwnEvents: true,
     });
     activeSocket = socket;
+    activeAuthState = state;
     connecting = false;
 
     socket.ev.on("creds.update", async () => {
@@ -236,8 +366,19 @@ async function connect() {
         activeSocket = null;
         sessionRegistered = Boolean(state.creds.registered);
         const status = lastDisconnect?.error?.output?.statusCode;
+        lastCloseCode = Number.isInteger(status) ? status : null;
         const loggedOut = status === DisconnectReason.loggedOut;
+        clearPairingCode();
         console.error("WhatsApp connection closed:", status ?? "unknown");
+
+        // Pairing may persist partial creds.me before the user enters the code.
+        // Reset only an unregistered session on 401/408; never erase a registered one.
+        if (!state.creds.registered && (status === DisconnectReason.loggedOut || status === 408)) {
+          console.warn("Unregistered WhatsApp pairing state expired; resetting auth data.");
+          await resetUnregisteredAuthAndReconnect();
+          return;
+        }
+
         try {
           await supabase.setStatus(resolveCloseStatus({ loggedOut, identityRejected }));
         } catch {
