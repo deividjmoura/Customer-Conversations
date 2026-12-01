@@ -123,6 +123,7 @@ async function resetAuthManually(confirm = false) {
 
   const previousSocket = activeSocket;
   activeSocket = null;
+  socketPairingReady = false;
   activeAuthState = null;
   sessionRegistered = false;
   identityRejected = false;
