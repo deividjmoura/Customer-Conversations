@@ -30,6 +30,7 @@ export function DashboardShell({
   const [infoOpen, setInfoOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [phone, setPhone] = useState("55");
+  const [accountType, setAccountType] = useState<"business" | "personal">("business");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
@@ -83,7 +84,7 @@ export function DashboardShell({
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone, accountType }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Não foi possível gerar o código.");
@@ -93,7 +94,7 @@ export function DashboardShell({
     } finally {
       setPairingLoading(false);
     }
-  }, [phone]);
+  }, [phone, accountType]);
 
   const selectedConversation = data.conversations.find((c) => c.id === selectedId) ?? null;
   const messages = selectedId ? (messagesCache[selectedId] ?? []) : [];
@@ -147,6 +148,11 @@ export function DashboardShell({
               <button type="button" onClick={() => setPairingOpen(false)} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">✕</button>
             </div>
             <form onSubmit={handlePairing} className="mt-5 space-y-4">
+              <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-account-type">Tipo de conta</label>
+              <select id="whatsapp-account-type" value={accountType} onChange={(event) => setAccountType(event.target.value === "personal" ? "personal" : "business")} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100">
+                <option value="business">WhatsApp Business</option>
+                <option value="personal">WhatsApp pessoal</option>
+              </select>
               <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Telefone com código do país e DDD</label>
               <input id="whatsapp-phone" inputMode="numeric" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s()-]/g, ""))} placeholder="5511999999999" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
               <Button type="submit" disabled={pairingLoading || phone.replace(/\D/g, "").length < 10} className="w-full">
