@@ -166,7 +166,7 @@ returns text
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $fn$
 declare
   v_phone_number text;
 begin
@@ -191,7 +191,7 @@ begin
 
   return v_phone_number;
 end;
-$;
+$fn$;
 
 revoke all on function public.get_baileys_connection_identity(uuid)
   from public, anon, authenticated;
