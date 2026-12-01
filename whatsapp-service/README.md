@@ -42,7 +42,7 @@ Nunca publique códigos de pareamento, arquivos de autenticação, chaves ou nú
 
 - Somente chats individuais com JID `@s.whatsapp.net`.
 - Grupos, status, broadcasts e JIDs LID não são ingeridos.
-- Eventos `notify` e `append` são aceitos para registrar mensagens recebidas e enviadas pela conta vinculada.
+- Eventos `notify` e `append` são aceitos, mas somente mensagens recebidas são persistidas. Mensagens próprias (`fromMe`) são descartadas.
 - Sincronização de histórico é desativada.
 - Mensagens de protocolo, reações, revogações e tipos não suportados são ignorados.
 - Mídias não são baixadas; somente tipo, legenda e metadados básicos são armazenados.
