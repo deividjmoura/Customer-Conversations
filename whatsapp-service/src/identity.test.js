@@ -18,7 +18,7 @@ test("accepts Brazilian mobile JID with the legacy ninth-digit variant", () => {
 
 test("accepts the current ninth-digit JID when the stored number is legacy", () => {
   assert.equal(
-    ownerIdentityMatchesPhone(["5511999999999@s.whatsapp.net"], "+55119999999"),
+    ownerIdentityMatchesPhone(["5511999999999@s.whatsapp.net"], "+551199999999"),
     true,
   );
 });
