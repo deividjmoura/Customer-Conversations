@@ -75,3 +75,16 @@ export function buildIdentityDecision({ jids, configuredPhone }) {
 export function identityIsVerified(decision) {
   return decision?.verified === true && decision?.reason === "identity_match";
 }
+
+/**
+ * A pairing-only session may contain partial credentials after requestPairingCode.
+ * Reset automatically only for 401/408 while the session is not registered.
+ */
+export function shouldResetUnregisteredAuth({ registered, statusCode }) {
+  return registered !== true && (statusCode === 401 || statusCode === 408);
+}
+
+/** A connected, registered session requires explicit confirmation before reset. */
+export function requiresResetConfirmation({ registered, connected, confirm }) {
+  return registered === true && connected === true && confirm !== true;
+}
