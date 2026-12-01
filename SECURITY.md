@@ -11,8 +11,8 @@ A ingestão futura deverá ocorrer por um serviço confiável, fora do cliente.
 - Supabase Auth identifica o usuário.
 - Cada novo cadastro recebe uma organização própria pela trigger
   `handle_new_user`.
-- RLS filtra registros pela organização retornada por
-  `current_org_id()`.
+- RLS filtra registros pela organização retornada pelo helper
+  `private.current_org_id()`.
 - A view `conversation_summaries` usa `security_invoker = true`.
 - O cliente recebe somente a chave pública anon; service role nunca
   deve ser enviada ao navegador.
@@ -32,7 +32,7 @@ A ingestão futura deverá ocorrer por um serviço confiável, fora do cliente.
 O papel `service_role` é privilegiado e ignora RLS. Ele não deve ser
 usado no navegador nem adicionado a variáveis `NEXT_PUBLIC_*`.
 
-## Migrations de segurança
+## Migrations de segurança e desempenho
 
 - `0006_security_hardening_readonly.sql`: isolamento de tenant,
   mensagens somente leitura, signup com organização exclusiva e
@@ -40,8 +40,12 @@ usado no navegador nem adicionado a variáveis `NEXT_PUBLIC_*`.
 - `0007_profile_least_privilege.sql`: atualização somente da coluna
   `full_name` do próprio perfil.
 - `0008_readonly_client_privileges.sql`: remove grants amplos de
-  `anon` e de escrita de `authenticated`, mantém leitura e aplica
-  privilégios padrão mínimos para objetos futuros.
+  `anon` e de escrita de `authenticated`.
+- `0009_private_rls_helpers_readonly.sql`: move o helper de tenant
+  para `private`, elimina políticas administrativas de escrita
+  incompatíveis com o escopo read-only e otimiza os predicados RLS.
+- `0010_index_remaining_foreign_keys.sql`: adiciona índices para
+  chaves estrangeiras sem cobertura.
 
 ## Verificação realizada no projeto conectado
 
@@ -53,8 +57,22 @@ Em 1º de dezembro de 2026:
 - `authenticated` possui somente SELECT nas tabelas/views públicas.
 - A coluna `profiles.full_name` permite UPDATE; `role` e
   `organization_id` não permitem.
+- Helper de tenant localizado no schema `private`; função pública
+  antiga removida.
+- Políticas antigas de escrita administrativa removidas.
+- Índices adicionados às quatro chaves estrangeiras apontadas pelo linter.
 - Nenhum registro de organização, usuário, cliente, conversa ou
   mensagem foi encontrado no banco.
+
+O linter do Supabase não reporta mais políticas permissivas duplicadas,
+nem helper de tenant SECURITY DEFINER exposto no schema público. Resta
+um aviso de segurança para a RPC `record_admin_access`, que é
+intencional: a aplicação precisa registrar visualizações sem conceder
+INSERT direto na tabela de auditoria. A função valida a identidade e
+a organização da conversa antes de gravar.
+
+Os avisos de índices não utilizados são esperados neste momento porque
+o banco ainda está vazio; não remova índices apenas por essa métrica.
 
 As verificações de privilégios foram feitas no catálogo do PostgreSQL
 com `has_table_privilege` e `has_column_privilege`. Isso confirma os
