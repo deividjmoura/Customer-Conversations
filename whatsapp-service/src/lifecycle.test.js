@@ -143,11 +143,13 @@ test("identity_match limpa explicitamente a rejeição anterior", () => {
   assert.equal(identityIsVerified({ verified: false, reason: "identity_mismatch" }), false);
 });
 
-test("automatic auth reset is limited to unregistered sessions closing with 401 or 408", () => {
+test("automatic auth reset is limited to unregistered sessions closing with 401, 408 or 516", () => {
   assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 401 }), true);
   assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 408 }), true);
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 516 }), true);
   assert.equal(shouldResetUnregisteredAuth({ registered: true, statusCode: 401 }), false);
   assert.equal(shouldResetUnregisteredAuth({ registered: true, statusCode: 408 }), false);
+  assert.equal(shouldResetUnregisteredAuth({ registered: true, statusCode: 516 }), false);
   assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 500 }), false);
 });
 
