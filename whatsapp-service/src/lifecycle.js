@@ -62,7 +62,7 @@ export function resolveCloseStatus({ loggedOut, identityRejected }) {
  * - Falha em obter o telefone configurado => `verified: false`, `reason: "identity_unavailable"`
  *   (não deve ser confundido com divergência de identidade).
  */
-export function buildIdentityDecision({ jids, configuredPhone }) {
+export function buildIdentityDecision({Decision({ jids, configuredPhone }) {
   if (configuredPhone === null || configuredPhone === undefined || configuredPhone === "") {
     return { verified: false, reason: "identity_unavailable" };
   }
@@ -78,10 +78,11 @@ export function identityIsVerified(decision) {
 
 /**
  * A pairing-only session may contain partial credentials after requestPairingCode.
- * Reset automatically only for 401/408 while the session is not registered.
+ * Reset automatically for 401/408/516 while the session is not registered.
+ * 516 is currently common on some WhatsApp Business accounts right after pair-success.
  */
 export function shouldResetUnregisteredAuth({ registered, statusCode }) {
-  return registered !== true && (statusCode === 401 || statusCode === 408);
+  return registered !== true && (statusCode === 401 || statusCode === 408 || statusCode === 516);
 }
 
 /** A connected, registered session requires explicit confirmation before reset. */
