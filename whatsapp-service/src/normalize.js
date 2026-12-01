@@ -61,7 +61,6 @@ export function normalizeBaileysMessage(message) {
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
   if (typeof key.remoteJid !== "string" || !key.remoteJid.endsWith("@s.whatsapp.net")) return null;
   if (key.remoteJid === "status@broadcast" || key.remoteJid.endsWith("@g.us")) return null;
-  if (key.remoteJidAlt && !key.remoteJidAlt.endsWith("@s.whatsapp.net")) return null;
 
   const phoneDigits = key.remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
   if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return null;

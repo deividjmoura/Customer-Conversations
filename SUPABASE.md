@@ -12,10 +12,7 @@ Em **Project Settings → API**, use somente:
 - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
 - **anon public key** → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 
-A chave `service_role` não é necessária para o fluxo atual de leitura
-e nunca deve receber o prefixo `NEXT_PUBLIC_` nem ser colocada no
-navegador. Não a configure na Vercel se a aplicação não tiver uma
-necessidade server-side concreta.
+A chave `service_role` não é necessária no frontend e nunca deve receber o prefixo `NEXT_PUBLIC_` nem ser colocada no navegador ou na Vercel. O serviço Baileys independente a utiliza somente nas variáveis privadas da Railway para chamar RPCs restritas.
 
 ## 2. Conectar o Next.js
 

@@ -31,10 +31,10 @@ A conexão precisa existir no banco e apontar para um vendedor da mesma organiza
 1. Aplique `supabase/migrations/0011_baileys_ingestion.sql` no projeto Supabase dedicado.
 2. Crie a conexão em `whatsapp_connections` pelo fluxo administrativo autorizado. Não invente nem reutilize IDs de outra organização.
 3. Crie um serviço Railway apontando para este repositório e defina o Root Directory como `whatsapp-service`.
-4. Configure as variáveis acima, mantendo `WHATSAPP_CONNECT_ENABLED=false`.
-5. Monte um Railway Volume em `/app/data`.
-6. Faça o deploy e confira os logs. Configure `WHATSAPP_PAIR_PHONE` com o número da conta e, após reiniciar, use o código temporário no WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com número.
-7. Depois do pareamento e de confirmar que o volume persiste a sessão, habilite `WHATSAPP_CONNECT_ENABLED=true`.
+4. Monte um Railway Volume em `/app/data`.
+5. Configure `WHATSAPP_CONNECT_ENABLED=true`, `WHATSAPP_PAIR_PHONE` com o número da conta (DDI + DDD + número, somente dígitos) e as demais variáveis obrigatórias.
+6. Faça o deploy. Copie o código temporário dos logs privados e use no WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com número.
+7. Confirme que a sessão persiste no volume. Em reinicializações seguintes, o serviço deve reconectar sem novo pareamento. Desative/remova `WHATSAPP_PAIR_PHONE` após parear.
 
 Nunca publique códigos de pareamento, arquivos de autenticação, chaves ou números pessoais em commits, tickets ou logs compartilhados.
 

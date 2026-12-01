@@ -17,6 +17,14 @@ test("normaliza mensagem direta recebida", () => {
   assert.equal(event.message_type, "text");
 });
 
+test("aceita JID de telefone quando o alias alternativo é LID", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJidAlt: "opaque@lid" },
+  });
+  assert.equal(event.customer_phone, "+5511999999999");
+});
+
 test("normaliza mensagem enviada pela conta conectada sem criar envio", () => {
   const event = normalizeBaileysMessage({
     ...base,
