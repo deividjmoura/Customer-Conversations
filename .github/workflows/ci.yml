@@ -44,5 +44,8 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Install service dependencies
+        run: npm install --no-package-lock
+
       - name: Run service tests
         run: npm test
