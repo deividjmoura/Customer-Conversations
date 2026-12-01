@@ -154,7 +154,8 @@ export function DashboardShell({
                 <option value="personal">WhatsApp pessoal</option>
               </select>
               <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Número da conta WhatsApp</label>
-              <input id="whatsapp-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))} placeholder="+55 47 99616-2721 ou 4796162721" aria-describedby="whatsapp-phone-help" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />\n              <p id="whatsapp-phone-help" className="-mt-2 text-xs text-slate-500">Aceita número nacional ou internacional, com ou sem formatação. Números brasileiros sem código do país recebem +55 automaticamente.</p>
+              <input id="whatsapp-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))} placeholder="+55 47 99616-2721 ou 4796162721" aria-describedby="whatsapp-phone-help" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+              <p id="whatsapp-phone-help" className="-mt-2 text-xs text-slate-500">Aceita número nacional ou internacional, com ou sem formatação. Números brasileiros sem código do país recebem +55 automaticamente.</p>
               <Button type="submit" disabled={pairingLoading || phone.replace(/\D/g, "").length < 8 || phone.replace(/\D/g, "").length > 15} className="w-full">
                 {pairingLoading ? "Gerando código..." : "Gerar código de pareamento"}
               </Button>
