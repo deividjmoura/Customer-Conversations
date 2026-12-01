@@ -12,13 +12,8 @@ import { shouldReconnect, resolveCloseStatus, buildIdentityDecision } from "./li
 import { ownerIdentityMatchesPhone } from "./identity.js";
 
 const config = loadConfig();
-if (!config.enabled) {
-  console.log("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");
-  process.exit(0);
-}
-
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
-const supabase = createSupabaseRpc(config);
+const supabase = config.enabled ? createSupabaseRpc(config) : null;
 let reconnectTimer = null;
 let pairingTimer = null;
 let stopping = false;
@@ -177,7 +172,7 @@ async function shutdown(signal) {
   console.log(`Received ${signal}; shutting down WhatsApp connector.`);
   try {
     activeSocket?.end(undefined);
-    await supabase.setStatus("disconnected");
+    if (supabase) await supabase.setStatus("disconnected");
   } catch (error) {
     console.error("Shutdown cleanup failed:", error.message);
   }
@@ -188,8 +183,12 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
 startHttpServer();
-connect().catch(async error => {
-  console.error("WhatsApp connector failed to start:", error.message);
-  try { await supabase.setStatus("error"); } catch {}
-  process.exitCode = 1;
-});
+if (config.enabled) {
+  connect().catch(async error => {
+    console.error("WhatsApp connector failed to start:", error.message);
+    try { await supabase.setStatus("error"); } catch {}
+    process.exitCode = 1;
+  });
+} else {
+  console.log("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");
+}
