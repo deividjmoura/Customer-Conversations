@@ -29,8 +29,10 @@ A ingestão ocorre por um serviço Baileys independente, fora do cliente web, us
 | Alterar `profiles.full_name` | Não | Sim, somente o próprio perfil via RLS |
 | Gravar auditoria | Não | Apenas via RPC `record_admin_access` |
 
-O papel `service_role` é privilegiado e ignora RLS. Ele não deve ser
-usado no navegador nem adicionado a variáveis `NEXT_PUBLIC_*`.
+O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas variáveis privadas do serviço Railway Baileys; nunca no navegador, Vercel ou em variáveis `NEXT_PUBLIC_*`.
+- A migration `0011_baileys_ingestion.sql` expõe duas RPCs apenas para `service_role`. A RPC de ingestão deriva organização e vendedor da conexão cadastrada, rejeita conexão inválida e atualiza `unread_count` somente quando a mensagem é realmente inserida.
+- A unicidade `(organization_id, customer_id, whatsapp_connection_id)` impede conversas duplicadas; `(conversation_id, external_message_id)` torna a ingestão idempotente.
+- A sessão Baileys é mantida em volume persistente privado na Railway. Nunca versionar credenciais, QR/códigos de pareamento ou o conteúdo do volume.
 
 ## Migrations de segurança e desempenho
 
@@ -46,6 +48,7 @@ usado no navegador nem adicionado a variáveis `NEXT_PUBLIC_*`.
   incompatíveis com o escopo read-only e otimiza os predicados RLS.
 - `0010_index_remaining_foreign_keys.sql`: adiciona índices para
   chaves estrangeiras sem cobertura.
+- `0011_baileys_ingestion.sql`: cria ingestão confiável por RPC, com validação de conexão, isolamento de tenant, deduplicação e atualização atômica de não lidas.
 
 ## Verificação realizada no projeto conectado
 
@@ -95,8 +98,9 @@ mas não substitui um teste end-to-end com duas contas reais.
 - Testar isolamento ponta a ponta com duas contas reais em organizações
   distintas.
 - Configurar e testar os redirects de Auth no domínio final.
-- Implementar o conector WhatsApp em ambiente separado, com segredo
-  server-side e validação de assinatura.
+- Aplicar e validar a migration `0011_baileys_ingestion.sql` no projeto conectado.
+- Configurar serviço Railway, volume persistente, segredo `service_role` e pareamento controlado.
+- Testar recebimento real e isolamento entre organizações antes de liberar uso interno.
 - Testar upload/entrega de mídias com URLs privadas e expiração.
 - Definir retenção, exclusão e exportação de dados pessoais antes de
   receber conversas reais.

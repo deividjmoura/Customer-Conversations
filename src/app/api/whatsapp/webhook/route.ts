@@ -1,1 +1,17 @@
-/**\n * Endpoint de webhook externo deliberadamente desativado.\n *\n * O conector usado pelo produto é Baileys em um serviço privado separado;\n * ele grava via RPC restrita no Supabase. Este endpoint não aceita payloads\n * da Meta nem eventos enviados por terceiros.\n */\nimport { NextResponse } from "next/server";\n\nexport const runtime = "nodejs";\n\nexport async function POST(_request: Request) {\n  return NextResponse.json(\n    { accepted: false, persisted: false, reason: "Webhook externo não utilizado pelo conector Baileys." },\n    { status: 503 },\n  );\n}\n
+/**
+ * Endpoint de webhook externo deliberadamente desativado.
+ *
+ * O conector usado pelo produto é Baileys em um serviço privado separado;
+ * ele grava via RPC restrita no Supabase. Este endpoint não aceita payloads
+ * da Meta nem eventos enviados por terceiros.
+ */
+import { NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+
+export async function POST(_request: Request) {
+  return NextResponse.json(
+    { accepted: false, persisted: false, reason: "Webhook externo não utilizado pelo conector Baileys." },
+    { status: 503 },
+  );
+}
