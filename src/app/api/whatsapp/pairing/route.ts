@@ -96,12 +96,16 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({ phone }),
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(30_000),
     });
     const responseText = await response.text();
     let result: { code?: unknown; error?: unknown; message?: unknown; expiresInSeconds?: unknown } = {};
     try {
-      result = responseText ? JSON.parse(responseText) : {};
+      const parsed: unknown = responseText ? JSON.parse(responseText) : {};
+      if (typeof parsed === "string") result = { error: parsed };
+      else if (parsed && typeof parsed === "object") {
+        result = parsed as typeof result;
+      }
     } catch {
       result = { error: responseText.trim() };
     }
