@@ -1,0 +1,170 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { DashboardData, Message } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { LogoutIcon, MessageSquareIcon } from "@/components/ui/icons";
+import { ConversationList } from "./conversation-list";
+import { MessageViewer } from "./message-viewer";
+import { CustomerInfoPanel } from "./customer-info-panel";
+
+interface DashboardShellProps {
+  data: DashboardData;
+  initialConversationId: string | null;
+}
+
+export function DashboardShell({
+  data,
+  initialConversationId,
+}: DashboardShellProps) {
+  const router = useRouter();
+  const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
+  const [messagesCache, setMessagesCache] = useState<Record<string, Message[]>>({});
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const [phone, setPhone] = useState("55");
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingLoading, setPairingLoading] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+
+  const fetchMessages = useCallback(async (id: string) => {
+    if (messagesCache[id]) return;
+    setLoadingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/conversations/${id}/messages`, { cache: "no-store" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error ?? "Erro ao carregar mensagens.");
+      }
+      const body = (await res.json()) as { messages: Message[] };
+      setMessagesCache((prev) => ({ ...prev, [id]: body.messages }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro desconhecido.");
+    } finally {
+      setLoadingId(null);
+    }
+  }, [messagesCache]);
+
+  useEffect(() => {
+    if (initialConversationId) fetchMessages(initialConversationId);
+  }, [initialConversationId, fetchMessages]);
+
+  const handleSelect = useCallback((id: string) => {
+    setSelectedId(id);
+    setInfoOpen(false);
+    fetchMessages(id);
+  }, [fetchMessages]);
+
+  const handleBack = useCallback(() => setSelectedId(null), []);
+
+  const handleLogout = useCallback(async () => {
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      if (supabase) await supabase.auth.signOut();
+    }
+    router.push("/login");
+    router.refresh();
+  }, [router]);
+
+  const handlePairing = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPairingLoading(true);
+    setPairingError(null);
+    setPairingCode(null);
+    try {
+      const response = await fetch("/api/whatsapp/pairing", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phone }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Não foi possível gerar o código.");
+      setPairingCode(result.code);
+    } catch (err) {
+      setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
+    } finally {
+      setPairingLoading(false);
+    }
+  }, [phone]);
+
+  const selectedConversation = data.conversations.find((c) => c.id === selectedId) ?? null;
+  const messages = selectedId ? (messagesCache[selectedId] ?? []) : [];
+
+  return (
+    <div className="flex h-screen flex-col bg-slate-100">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
+            <MessageSquareIcon className="h-4 w-4" />
+          </div>
+          <span className="text-sm font-semibold text-slate-900">Conversas</span>
+          {data.mode === "demo" && <Badge variant="warning">Demonstração</Badge>}
+        </div>
+        <div className="flex items-center gap-3">
+          {data.mode === "supabase" && data.isAdmin && (
+            <Button size="sm" onClick={() => { setPairingOpen(true); setPairingError(null); setPairingCode(null); }}>
+              Conectar WhatsApp
+            </Button>
+          )}
+          {data.userEmail && <span className="hidden text-sm text-slate-500 sm:inline">{data.userEmail}</span>}
+          <Button variant="ghost" size="sm" onClick={handleLogout}>
+            <LogoutIcon className="h-4 w-4" />
+            <span className="hidden sm:inline">Sair</span>
+          </Button>
+        </div>
+      </header>
+
+      <main className="flex flex-1 overflow-hidden">
+        <div className={cn("w-full flex-col border-r border-slate-200 sm:flex sm:w-80 lg:w-96", selectedId ? "hidden sm:flex" : "flex")}>
+          <ConversationList conversations={data.conversations} sellers={data.sellers} selectedId={selectedId} onSelect={handleSelect} />
+        </div>
+        <div className={cn("flex-1 flex-col", selectedId ? "flex" : "hidden sm:flex")}>
+          <MessageViewer conversation={selectedConversation} messages={messages} loading={loadingId === selectedId && !messages.length} error={error} mode={data.mode} infoOpen={infoOpen} onBack={handleBack} onToggleInfo={() => setInfoOpen((o) => !o)} />
+        </div>
+        <div className={cn("fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] border-l border-slate-200 bg-white shadow-xl transition-transform", infoOpen ? "flex translate-x-0 flex-col" : "hidden translate-x-full", "lg:static lg:z-auto lg:w-80 lg:max-w-none lg:shadow-none lg:translate-x-0 lg:flex")}>
+          <CustomerInfoPanel conversation={selectedConversation} messages={messages} mode={data.mode} />
+        </div>
+      </main>
+
+      {infoOpen && <div className="fixed inset-0 z-30 bg-black/20 lg:hidden" onClick={() => setInfoOpen(false)} />}
+
+      {pairingOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="pairing-title">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="pairing-title" className="text-lg font-semibold text-slate-900">Conectar WhatsApp</h2>
+                <p className="mt-1 text-sm text-slate-500">Informe o número da conta que será vinculada.</p>
+              </div>
+              <button type="button" onClick={() => setPairingOpen(false)} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">✕</button>
+            </div>
+            <form onSubmit={handlePairing} className="mt-5 space-y-4">
+              <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Telefone com código do país e DDD</label>
+              <input id="whatsapp-phone" inputMode="numeric" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s()-]/g, ""))} placeholder="5511999999999" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+              <Button type="submit" disabled={pairingLoading || phone.replace(/\D/g, "").length < 10} className="w-full">
+                {pairingLoading ? "Gerando código..." : "Gerar código de pareamento"}
+              </Button>
+            </form>
+            {pairingError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{pairingError}</p>}
+            {pairingCode && (
+              <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
+                <p className="text-sm font-medium text-emerald-900">Seu código de pareamento</p>
+                <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-emerald-950">{pairingCode}</p>
+                <p className="mt-3 text-left text-sm leading-6 text-emerald-900">No celular, abra o WhatsApp → Dispositivos conectados → Conectar dispositivo → Conectar com número de telefone. Digite o código acima.</p>
+              </div>
+            )}
+            <p className="mt-4 text-xs leading-5 text-slate-500">O código é temporário. Não compartilhe com ninguém. Esta integração apenas recebe e exibe mensagens.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
