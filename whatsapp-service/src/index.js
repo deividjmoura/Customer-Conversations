@@ -16,7 +16,6 @@ import {
   canStartConnection,
   settleInBatches,
   identityIsVerified,
-  MAX_RECONNECT_ATTEMPTS,
 } from "./lifecycle.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
