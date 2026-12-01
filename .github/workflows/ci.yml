@@ -29,3 +29,20 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  whatsapp-service:
+    name: Baileys service tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: whatsapp-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run service tests
+        run: npm test
