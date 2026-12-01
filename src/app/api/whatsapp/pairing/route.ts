@@ -98,18 +98,32 @@ export async function POST(request: NextRequest) {
       cache: "no-store",
       signal: AbortSignal.timeout(20_000),
     });
-    const result = await response.json().catch(() => ({}));
+    const responseText = await response.text();
+    let result: { code?: unknown; error?: unknown; message?: unknown; expiresInSeconds?: unknown } = {};
+    try {
+      result = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      result = { error: responseText.trim() };
+    }
     if (!response.ok) {
       console.warn("WhatsApp pairing service rejected the request.");
-      return NextResponse.json(
-        { error: "A conexão foi registrada, mas o código não pôde ser gerado agora. Tente novamente com o mesmo número; não cadastre outra conexão." },
-        { status: response.status >= 500 ? 502 : response.status },
-      );
+      const serviceError = typeof result.error === "string" && result.error.trim()
+        ? result.error
+        : typeof result.message === "string" && result.message.trim()
+          ? result.message
+          : "O serviço WhatsApp recusou a solicitação.";
+      return NextResponse.json({ error: serviceError }, { status: response.status });
     }
     if (typeof result.code !== "string" || !result.code) {
-      return NextResponse.json({ error: "A conexão foi registrada, mas o serviço não gerou o código. Tente novamente com o mesmo número; não cadastre outra conexão." }, { status: 502 });
+      return NextResponse.json({ error: "O serviço não gerou o código de pareamento." }, { status: 502 });
     }
-    return NextResponse.json({ code: result.code }, { headers: { "cache-control": "no-store" } });
+    const expiresInSeconds = typeof result.expiresInSeconds === "number" && Number.isFinite(result.expiresInSeconds)
+      ? Math.max(1, Math.floor(result.expiresInSeconds))
+      : 60;
+    return NextResponse.json(
+      { code: result.code, expiresInSeconds },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch {
     console.warn("WhatsApp pairing service is unavailable; connection registration was preserved.");
     return NextResponse.json({ error: "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão." }, { status: 502 });
