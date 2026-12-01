@@ -59,6 +59,8 @@ function extractPayload(message) {
 export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
+  // This connector is strictly inbound-only: never persist messages sent by the linked account.
+  if (key.fromMe === true) return null;
   if (typeof key.remoteJid !== "string" || !key.remoteJid.endsWith("@s.whatsapp.net")) return null;
   if (key.remoteJid === "status@broadcast" || key.remoteJid.endsWith("@g.us")) return null;
 
@@ -76,7 +78,7 @@ export function normalizeBaileysMessage(message) {
 
   return {
     external_message_id: key.id.slice(0, 200),
-    direction: key.fromMe === true ? "outbound" : "inbound",
+    direction: "inbound",
     message_type: payload.type,
     content,
     customer_phone: `+${phoneDigits}`,
