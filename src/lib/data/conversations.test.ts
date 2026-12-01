@@ -29,7 +29,7 @@ describe("getConversationMessages", () => {
     createClientMock.mockResolvedValue(supabaseMock);
   });
 
-  it("retorna mensagens mesmo quando a RPC de auditoria falha", async () => {
+  it("retorna mensagens mesmo quando a RPC de auditoria retorna erro", async () => {
     const result = await getConversationMessages("conversation-1");
     expect(result.error).toBeNull();
     expect(result.messages).toHaveLength(1);
@@ -37,5 +37,12 @@ describe("getConversationMessages", () => {
       p_conversation_id: "conversation-1",
       p_action: "view",
     });
+  });
+
+  it("retorna mensagens mesmo quando a chamada de auditoria lança exceção", async () => {
+    supabaseMock.rpc.mockRejectedValueOnce(new Error("network failure"));
+    const result = await getConversationMessages("conversation-2");
+    expect(result.error).toBeNull();
+    expect(result.messages).toHaveLength(1);
   });
 });
