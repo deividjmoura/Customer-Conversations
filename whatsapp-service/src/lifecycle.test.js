@@ -8,6 +8,7 @@ import {
   canStartConnection,
   settleInBatches,
   MAX_RECONNECT_ATTEMPTS,
+  identityIsVerified,
 } from "./lifecycle.js";
 
 test("shouldReconnect reconecta após falha temporária", () => {
@@ -131,4 +132,11 @@ test("ingestão em lotes aguarda todos os resultados sem rejeição global", asy
   assert.equal(maximum, 5);
   assert.equal(outcomes.length, 12);
   assert.equal(outcomes.filter(item => item.status === "rejected").length, 1);
+});
+
+
+test("identity_match limpa explicitamente a rejeição anterior", () => {
+  assert.equal(identityIsVerified({ verified: true, reason: "identity_match" }), true);
+  assert.equal(identityIsVerified({ verified: false, reason: "identity_unavailable" }), false);
+  assert.equal(identityIsVerified({ verified: false, reason: "identity_mismatch" }), false);
 });
