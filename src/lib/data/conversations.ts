@@ -41,10 +41,15 @@ export async function getDashboardData(): Promise<DashboardData | null> {
   }
 
   // Vendedores (para o filtro).
-  const { data: sellers } = await supabase
+  const { data: sellers, error: sellersError } = await supabase
     .from("sellers")
     .select("id, name, avatar_url")
     .order("name", { ascending: true });
+
+  if (sellersError) {
+    console.error("Dashboard sellers query failed.");
+    throw new Error("Falha ao carregar vendedores.");
+  }
 
   return {
     mode: "supabase",
@@ -69,11 +74,16 @@ export async function getConversationMessages(
   const supabase = await createClient();
   if (!supabase) return { messages: [], error: "Sem conexão com o Supabase." };
 
-  // Registra o acesso administrativo (auditoria).
-  await supabase.rpc("record_admin_access", {
-    p_conversation_id: conversationId,
-    p_action: "view",
-  });
+  // A auditoria é best-effort: uma falha nela não deve bloquear a leitura.
+  try {
+    const { error: auditError } = await supabase.rpc("record_admin_access", {
+      p_conversation_id: conversationId,
+      p_action: "view",
+    });
+    if (auditError) console.warn("Conversation access audit failed.");
+  } catch {
+    console.warn("Conversation access audit failed.");
+  }
 
   const { data, error } = await supabase
     .from("messages")
