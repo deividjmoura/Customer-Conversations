@@ -61,28 +61,39 @@ Em 1º de dezembro de 2026:
   antiga removida.
 - Políticas antigas de escrita administrativa removidas.
 - Índices adicionados às quatro chaves estrangeiras apontadas pelo linter.
-- Nenhum registro de organização, usuário, cliente, conversa ou
-  mensagem foi encontrado no banco.
+- Um usuário administrador de teste foi criado pelo Supabase Auth;
+  a trigger criou um perfil e uma organização exclusiva.
+- Não existem clientes, vendedores, conexões WhatsApp, conversas,
+  mensagens ou eventos de auditoria.
+- Teste transacional de isolamento executado como papel
+  `authenticated`, usando o UUID do usuário real e uma organização
+  temporária de outra origem: o usuário viu exatamente uma organização
+  e um perfil (os próprios), viu a própria organização e não viu a
+  organização temporária. A transação foi revertida; nenhum dado de
+  teste permaneceu no banco.
 
-O linter do Supabase não reporta mais políticas permissivas duplicadas,
-nem helper de tenant SECURITY DEFINER exposto no schema público. Resta
-um aviso de segurança para a RPC `record_admin_access`, que é
-intencional: a aplicação precisa registrar visualizações sem conceder
-INSERT direto na tabela de auditoria. A função valida a identidade e
-a organização da conversa antes de gravar.
+O linter do Supabase reporta dois avisos de segurança:
+- `record_admin_access` é uma RPC SECURITY DEFINER executável por
+  usuários autenticados. Isso é intencional no modelo atual para
+  registrar visualizações sem conceder INSERT direto na tabela de
+  auditoria. A função valida a identidade e a organização da conversa.
+  Ainda assim, a superfície pública deve ser revista antes de produção.
+- A proteção contra senhas vazadas está desativada no projeto Auth.
+  A documentação Supabase informa que essa opção depende do plano Pro
+  ou superior; habilite-a em Auth → Settings quando disponível.
 
-Os avisos de índices não utilizados são esperados neste momento porque
-o banco ainda está vazio; não remova índices apenas por essa métrica.
+Os avisos de índices não utilizados são esperados enquanto as tabelas
+de conversas permanecem vazias; não remova índices apenas por essa métrica.
 
 As verificações de privilégios foram feitas no catálogo do PostgreSQL
-com `has_table_privilege` e `has_column_privilege`. Isso confirma os
-grants, mas não substitui testes end-to-end com dois usuários reais
-em organizações distintas.
+com `has_table_privilege` e `has_column_privilege`. O teste RLS acima
+foi executado com o papel autenticado e a identidade do usuário real,
+mas não substitui um teste end-to-end com duas contas reais.
 
 ## Limites ainda pendentes
 
-- Criar dois usuários de teste e executar teste negativo de isolamento
-  entre organizações.
+- Testar isolamento ponta a ponta com duas contas reais em organizações
+  distintas.
 - Configurar e testar os redirects de Auth no domínio final.
 - Implementar o conector WhatsApp em ambiente separado, com segredo
   server-side e validação de assinatura.
