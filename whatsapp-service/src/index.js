@@ -18,6 +18,8 @@ import {
   canStartConnection,
   settleInBatches,
   identityIsVerified,
+  shouldResetUnregisteredAuth,
+  requiresResetConfirmation,
 } from "./lifecycle.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
@@ -115,7 +117,7 @@ async function resetUnregisteredAuthAndReconnect() {
 async function resetAuthManually(confirm = false) {
   const registered = Boolean(activeAuthState?.creds?.registered || sessionRegistered);
   const connected = Boolean(activeSocket?.user);
-  if (registered && connected && !confirm) return false;
+  if (requiresResetConfirmation({ registered, connected, confirm })) return false;
 
   const previousSocket = activeSocket;
   activeSocket = null;
@@ -183,7 +185,7 @@ function startHttpServer() {
       try { body = await readJson(request); } catch { return sendJson(response, 400, { error: "Corpo da solicitação inválido." }); }
       const registered = Boolean(activeAuthState?.creds?.registered || sessionRegistered);
       const connected = Boolean(activeSocket?.user);
-      if (registered && connected && body.confirm !== true) {
+      if (requiresResetConfirmation({ registered, connected, confirm: body.confirm === true })) {
         return sendJson(response, 409, { error: "A sessão WhatsApp está registrada e conectada. Envie confirm:true para autorizar o reset." });
       }
       try {
@@ -373,7 +375,7 @@ async function connect() {
 
         // Pairing may persist partial creds.me before the user enters the code.
         // Reset only an unregistered session on 401/408; never erase a registered one.
-        if (!state.creds.registered && (status === DisconnectReason.loggedOut || status === 408)) {
+        if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode: status })) {
           console.warn("Unregistered WhatsApp pairing state expired; resetting auth data.");
           await resetUnregisteredAuthAndReconnect();
           return;
