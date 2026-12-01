@@ -18,6 +18,11 @@ export function createSupabaseRpc(config) {
   }
 
   return {
+    getConfiguredPhone() {
+      return rpc("get_baileys_connection_identity", {
+        p_connection_id: config.connectionId,
+      });
+    },
     ingest(event) {
       return rpc("ingest_baileys_message", {
         p_connection_id: config.connectionId,
