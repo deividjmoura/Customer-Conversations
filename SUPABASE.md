@@ -3,8 +3,6 @@
 Guia de configuração do projeto Supabase, migrations, autenticação,
 proteção dos dados (RLS e privilégios SQL) e validação da conexão.
 
----
-
 ## 1. Projeto
 
 O projeto dedicado Customer Conversations usa PostgreSQL no Supabase.
@@ -42,6 +40,8 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 5 | `0006_security_hardening_readonly.sql` | Isolamento de tenant e leitura de mensagens. |
 | 6 | `0007_profile_least_privilege.sql` | Atualização apenas do nome de exibição do próprio perfil. |
 | 7 | `0008_readonly_client_privileges.sql` | Privilégios mínimos para clientes anônimos e autenticados. |
+| 8 | `0009_private_rls_helpers_readonly.sql` | Helper de tenant em schema interno e remoção de políticas de escrita antigas. |
+| 9 | `0010_index_remaining_foreign_keys.sql` | Índices para chaves estrangeiras e filtros por organização. |
 
 ### Seed de demonstração
 
@@ -82,7 +82,8 @@ Em **Authentication → URL Configuration**:
   Redirect URLs permitidas.
 - Não use curingas amplos em produção se não forem necessários.
 
-O callback está em `src/app/auth/callback/route.ts`.
+O callback está em `src/app/auth/callback/route.ts` e valida o
+destino pós-login para aceitar somente caminhos da mesma origem.
 
 ## 5. Modelo de segurança
 
@@ -91,6 +92,10 @@ O callback está em `src/app/auth/callback/route.ts`.
   portanto respeita os privilégios e políticas das tabelas base.
 - Todas as políticas de leitura limitam os registros à organização
   associada ao usuário autenticado.
+- O helper `current_org_id()` fica no schema interno `private`.
+- As políticas antigas de escrita administrativa foram removidas:
+  este produto não permite mutações diretas de conversas, clientes,
+  vendedores, conexões ou mensagens pelo cliente.
 - Clientes anônimos não têm privilégios nas tabelas/views públicas.
 - Clientes autenticados têm leitura apenas nas tabelas/views públicas.
 - A única atualização direta permitida é a coluna `profiles.full_name`;
@@ -100,7 +105,8 @@ O callback está em `src/app/auth/callback/route.ts`.
   `record_admin_access`, executada com privilégios controlados e
   validando a organização da conversa.
 - Privilégios padrão também foram ajustados para que novos objetos
-  não recebam automaticamente permissões de escrita para clientes.
+  criados pelo papel de migração não recebam permissões de escrita
+  para clientes.
 
 Consulte [SECURITY.md](./SECURITY.md) para a matriz de permissões e
 as verificações executadas.
