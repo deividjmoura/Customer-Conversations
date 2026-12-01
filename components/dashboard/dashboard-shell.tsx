@@ -74,7 +74,7 @@ export function DashboardShell({
     router.refresh();
   }, [router]);
 
-  const handlePairing = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+  const handlePairing = useCallback(async (event: import("react").FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPairingLoading(true);
     setPairingError(null);
