@@ -1,262 +1,155 @@
 # Configuração — Guia Passo a Passo
 
-Este é o guia **completo** para configurar o projeto do início ao fim,
-sem depender de ajuda. Ele cobre: configuração do Supabase,
-conexão com o Next.js, variáveis de ambiente, execução de
-migrations, configuração de autenticação, verificação do RLS, teste
-da conexão, publicação no GitHub, configuração da Vercel, deploy e
-verificação.
+Este guia cobre instalação, configuração do Supabase, autenticação,
+validação de segurança e publicação na Vercel.
 
-Para detalhes específicos, consulte também:
+Documentação relacionada:
 - [ENVIRONMENT.md](./ENVIRONMENT.md) — variáveis de ambiente
-- [SUPABASE.md](./SUPABASE.md) — detalhes do Supabase
-- [DEPLOY.md](./DEPLOY.md) — detalhes do Vercel
+- [SUPABASE.md](./SUPABASE.md) — migrations, Auth e RLS
+- [SECURITY.md](./SECURITY.md) — controles e matriz de permissões
+- [DEPLOY.md](./DEPLOY.md) — publicação na Vercel
 
 ---
 
 ## 0. Requisitos
 
-- **Node.js** `>= 18.18.0` (18 ou superior). Verifique:
-
-  ```bash
-  node -v
-  ```
-
-- **npm** (incluído no Node).
-- Uma conta no **[Supabase](https://supabase.com)**.
-- Uma conta no **[Vercel](https://vercel.com)** (para a publicação).
-- Uma conta no **[GitHub](https://github.com)** (para o repositório).
-
----
+- Node.js `>= 18.18.0`
+- npm
+- Contas no GitHub, Supabase e Vercel
 
 ## 1. Obter o código
 
-Clone o repositório:
-
 ```bash
-git clone https://github.com/<seu-usuario>/<repositorio>.git
-cd <repositorio>
-```
-
-Instale as dependências:
-
-```bash
+git clone https://github.com/deividjmoura/Customer-Conversations.git
+cd Customer-Conversations
 npm install
 ```
 
-> O projeto funciona em **dois modos**. Sem variáveis do Supabase, ele
-> roda em **demonstração** com dados fictícios rotulados — perfeito
-> para conhecer a interface antes de configurar o Supabase.
+## 2. Demonstração local
 
----
-
-## 2. Rodar em demonstração (sem Supabase)
-
-Para validar a interface rapidamente:
+Sem variáveis Supabase, o projeto usa dados fictícios locais,
+identificados como demonstração:
 
 ```bash
 npm run dev
 ```
 
-Abra `http://localhost:3000`. Você entrará no **modo de
-demonstração** com dados fictícios, claramente identificados como
-"Demonstração". Nada de real é chamado.
+Abra `http://localhost:3000`.
 
-> Quando configurar o Supabase (passo 3), o aplicativo passará a usar
-> dados reais e exigirá login.
+## 3. Configurar o Supabase
 
----
+Crie um projeto dedicado no Supabase e copie:
+- Project URL
+- anon public key
 
-## 3. Criar o projeto Supabase
+Não configure a service role no frontend. A aplicação atual não
+precisa dela para leitura.
 
-1. Acesse [supabase.com](https://supabase.com) → **New project**.
-2. Defina nome, organização, senha do banco (**guarde-a**) e região.
-3. Aguarde o provisionamento.
-4. Em **Project Settings → API**, copie:
-   - **Project URL**
-   - **anon public key**
-   - **service_role key** (clique em **Show**)
+## 4. Variáveis de ambiente
 
-> Documentação detalhada: [SUPABASE.md](./SUPABASE.md), passo 1.
+Crie `.env.local`:
 
----
+```bash
+cp .env.example .env.local
+```
 
-## 4. Conectar o Next.js ao Supabase (variáveis de ambiente)
+Preencha:
 
-1. Na raiz do projeto:
+```dotenv
+NEXT_PUBLIC_SUPABASE_URL=https://<projeto>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<chave-anon>
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+```
 
-   ```bash
-   cp .env.example .env.local
-   ```
+Não coloque segredos em variáveis `NEXT_PUBLIC_*`.
 
-2. Edite `.env.local` e preencha:
+## 5. Aplicar migrations
 
-   ```
-   NEXT_PUBLIC_SUPABASE_URL=https://<projeto>.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=<chave-anon>
-   SUPABASE_SERVICE_ROLE_KEY=<chave-service-role>
-   NEXT_PUBLIC_SITE_URL=http://localhost:3000
-   ```
-
-> A chave `SUPABASE_SERVICE_ROLE_KEY` **não** tem o prefixo
-> `NEXT_PUBLIC_`, portanto **nunca** vai para o navegador. Se o app não
-> usa diretamente, você pode removê-la.
-
-> Detalhes das variáveis: [ENVIRONMENT.md](./ENVIRONMENT.md).
-
----
-
-## 5. Executar os migrations
-
-Abra o **SQL Editor** do Supabase e execute os arquivos de
-`supabase/migrations/`, **um por um, na ordem**:
-
+No SQL Editor do Supabase, aplique, um por vez e na ordem:
 1. `0001_init_schema.sql`
 2. `0002_rls_policies.sql`
-3. `0003_seed_demo.sql` (dados de demonstração fictícios)
-4. `0004_audit_log.sql`
-5. `0005_realtime.sql`
+3. `0004_audit_log.sql`
+4. `0005_realtime.sql`
+5. `0006_security_hardening_readonly.sql`
+6. `0007_profile_least_privilege.sql`
+7. `0008_readonly_client_privileges.sql`
 
-> Cada migration é **idempotente** — segura para reexecutar.
-> Detalhes e opção com o CLI: [SUPABASE.md](./SUPABASE.md), passo 3.
+**Não aplique `0003_seed_demo.sql` em um ambiente que receberá
+conversas reais.** Ela contém dados fictícios e é destinada apenas a
+uma base isolada de demonstração. O banco conectado ao projeto foi
+mantido vazio intencionalmente.
 
----
+Atenção: `supabase db push` executa todas as migrations pendentes,
+inclusive a seed `0003`. Não use esse comando em um ambiente real
+sem antes excluir a seed do conjunto de migrations.
 
-## 6. Configurar a Autenticação
+## 6. Configurar autenticação
 
-1. No Supabase, vá a **Authentication → URL Configuration**.
-2. Em **Site URL**, coloque `http://localhost:3000` (dev).
-3. Em **Redirect URLs**, adicione `http://localhost:3000/**`.
-4. Crie o **primeiro administrador**:
-   - **Authentication → Users → Add user** (e-mail + senha),
-     **ou** registre-se pelo próprio app em `/login`.
+1. No Supabase, abra **Authentication → URL Configuration**.
+2. Configure a Site URL para o domínio do ambiente.
+3. Adicione `http://localhost:3000/**` às Redirect URLs locais.
+4. Em **Authentication → Users → Add user**, crie o primeiro usuário.
 
-A trigger de `0002` cria automaticamente o perfil de administrador
-quando um novo usuário se cadastra, associando-o à primeira
-organização.
+A trigger cria um perfil de administrador e uma organização exclusiva
+para cada novo cadastro. O comportamento antigo de associar usuários
+à primeira organização foi substituído pela migration `0006`.
 
-> Detalhes: [SUPABASE.md](./SUPABASE.md), passo 4.
+## 7. Validar segurança
 
----
+Confirme que:
+- RLS está habilitado em todas as tabelas públicas.
+- `anon` não tem privilégios nas tabelas/views públicas.
+- `authenticated` tem leitura, mas não escrita direta.
+- Só `profiles.full_name` pode ser atualizado pelo próprio usuário.
+- `profiles.role` e `profiles.organization_id` não podem ser alterados
+  pelo cliente.
+- A view `conversation_summaries` usa `security_invoker = true`.
 
-## 7. Verificar a proteção do banco (RLS)
+Veja os comandos e resultados esperados em [SECURITY.md](./SECURITY.md).
 
-O banco está protegido por **Row Level Security**. Para testar:
-
-1. Com um usuário logado, confirme que ele vê **apenas** as
-   conversas de sua organização.
-2. No SQL Editor, você pode simular:
-
-   ```sql
-   set request.jwt.claims to '{"sub":"<uid-do-usuario>"}';
-   select * from public.conversation_summaries limit 5;
-   ```
-
-> Todas as tabelas têm RLS habilitado e filtram por
-> `organization_id`. Detalhes: [SUPABASE.md](./SUPABASE.md), passo 5.
-
----
-
-## 8. Testar a conexão localmente
-
-Com as variáveis definidas (passo 4) e as migrations aplicadas
-(passo 5):
+## 8. Testar localmente
 
 ```bash
 npm run dev
+npm run typecheck
+npm test
+npm run build
 ```
 
-1. Acesse `http://localhost:3000` → redirecionado para `/login`.
-2. Faça login com o administrador criado no passo 6.
-3. Teste:
-   - **Lista de conversas** carrega.
-   - **Pesquisa** e **filtros** (vendedor, data) funcionam.
-   - **Visualização de mensagens** funciona (sem envio).
-   - **Informações do cliente** são exibidas.
-4. Verifique a auditoria no SQL:
+Acesse `http://localhost:3000/login`, autentique-se e valide a
+interface. A lista de conversas permanecerá vazia até que dados
+válidos sejam importados por uma integração confiável.
 
-   ```sql
-   select * from public.admin_conversation_access
-   order by accessed_at desc limit 10;
-   ```
+## 9. Publicar na Vercel
 
-> Se as variáveis ainda não estiverem definidas, o app continua no
-> **modo demonstração** — as mensagens e conversas são fictícias.
+1. Importe o repositório no Vercel com preset Next.js.
+2. Configure as variáveis de ambiente no escopo correto:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `NEXT_PUBLIC_SITE_URL`
+3. Faça deploy de Preview e valide antes de qualquer release.
+4. Configure Redirect URLs correspondentes no Supabase Auth.
 
----
+Não publique variáveis secretas no navegador. Não promova um Preview
+para produção antes de validar autenticação, RLS e fluxo de dados.
 
-## 9. Publicar no GitHub
+## 10. Critérios de aceitação
 
-```bash
-git add .
-git commit -m "Módulo de visualização de conversas"
-git branch -M main
-git remote add origin https://github.com/<seu-usuario>/<repositorio>.git
-git push -u origin main
-```
+- [ ] Login Supabase funcional.
+- [ ] RLS e grants mínimos validados.
+- [ ] Isolamento por organização validado com dois usuários.
+- [ ] Visualização de conversas e mensagens após ingestão confiável.
+- [ ] Auditoria de acesso funcional.
+- [ ] Testes, typecheck e build aprovados.
+- [ ] Preview validado antes de produção.
 
-> O `.gitignore` já exclui `node_modules`, `.next`, `.env.local`.
-> **Nunca** commite segredos.
+## 11. Pendências
 
----
+A integração real com WhatsApp ainda não está implementada. A próxima
+etapa técnica é criar um conector confiável (WhatsApp pessoal ou
+Business, conforme o provedor e as regras aplicáveis), validar
+assinaturas/webhooks, normalizar eventos e gravar mensagens no banco
+sem expor credenciais no cliente.
 
-## 10. Configurar e publicar na Vercel
-
-1. No [Vercel](https://vercel.com/dashboard), clique em
-   **Add New → Project** e selecione o repositório.
-2. Confirme o preset **Next.js**.
-3. Em **Project Settings → Environment Variables**, adicione
-   (Production):
-
-   | Variável | Valor |
-   | --- | --- |
-   | `NEXT_PUBLIC_SUPABASE_URL` | `https://<projeto>.supabase.co` |
-   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `<chave-anon>` |
-   | `NEXT_PUBLIC_SITE_URL` | `https://<seu-dominio>.vercel.app` |
-
-4. **Redeploy** para incorporar as variáveis.
-5. Acesse a URL de produção e teste o login e as funcionalidades.
-
-> Detalhes: [DEPLOY.md](./DEPLOY.md).
-
----
-
-## 11. Validações finais (critérios de aceitação)
-
-- [ ] A aplicação funciona **localmente**.
-- [ ] A **autenticação** está integrada ao Supabase.
-- [ ] A **lista de conversas** funciona.
-- [ ] A **pesquisa** funciona.
-- [ ] Os **filtros** (vendedor, data) funcionam.
-- [ ] A **visualização das mensagens** funciona.
-- [ ] As **informações do cliente** são exibidas.
-- [ ] O **banco** está estruturado e protegido (RLS).
-- [ ] Os **dados de demonstração** estão identificados (e removidos
-      em produção, se desejado).
-- [ ] O **build de produção** passa (`npm run build`).
-- [ ] A aplicação está **preparada para publicação na Vercel**.
-
-Comandos para validar:
-
-```bash
-npm run typecheck   # tipos OK
-npm test            # testes passam
-npm run build       # build de produção passa
-```
-
----
-
-## 12. Pendências
-
-A **integração real com o WhatsApp** **não** é implementada nesta
-etapa — apenas a arquitetura/contratos estão prontos. Para implementar
-futuramente:
-
-- Implementar um `WhatsAppConnector` concreto
-  (ver `src/lib/whatsapp/connector.ts`).
-- Enviar eventos normalizados ao webhook
-  `POST /api/whatsapp/webhook` (contrato em
-  `src/lib/whatsapp/types.ts`).
-- Ative o subscribe Realtime em `src/lib/whatsapp/realtime.ts`.
-
-**Nenhuma conexão real é simulada** no estado atual do projeto.
+O escopo atual continua sendo somente leitura: não há envio de
+mensagens, CRM, Kanban ou automações comerciais.
