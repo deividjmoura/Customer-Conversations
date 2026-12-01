@@ -50,6 +50,11 @@ A repetição do registro é idempotente para o mesmo `WHATSAPP_CONNECTION_ID`: 
 - Logs não incluem corpo de mensagens, telefones, códigos de pareamento, credenciais ou conteúdo de sessão. Logs operacionais usam mensagens genéricas.
 - A chave `service_role` e o token de pareamento existem somente em variáveis privadas do serviço Railway e no proxy server-side da Vercel.
 
+## Operação e configuração
+
+- [ENVIRONMENT.md](./ENVIRONMENT.md): variáveis e limites operacionais.
+- [DEPLOY.md](./DEPLOY.md): deploy, retentativas e diagnóstico.
+
 ## Desenvolvimento e testes
 
 Requer Node.js 22+:
