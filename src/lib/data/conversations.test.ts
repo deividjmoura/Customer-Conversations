@@ -22,7 +22,7 @@ describe("getConversationMessages", () => {
     supabaseMock.from.mockReturnValue({
       select: () => ({
         eq: () => ({
-          order: async () => ({ data: [{ id: "message-1" } as Message], error: null }),
+          order: async () => ({ data: [{ id: "message-1" } as unknown as Message], error: null }),
         }),
       }),
     });
