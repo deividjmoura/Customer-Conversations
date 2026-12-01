@@ -48,9 +48,9 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 `0003_seed_demo.sql` contém conversas e clientes inteiramente fictícios.
 Ela é **opcional** e deve ser usada apenas em um ambiente isolado de
 demonstração. Não a aplique em uma base destinada a receber conversas
-reais. O projeto Supabase conectado foi mantido vazio de propósito:
-não há organizações, usuários, clientes, conversas ou mensagens
-semeadas neste momento.
+reais. O projeto Supabase conectado tem um usuário administrador e sua
+organização, criados no teste de autenticação; não há clientes,
+vendedores, conexões WhatsApp, conversas ou mensagens.
 
 Para aplicar as migrations obrigatórias, use o SQL Editor e execute
 os arquivos listados acima, um por vez, na ordem. Atenção: o comando
@@ -133,6 +133,24 @@ select
 ```
 
 O resultado esperado é `false, true, false, true, false`.
+
+### Teste transacional de isolamento
+
+O teste abaixo simula a identidade de um usuário autenticado, cria uma
+organização temporária em outra transação, verifica que ela não aparece
+para esse usuário e reverte tudo ao final. Execute somente em um banco
+de teste e substitua os UUIDs pelos valores correspondentes:
+
+```sql
+begin;
+insert into public.organizations (name, slug)
+values ('__rls_probe__', '__rls-probe__');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '<auth-user-uuid>', true);
+select count(*) from public.organizations; -- esperado: 1
+reset role;
+rollback;
+```
 
 ## 7. Dados de demonstração
 
