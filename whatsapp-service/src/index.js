@@ -83,7 +83,7 @@ async function waitForPairingSocket(timeoutMs = 10_000) {
     if (activeSocket?.requestPairingCode && socketPairingReady) return activeSocket;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  return activeSocket?.requestPairingCode ? activeSocket : null;
+  return null;
 }
 
 async function resetUnregisteredAuthAndReconnect() {
@@ -229,7 +229,9 @@ function startHttpServer() {
           });
         }
 
-        let socket = activeSocket?.requestPairingCode ? activeSocket : await waitForPairingSocket(10_000);
+        let socket = activeSocket?.requestPairingCode && socketPairingReady
+          ? activeSocket
+          : await waitForPairingSocket(10_000);
         if (!socket) {
           return sendJson(response, 503, { error: "O serviço WhatsApp ainda está reconectando. Aguarde alguns segundos e tente novamente." });
         }
