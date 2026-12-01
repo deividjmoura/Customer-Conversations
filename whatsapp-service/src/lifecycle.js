@@ -71,3 +71,7 @@ export function buildIdentityDecision({ jids, configuredPhone }) {
     ? { verified: true, reason: "identity_match" }
     : { verified: false, reason: "identity_mismatch" };
 }
+
+export function identityIsVerified(decision) {
+  return decision?.verified === true && decision?.reason === "identity_match";
+}
