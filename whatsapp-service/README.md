@@ -20,8 +20,10 @@ Serviço privado de ingestão de mensagens via sessão WhatsApp Web vinculada, i
 | `SUPABASE_URL` | Sim | URL HTTPS do projeto Supabase dedicado. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave service_role, somente no serviço privado Railway. |
 | `WHATSAPP_CONNECTION_ID` | Sim | UUID da conexão já cadastrada em `public.whatsapp_connections`. |
+| `WHATSAPP_PAIRING_TOKEN` | Sim | Segredo aleatório com pelo menos 32 caracteres; compartilhado somente com a variável server-side `WHATSAPP_SERVICE_TOKEN` da Vercel. |
 | `WHATSAPP_AUTH_DIR` | Não | Diretório da sessão; padrão `/app/data/whatsapp-auth`. |
-| `WHATSAPP_PAIR_PHONE` | Não | Número completo com DDI, apenas dígitos, para solicitar código de pareamento. |
+| `PORT` | Não | Porta HTTP do Railway; padrão `3001`. |
+| `WHATSAPP_AUTH_DIR` | Não | Diretório da sessão; padrão `/app/data/whatsapp-auth`. |
 | `LOG_LEVEL` | Não | Nível Pino; padrão `warn`. |
 
 A conexão precisa existir no banco e apontar para um vendedor da mesma organização. O serviço não cria organizações, vendedores ou conexões.
