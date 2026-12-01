@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -20,6 +19,7 @@ import {
   MAX_RECONNECT_ATTEMPTS,
 } from "./lifecycle.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
+import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
 
 const config = loadConfig();
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
@@ -54,21 +54,7 @@ async function readJson(request) {
 }
 
 function authorized(request) {
-  const supplied = request.headers.authorization || "";
-  const expected = `Bearer ${config.pairingToken}`;
-  const suppliedBuffer = Buffer.from(supplied);
-  const expectedBuffer = Buffer.from(expected);
-  return suppliedBuffer.length === expectedBuffer.length && timingSafeEqual(suppliedBuffer, expectedBuffer);
-}
-
-function withTimeout(promise, timeoutMs) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("pairing_timeout")), timeoutMs);
-    }),
-  ]).finally(() => clearTimeout(timer));
+  return matchesBearerToken(request.headers.authorization, config.pairingToken);
 }
 
 function startHttpServer() {
@@ -126,7 +112,7 @@ function startHttpServer() {
         if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
           return sendJson(response, 400, { error: "O telefone informado não corresponde ao número configurado para esta conexão." });
         }
-        const code = await withTimeout(activeSocket.requestPairingCode(phone), 15_000);
+        const code = await promiseWithTimeout(activeSocket.requestPairingCode(phone), 15_000);
         return sendJson(response, 200, { code });
       } catch {
         console.warn("WhatsApp pairing request failed or timed out.");
