@@ -34,13 +34,28 @@ export async function POST(request: NextRequest) {
   let accountType: "personal" | "business";
   try {
     const body = await request.json();
-    phone = String(body.phone || "").replace(/\D/g, "");
+    const rawPhone = String(body.phone || "").trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    // A leading + means the user supplied an international country code.
+    // Without +, 10/11 digits are treated as a Brazilian local number.
+    phone = rawPhone.startsWith("+")
+      ? digits
+      : digits.length === 10 || digits.length === 11
+        ? `55${digits}`
+        : digits;
     accountType = body.accountType === "personal" ? "personal" : "business";
+    if (
+      !/^\d{8,15}$/.test(phone) ||
+      !/^[1-9]/.test(phone) ||
+      (!rawPhone.startsWith("+") && digits.length < 10)
+    ) {
+      return NextResponse.json(
+        { error: "Informe um número válido, com DDD e código do país quando necessário." },
+        { status: 400 },
+      );
+    }
   } catch {
     return NextResponse.json({ error: "Informe o número do WhatsApp." }, { status: 400 });
-  }
-  if (!/^\d{10,15}$/.test(phone)) {
-    return NextResponse.json({ error: "Informe o número com código do país e DDD." }, { status: 400 });
   }
 
   const { error: registrationError } = await supabase.rpc("register_whatsapp_connection", {
