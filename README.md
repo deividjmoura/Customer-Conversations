@@ -34,25 +34,22 @@ Uma interface **SaaS profissional** com três áreas:
 
 ## Dois modos de funcionamento
 
-O projeto roda automaticamente em um dos dois modos:
-
 | Modo | Onde | Descrição |
 | --- | --- | --- |
-| **Demo** | variáveis Supabase ausentes | Dados **fictícios** rotulados como "Demonstração". Ideal para conhecer a interface. |
-| **Supabase** | variáveis presentes | Autenticação e dados **reais**, protegidos por RLS. |
+| **Demo** | variáveis Supabase ausentes | Dados **fictícios** locais, rotulados como "Demonstração". |
+| **Supabase** | variáveis presentes | Autenticação e dados reais, protegidos por RLS e grants mínimos. |
 
 ## Documentação
 
-- **[SETUP.md](./SETUP.md)** — guia completo passo a passo (do início
-  ao fim).
+- **[SETUP.md](./SETUP.md)** — guia passo a passo.
 - **[ENVIRONMENT.md](./ENVIRONMENT.md)** — variáveis de ambiente.
-- **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase,
-  migrations, auth, RLS.
+- **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase, migrations, auth e RLS.
+- **[SECURITY.md](./SECURITY.md)** — modelo de acesso, controles e validações.
 - **[DEPLOY.md](./DEPLOY.md)** — publicação na Vercel.
 
 ## Começando
 
-### Demonstração (sem configurar nada)
+### Demonstração local (sem Supabase)
 
 ```bash
 npm install
@@ -71,7 +68,9 @@ cp .env.example .env.local   # preencha com os dados do Supabase
 npm run dev
 ```
 
-E aplique as migrations no SQL Editor do Supabase (ordem numérica).
+Aplique as migrations obrigatórias conforme o [SUPABASE.md](./SUPABASE.md).
+A seed fictícia `0003_seed_demo.sql` é opcional e não deve ser aplicada
+em ambientes que receberão conversas reais.
 
 ## Comandos
 
@@ -99,17 +98,20 @@ Estrutura em `supabase/migrations/`:
 
 | Migration | Descrição |
 | --- | --- |
-| `0001_init_schema.sql` | Tabelas (organizations, profiles, sellers, whatsapp_connections, customers, conversations, messages, audit), enums, índices e a view `conversation_summaries`. |
+| `0001_init_schema.sql` | Tabelas, enums, índices e a view `conversation_summaries`. |
 | `0002_rls_policies.sql` | Row Level Security, funções de sessão e trigger de novo usuário. |
-| `0003_seed_demo.sql` | Dados **fictícios** de demonstração. |
+| `0003_seed_demo.sql` | Dados **fictícios**, opcionais e exclusivos para demonstração isolada. |
 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
 | `0005_realtime.sql` | Publicação Realtime e índice. |
+| `0006_security_hardening_readonly.sql` | Isolamento por tenant, mensagens somente leitura e auditoria com escopo de organização. |
+| `0007_profile_least_privilege.sql` | Permite atualizar somente o nome de exibição do próprio perfil. |
+| `0008_readonly_client_privileges.sql` | Remove privilégios de cliente anônimo e bloqueia mutações diretas por clientes autenticados. |
 
-Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
+Detalhes em **[SUPABASE.md](./SUPABASE.md)** e **[SECURITY.md](./SECURITY.md)**.
 
 ## Preparação para o WhatsApp
 
-A integração é **desacopada** do provedor. A camada de contratos está
+A integração é **desacoplada** do provedor. A camada de contratos está
 em `src/lib/whatsapp/` (`types.ts`, `connector.ts`, `realtime.ts`).
 Nenhum conector (Baileys, WPPConnect, Cloud API) é implementado nem
 simulado nesta etapa. Veja as pendências no final do
@@ -118,7 +120,9 @@ simulado nesta etapa. Veja as pendências no final do
 ## Segurança
 
 - Supabase Auth + controle administrativo.
-- Row Level Security em todas as tabelas (separação por organização).
+- RLS habilitado em todas as tabelas e view com `security_invoker = true`.
+- Clientes anônimos sem privilégios nas tabelas do schema `public`.
+- Clientes autenticados com leitura apenas; exceções pontuais são descritas em [SECURITY.md](./SECURITY.md).
 - Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
 - Acessos administrativos às conversas registrados em auditoria.
 
