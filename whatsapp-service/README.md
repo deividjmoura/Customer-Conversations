@@ -5,6 +5,7 @@ Serviço privado de ingestão de mensagens recebidas via sessão WhatsApp Web vi
 ## Arquitetura e limite de conexão
 
 - Cada deployment do serviço suporta **uma única conexão WhatsApp**, definida por `WHATSAPP_CONNECTION_ID`.
+- O proxy da aplicação Vercel também usa um único `WHATSAPP_CONNECTION_ID` por deployment. Portanto, a arquitetura atual é de uma conexão por conjunto Vercel + Railway. Para vários vendedores/conexões no mesmo app, será necessário redesenhar o roteamento para resolver o connection ID pelo tenant autenticado e manter sessões isoladas por ID, ou separar também o deployment da aplicação.
 - O mesmo processo, socket, volume de autenticação e conjunto de métricas pertencem exclusivamente a esse ID.
 - Para operar vários vendedores/conexões, crie um deployment Railway separado para cada conexão, com `WHATSAPP_CONNECTION_ID`, volume de autenticação e token próprios. Não compartilhe o volume entre deployments.
 - O endpoint `/pairing` só gera código para o telefone cadastrado na conexão configurada. A rota administrativa do app registra/atualiza a conexão antes de solicitar o código.
