@@ -66,12 +66,18 @@ async function connect() {
         // na chamada getConfiguredPhone caem no catch abaixo, também sem marcar
         // identityRejected, para que a reconexão tente novamente.
         if (!decision.verified) {
-          identityRejected = true;
-          console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
-          try { await supabase.setStatus("error"); } catch (error) {
-            console.error("Could not update connection status:", error.message);
+          identityRejected = decision.reason === "identity_mismatch";
+
+          if (identityRejected) {
+            console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
+            try { await supabase.setStatus("error"); } catch (error) {
+              console.error("Could not update connection status:", error.message);
+            }
+            socket.end(new Error("WhatsApp account identity mismatch"));
+          } else {
+            console.error("WhatsApp identity unavailable; connection will retry.");
+            socket.end(new Error("WhatsApp identity unavailable"));
           }
-          socket.end(new Error("WhatsApp account identity mismatch"));
           return;
         }
         console.log("WhatsApp session connected and identity verified.");
