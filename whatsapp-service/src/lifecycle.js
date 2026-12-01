@@ -16,8 +16,31 @@ import { ownerIdentityMatchesPhone } from "./identity.js";
  *
  * Apenas falhas temporárias (sem os flags acima) devem reconectar.
  */
-export function shouldReconnect({ loggedOut, identityRejected, stopping }) {
-  return !loggedOut && !identityRejected && !stopping;
+export const MAX_RECONNECT_ATTEMPTS = 8;
+export const MAX_RECONNECT_DELAY_MS = 5 * 60 * 1000;
+
+export function shouldReconnect({ loggedOut, identityRejected, stopping, attempts = 0 }) {
+  return !loggedOut && !identityRejected && !stopping && attempts < MAX_RECONNECT_ATTEMPTS;
+}
+
+export function reconnectDelayMs(attempt, random = Math.random) {
+  const exponent = Math.max(0, Math.min(20, Number(attempt) - 1));
+  const base = Math.min(5_000 * (2 ** exponent), MAX_RECONNECT_DELAY_MS);
+  const jitter = 0.8 + Math.max(0, Math.min(1, random())) * 0.4;
+  return Math.min(MAX_RECONNECT_DELAY_MS, Math.round(base * jitter));
+}
+
+export function canStartConnection({ connecting, stopping }) {
+  return !connecting && !stopping;
+}
+
+export async function settleInBatches(items, worker, batchSize = 5) {
+  const outcomes = [];
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    const batch = items.slice(offset, offset + batchSize);
+    outcomes.push(...await Promise.allSettled(batch.map(worker)));
+  }
+  return outcomes;
 }
 
 /**
