@@ -15,8 +15,9 @@ grant update (full_name) on table public.profiles to authenticated;
 -- Messages are immutable from all client roles. Future ingestion must use a
 -- trusted server-side connector with a narrowly scoped credential.
 drop policy if exists messages_admin_write on public.messages;
+revoke all on table public.messages from anon;
 revoke insert, update, delete, truncate, references, trigger
-  on table public.messages from anon, authenticated;
+  on table public.messages from authenticated;
 grant select on table public.messages to authenticated;
 
 -- Do not attach newly registered users to whichever tenant happens to be first.
