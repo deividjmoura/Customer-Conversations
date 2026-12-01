@@ -19,7 +19,7 @@ create or replace function public.ingest_baileys_message(
   p_media_filename text default null,
   p_media_size_bytes bigint default null
 )
-returns uuid
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -105,7 +105,7 @@ begin
     from public.messages m
     where m.conversation_id = v_conversation_id
       and m.external_message_id = p_external_message_id;
-    return v_message_id;
+    return jsonb_build_object('message_id', v_message_id, 'conversation_id', v_conversation_id);
   end if;
 
   update public.conversations
@@ -115,7 +115,7 @@ begin
   where id = v_conversation_id
     and organization_id = v_org_id;
 
-  return v_message_id;
+  return jsonb_build_object('message_id', v_message_id, 'conversation_id', v_conversation_id);
 end;
 $$;
 

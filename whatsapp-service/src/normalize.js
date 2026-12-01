@@ -60,6 +60,9 @@ export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
   // This connector is strictly inbound-only: never persist messages sent by the linked account.
+  // This early discard fully covers outgoing-message protection. An outgoing echo guard
+  // (fingerprint + TTL, as in SEGA_stats_bot) is NOT needed here because the service never
+  // sends messages and thus receives no echoes of its own sends. See docs/echo-guard-decision.md.
   if (key.fromMe === true) return null;
   if (typeof key.remoteJid !== "string" || !key.remoteJid.endsWith("@s.whatsapp.net")) return null;
   if (key.remoteJid === "status@broadcast" || key.remoteJid.endsWith("@g.us")) return null;

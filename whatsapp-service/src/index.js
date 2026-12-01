@@ -6,8 +6,8 @@ import makeWASocket, {
 import pino from "pino";
 import { loadConfig } from "./config.js";
 import { normalizeBaileysMessage } from "./normalize.js";
-import { ownerIdentityMatchesPhone } from "./identity.js";
 import { createSupabaseRpc } from "./supabase.js";
+import { shouldReconnect, resolveCloseStatus, buildIdentityDecision } from "./lifecycle.js";
 
 const config = loadConfig();
 if (!config.enabled) {
@@ -59,7 +59,13 @@ async function connect() {
       try {
         const configuredPhone = await supabase.getConfiguredPhone();
         const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
-        if (!ownerIdentityMatchesPhone(authenticatedJids, configuredPhone)) {
+        const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
+        // identity_unavailable (telefone configurado ausente) não é divergência
+        // de identidade, mas não podemos confirmar a sessão: termina o socket e
+        // a lógica de reconexão reavalia no próximo "open". Falhas do Supabase
+        // na chamada getConfiguredPhone caem no catch abaixo, também sem marcar
+        // identityRejected, para que a reconexão tente novamente.
+        if (!decision.verified) {
           identityRejected = true;
           console.error("WhatsApp session rejected: authenticated account does not match the configured connection.");
           try { await supabase.setStatus("error"); } catch (error) {
@@ -81,11 +87,11 @@ async function connect() {
       const loggedOut = status === DisconnectReason.loggedOut;
       console.error("WhatsApp connection closed:", status ?? "unknown");
       try {
-        await supabase.setStatus(loggedOut || identityRejected ? "error" : "disconnected");
+        await supabase.setStatus(resolveCloseStatus({ loggedOut, identityRejected }));
       } catch (error) {
         console.error("Could not update connection status:", error.message);
       }
-      if (!loggedOut && !identityRejected && !stopping) {
+      if (shouldReconnect({ loggedOut, identityRejected, stopping })) {
         clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(() => {
           void connect().catch(error => console.error("Reconnect failed:", error.message));
