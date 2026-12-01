@@ -39,8 +39,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 7 | `0008_readonly_client_privileges.sql` | Privilégios mínimos para clientes anônimos e autenticados. |
 | 8 | `0009_private_rls_helpers_readonly.sql` | Helper de tenant em schema interno e remoção de políticas de escrita antigas. |
 | 9 | `0010_index_remaining_foreign_keys.sql` | Índices para chaves estrangeiras e filtros por organização. |
-| `0011_baileys_ingestion.sql` | RPCs restritas ao serviço Baileys, idempotência e criação segura de mensagens/conversas. |
-| `0011_baileys_ingestion.sql` | RPCs restritas ao serviço Baileys, idempotência e criação segura de mensagens/conversas. |
+| 10 | `0011_baileys_ingestion.sql` | RPCs restritas ao serviço Baileys, idempotência e criação segura de mensagens/conversas. |
 
 ### Seed de demonstração
 
@@ -171,7 +170,7 @@ Nunca execute essa instrução sem confirmar o slug e o ambiente.
 
 O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. Ele usa uma sessão vinculada via Baileys e chama exclusivamente as RPCs `ingest_baileys_message` e `set_baileys_connection_status`. A chave `SUPABASE_SERVICE_ROLE_KEY` deve existir somente nas variáveis privadas do serviço Railway. Nunca a configure na Vercel ou em variáveis `NEXT_PUBLIC_*`.
 
-Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, crie uma linha válida em `whatsapp_connections` vinculada a um vendedor da mesma organização e configure o volume persistente `/app/data`. Comece com `WHATSAPP_CONNECT_ENABLED=false`; habilite somente após validar as variáveis e o volume. O conector captura mensagens diretas recebidas e enviadas pela conta vinculada, sem envio ou resposta automática. Grupos, histórico, status, broadcasts, JIDs LID e mídias binárias ficam fora do escopo.
+Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, crie uma linha válida em `whatsapp_connections` vinculada a um vendedor da mesma organização e configure o volume persistente `/app/data`. O cadastro de vendedor/conexão ainda não tem tela administrativa; faça essa preparação por operação administrativa controlada, nunca com credenciais privilegiadas no navegador. Configure `WHATSAPP_CONNECT_ENABLED=true` somente quando migration, conexão, variáveis e volume estiverem prontos. O conector captura mensagens diretas recebidas e enviadas pela conta vinculada, sem envio ou resposta automática. Grupos, histórico, status, broadcasts, JIDs LID e mídias binárias ficam fora do escopo. Veja `whatsapp-service/README.md` para pareamento e configuração da Railway.
 
 ## 9. Testar a aplicação
 
