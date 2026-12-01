@@ -1,247 +1,186 @@
 # Configuração do Supabase
 
-Guia passo a passo para criar o projeto Supabase, aplicar os
-migrations, configurar autenticação, verificar a proteção dos dados
-(RLS) e testar a conexão com o Next.js. Você consegue realizar tudo
-aqui **sem depender de ajuda**.
+Guia de configuração do projeto Supabase, migrations, autenticação,
+proteção dos dados (RLS e privilégios SQL) e validação da conexão.
 
----
+## 1. Projeto
 
-## 1. Criar o projeto
+O projeto dedicado Customer Conversations usa PostgreSQL no Supabase.
+Mantenha-o separado de qualquer outro produto ou aplicação.
 
-1. Faça login em [supabase.com](https://supabase.com).
-2. Clique em **New project**.
-3. Preencha:
-   - **Name:** um nome para o projeto.
-   - **Organization:** sua organização.
-   - **Database Password:** uma senha forte. **Guarde-a** (usada pelo
-     CLI /migrações locais; não é a `service_role_key`).
-   - **Region:** a mais próxima de você.
-4. Aguarde o provisionamento (leva alguns minutos).
-
-Após a criação, anote as informações em **Project Settings → API**:
-
+Em **Project Settings → API**, use somente:
 - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
 - **anon public key** → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- **service_role key** (clique em **Show**) → `SUPABASE_SERVICE_ROLE_KEY`
 
----
+A chave `service_role` não é necessária no frontend e nunca deve receber o prefixo `NEXT_PUBLIC_` nem ser colocada no navegador ou na Vercel. O serviço Baileys independente a utiliza somente nas variáveis privadas da Railway para chamar RPCs restritas.
 
-## 2. Conectar o Next.js ao Supabase
-
-1. Na raiz do projeto, copie o exemplo de variáveis:
-
-   ```bash
-   cp .env.example .env.local
-   ```
-
-2. Preencha o `.env.local` com os três valores acima. Veja a
-   [ENVIRONMENT.md](./ENVIRONMENT.md) para o significado de cada um.
-
-3. Reinicie o servidor de dev:
-
-   ```bash
-   npm run dev
-   ```
-
----
-
-## 3. Executar os migrations
-
-O projeto usa SQL **básico e compatível**: você pode aplicar os
-migrations diretamente no **SQL Editor** do Supabase, sem CLI.
-
-### Opção A — SQL Editor do Supabase (mais simples)
-
-1. No projeto Supabase, abra **SQL Editor**.
-2. Abra cada arquivo de `supabase/migrations/` **um por um**, do
-   mais antigo ao mais novo:
-
-   | Ordem | Arquivo | Conteúdo |
-   | --- | --- | --- |
-   | 1 | `0001_init_schema.sql` | Tabelas, enums, índices e a view `conversation_summaries`. |
-   | 2 | `0002_rls_policies.sql` | RLS, funções de sessão, trigger de novo usuário. |
-   | 3 | `0003_seed_demo.sql` | Dados fictícios de demonstração. |
-   | 4 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
-   | 5 | `0005_realtime.sql` | Publicação Realtime + índice. |
-
-3. Cole o conteúdo de cada arquivo e clique em **Run**.
-4. Repita para os 5 arquivos, sempre na ordem numérica.
-
-> Cada migration é **idempotente** (usa `if not exists`, `create or
-> replace` e `drop ... if exists`), então é seguro reexecutar.
-
-### Opção B — CLI do Supabase (opcional)
-
-Se você preferir o CLI:
+## 2. Conectar o Next.js
 
 ```bash
-# Autentique no CLI (uma vez)
-supabase login
-
-# Link do projeto (pega o "db-password" do dashboard / config)
-supabase link --project-ref <SEUS_IDs>
-
-# Aplique as migrations locais
-supabase db push
+cp .env.example .env.local
+npm run dev
 ```
 
-> Não há arquivo `supabase/config.toml` no repositório. Se usar o
-> CLI, crie-o com os dados do seu projeto ou use `supabase link`.
+Preencha `.env.local` com URL e anon key do projeto dedicado.
+Reinicie o servidor após alterar as variáveis.
 
----
+## 3. Migrations
 
-## 4. Configurar a Autenticação (Supabase Auth)
+As migrations obrigatórias devem ser aplicadas na ordem:
 
-A autenticação já está integrada. Para criar o **primeiro
-administrador**:
+| Ordem | Arquivo | Objetivo |
+| --- | --- | --- |
+| 1 | `0001_init_schema.sql` | Tabelas, enums, índices e view `conversation_summaries`. |
+| 2 | `0002_rls_policies.sql` | RLS, funções de sessão e trigger de novo usuário. |
+| 3 | `0004_audit_log.sql` | Função de auditoria. |
+| 4 | `0005_realtime.sql` | Publicação Realtime e índice. |
+| 5 | `0006_security_hardening_readonly.sql` | Isolamento de tenant e leitura de mensagens. |
+| 6 | `0007_profile_least_privilege.sql` | Atualização apenas do nome de exibição do próprio perfil. |
+| 7 | `0008_readonly_client_privileges.sql` | Privilégios mínimos para clientes anônimos e autenticados. |
+| 8 | `0009_private_rls_helpers_readonly.sql` | Helper de tenant em schema interno e remoção de políticas de escrita antigas. |
+| 9 | `0010_index_remaining_foreign_keys.sql` | Índices para chaves estrangeiras e filtros por organização. |
+| 10 | `0011_baileys_ingestion.sql` | RPCs restritas ao serviço Baileys, idempotência e criação segura de mensagens/conversas. |
 
-### Criar um usuário
+### Seed de demonstração
 
-1. No Supabase, vá a **Authentication → Users → Add user**.
-2. Cadastre um e-mail e senha.
-3. Alternativamente, use a autenticação por e-mail a partir da API:
+`0003_seed_demo.sql` contém conversas e clientes inteiramente fictícios.
+Ela é **opcional** e deve ser usada apenas em um ambiente isolado de
+demonstração. Não a aplique em uma base destinada a receber conversas
+reais. O projeto Supabase conectado tem um usuário administrador e sua
+organização, criados no teste de autenticação; não há clientes,
+vendedores, conexões WhatsApp, conversas ou mensagens.
 
-   ```sql
-   -- Exemplo: criar um usuário com senha (via SQL, só para testes)
-   insert into auth.users (email, password, raw_user_meta_data)
-   values ('admin@empresa.com', crypt('sua-senha', gen_random_uuid()),
-           jsonb_build_object('full_name', 'Administrador'));
-   ```
+Para aplicar as migrations obrigatórias, use o SQL Editor e execute
+os arquivos listados acima, um por vez, na ordem. Atenção: o comando
+`supabase db push` aplica todos os arquivos da pasta de migrations,
+inclusive a seed `0003`; não o use em um ambiente real sem antes
+separar a seed do conjunto de migrations.
 
-   Em produção, prefera o painel ou a API de Auth.
+## 4. Autenticação
 
-### Configurações de redirect (importante)
+A autenticação por e-mail e senha já está integrada. Para criar o
+primeiro administrador:
 
-Para que o fluxo de login funcione, adicione a URL do site nas
-**redirect URLs**:
+1. Abra **Authentication → Users → Add user** no Supabase.
+2. Crie o usuário com e-mail e senha.
+3. A trigger `on_auth_user_created` cria um perfil de administrador
+   e uma organização própria para o novo usuário.
 
-1. Vá a **Authentication → URL Configuration**.
-2. Em **Site URL**, coloque sua URL de produção (ou
-   `http://localhost:3000` para dev).
-3. Em **Redirect URLs**, adicione:
-   - `http://localhost:3000/**` (dev)
-   - `https://sua-aplicacao.vercel.app/**` (produção)
+A migration `0002` original associava novos usuários à primeira
+organização existente. A migration `0006` substitui esse
+comportamento: cada cadastro recebe uma organização nova e exclusiva.
+Não compartilhe usuários entre organizações sem implementar um fluxo
+explícito de convites e associação.
 
-O fluxo de callback já está implementado em
-`src/app/auth/callback/route.ts`.
+### URLs de autenticação
 
-### Auto-criação do perfil
+Em **Authentication → URL Configuration**:
+- Configure a Site URL com o domínio canônico do ambiente.
+- Adicione os callbacks locais e de Preview/produção à lista de
+  Redirect URLs permitidas.
+- Não use curingas amplos em produção se não forem necessários.
 
-A migration `0002` cria uma trigger (`on_auth_user_created`) que
-cria automaticamente um **perfil de administrador** para cada novo
-usuário, associando-o à primeira organização existente. Assim, o
-primeiro usuário que se cadastrar já tem acesso ao dashboard.
+O callback está em `src/app/auth/callback/route.ts` e valida o
+destino pós-login para aceitar somente caminhos da mesma origem.
 
-> Em um cenário multi-empresa real, substitua essa lógica por
-> **convites por organização** (a trigger já está documentada para
-> isso).
+## 5. Modelo de segurança
 
----
-
-## 5. Verificar a proteção do banco (RLS)
-
-A segurança está garantida pelo **Row Level Security**. O que foi
-feito:
-
-- RLS **habilitado** em todas as tabelas.
-- Todas as políticas filtram por **`organization_id = current_org_id()`**
-  (organização do usuário autenticado).
-- Escrita (INSERT/UPDATE/DELETE) é restrita a **administradores** da
-  organização (`is_org_admin`).
+- RLS está habilitado nas oito tabelas públicas.
 - A view `conversation_summaries` usa `security_invoker = true`,
-  aplicando as políticas das tabelas base.
+  portanto respeita os privilégios e políticas das tabelas base.
+- Todas as políticas de leitura limitam os registros à organização
+  associada ao usuário autenticado.
+- O helper `current_org_id()` fica no schema interno `private`.
+- As políticas antigas de escrita administrativa foram removidas:
+  este produto não permite mutações diretas de conversas, clientes,
+  vendedores, conexões ou mensagens pelo cliente.
+- Clientes anônimos não têm privilégios nas tabelas/views públicas.
+- Clientes autenticados têm leitura apenas nas tabelas/views públicas.
+- A única atualização direta permitida é a coluna `profiles.full_name`;
+  a política também exige que o perfil seja do próprio usuário e da
+  organização atual.
+- A gravação de auditoria ocorre pela função
+  `record_admin_access`, executada com privilégios controlados e
+  validando a organização da conversa.
+- Privilégios padrão também foram ajustados para que novos objetos
+  criados pelo papel de migração não recebam permissões de escrita
+  para clientes.
 
-### Teste de RLS (opcional, mas recomendado)
+Consulte [SECURITY.md](./SECURITY.md) para a matriz de permissões e
+as verificações executadas.
 
-1. Crie **duas organizações** distintas (para simular multi-tenant).
-2. Crie dois usuários, cada um em uma organização.
-3. Com o usuário A logado, confirme que **não** aparecem as
-   conversas da organização B.
+## 6. Validar RLS e privilégios
 
-Você também pode testar direto no SQL Editor com o token do usuário:
+As verificações devem confirmar que:
+- `anon` não pode ler nem inserir conversas;
+- `authenticated` pode ler conversas;
+- `authenticated` não pode inserir nem atualizar conversas;
+- `authenticated` pode atualizar `profiles.full_name`, mas não
+  `profiles.role` nem `profiles.organization_id`;
+- um usuário só enxerga registros da própria organização.
+
+Exemplo de inspeção de privilégios:
 
 ```sql
--- Simula o uid do usuário autenticado (teste local)
-set request.jwt.claims to '{"sub":"<uid-do-usuario>"}';
-select * from public.conversation_summaries limit 5;
+select
+  has_table_privilege('anon', 'public.conversations', 'select') as anon_can_read,
+  has_table_privilege('authenticated', 'public.conversations', 'select') as user_can_read,
+  has_table_privilege('authenticated', 'public.conversations', 'insert') as user_can_insert,
+  has_column_privilege('authenticated', 'public.profiles', 'full_name', 'update') as user_can_edit_name,
+  has_column_privilege('authenticated', 'public.profiles', 'role', 'update') as user_can_edit_role;
 ```
 
-O resultado deve conter apenas as conversas da organização do usuário.
+O resultado esperado é `false, true, false, true, false`.
 
----
+### Teste transacional de isolamento
 
-## 6. Importar / remover os dados de demonstração
-
-A migration `0003_seed_demo.sql` cria dados **fictícios** claramente
-rotulados. Eles servem para validar a interface.
-
-### Se quiser os dados de demonstração
-
-A migration `0003` já os insere. Basta rodar as migrations na ordem.
-
-### Se quiser remover os dados de demonstração (produção)
+O teste abaixo simula a identidade de um usuário autenticado, cria uma
+organização temporária em outra transação, verifica que ela não aparece
+para esse usuário e reverte tudo ao final. Execute somente em um banco
+de teste e substitua os UUIDs pelos valores correspondentes:
 
 ```sql
-delete from public.organizations where slug = 'organizacao-demonstracao';
+begin;
+insert into public.organizations (name, slug)
+values ('__rls_probe__', '__rls-probe__');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '<auth-user-uuid>', true);
+select count(*) from public.organizations; -- esperado: 1
+reset role;
+rollback;
 ```
 
-O `delete` em cascata remove vendedores, conexões, clientes,
-conversas e mensagens de demonstração. **Faça isso antes de importar
-dados reais** para não misturar fictício com real.
+## 7. Dados de demonstração
 
-> **Regra de ouro:** dados de demonstração são fictícios e jamais
-> devem ser misturados com mensagens reais. A interface rotulada
-> "Demonstração" fica claramente visível.
+Use a seed apenas em um banco descartável/isolado. Antes de executar
+`0003_seed_demo.sql`, confirme que não há dados reais no banco:
+ela remove e recria a organização `organizacao-demonstracao`.
 
----
+Para remover exclusivamente os dados da seed:
 
-## 7. Testar a conexão
+```sql
+delete from public.organizations
+where slug = 'organizacao-demonstracao';
+```
 
-1. Inicie a aplicação localmente (com as variáveis definidas):
+A exclusão em cascata remove os dados filhos daquela organização.
+Nunca execute essa instrução sem confirmar o slug e o ambiente.
 
-   ```bash
-   npm run dev
-   ```
+## 8. Conector WhatsApp Baileys
 
-2. Acesse `http://localhost:3000`. Você será redirecionado para
-   `/login`.
-3. Faça login com o usuário administrador criado no passo 4.
-4. No dashboard:
-   - A **lista de conversas** deve carregar.
-   - **Pesquisa** e **filtros** (vendedor, data) devem funcionar.
-   - Abrindo uma conversa, o **historico de mensagens** deve aparecer.
-   - O **painel de informações do cliente** deve exibir os dados.
+O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. Ele usa uma sessão vinculada via Baileys e chama exclusivamente as RPCs `ingest_baileys_message` e `set_baileys_connection_status`. A chave `SUPABASE_SERVICE_ROLE_KEY` deve existir somente nas variáveis privadas do serviço Railway. Nunca a configure na Vercel ou em variáveis `NEXT_PUBLIC_*`.
 
-5. Verifique no Supabase que o registro de acesso foi criado:
+Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, crie uma linha válida em `whatsapp_connections` vinculada a um vendedor da mesma organização e configure o volume persistente `/app/data`. O cadastro de vendedor/conexão ainda não tem tela administrativa; faça essa preparação por operação administrativa controlada, nunca com credenciais privilegiadas no navegador. Configure `WHATSAPP_CONNECT_ENABLED=true` somente quando migration, conexão, variáveis e volume estiverem prontos. O conector captura mensagens diretas recebidas e enviadas pela conta vinculada, sem envio ou resposta automática. Grupos, histórico, status, broadcasts, JIDs LID e mídias binárias ficam fora do escopo. Veja `whatsapp-service/README.md` para pareamento e configuração da Railway.
 
-   ```sql
-   select * from public.admin_conversation_access
-   order by accessed_at desc limit 10;
-   ```
+## 9. Testar a aplicação
 
-   Cada vez que um administrador abre uma conversa, um registro de
-   auditoria é gravado (via `record_admin_access`).
+1. Configure as variáveis Supabase localmente.
+2. Crie um usuário pelo painel Auth.
+3. Rode `npm run dev`.
+4. Acesse `/login` e autentique-se.
+5. Após importar dados reais por um conector confiável, valide a lista,
+   pesquisa, filtros, histórico e painel do cliente.
+6. Verifique os eventos em `admin_conversation_access`.
 
----
-
-## 8. Realtime (opcional)
-
-A migration `0005` já adicionou as tabelas `messages` e
-`conversations` à publicação `supabase_realtime`. A interface já tem
-um helper preparado (`src/lib/whatsapp/realtime.ts`) para assinar
-novos mensajes. A entrega em tempo real será ativada quando o
-conector WhatsApp externo começar a gravar mensagens.
-
----
-
-## 9. Lista de verificação de segurança
-
-- [ ] `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-      definidas (sem `NEXT_PUBLIC_` na service role).
-- [ ] RLS habilitado e políticas testadas.
-- [ ] O administrador vê **apenas** as conversas de sua organização.
-- [ ] Não há `service_role_key` no client bundle.
-- [ ] Dados de demonstração removidos antes da produção (ou mantidos
-      apenas para ambiente de testes).
-- [ ] Redirect URLs configurados no Auth.
+A integração real com WhatsApp ainda não está implementada. A
+aplicação não recebe nem envia mensagens neste estágio.

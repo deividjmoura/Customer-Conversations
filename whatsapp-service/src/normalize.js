@@ -1,0 +1,99 @@
+const MAX_CONTENT_LENGTH = 65_536;
+
+function timestampToIso(value) {
+  let seconds;
+  if (typeof value === "number") seconds = value;
+  else if (typeof value === "string" && /^\d+$/.test(value)) seconds = Number(value);
+  else if (value && typeof value.toNumber === "function") seconds = value.toNumber();
+  else if (value && typeof value === "object" && typeof value.low === "number") seconds = value.low;
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function extractPayload(message) {
+  let node = message?.message;
+  if (!node || typeof node !== "object") return null;
+
+  // Unwrap common ephemeral/view-once containers without interpreting protocol
+  // messages, reactions, edits or revocations as new customer messages.
+  for (let i = 0; i < 4; i += 1) {
+    const wrapped = node.ephemeralMessage?.message
+      ?? node.viewOnceMessage?.message
+      ?? node.viewOnceMessageV2?.message
+      ?? node.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    node = wrapped;
+  }
+
+  if (typeof node.conversation === "string") {
+    return { type: "text", content: node.conversation, media: null };
+  }
+  if (typeof node.extendedTextMessage?.text === "string") {
+    return { type: "text", content: node.extendedTextMessage.text, media: null };
+  }
+
+  const candidates = [
+    ["imageMessage", "image"],
+    ["audioMessage", "audio"],
+    ["videoMessage", "video"],
+    ["documentMessage", "document"],
+  ];
+  for (const [key, type] of candidates) {
+    const media = node[key];
+    if (!media) continue;
+    return {
+      type,
+      content: typeof media.caption === "string" ? media.caption : null,
+      media: {
+        mime_type: typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null,
+        filename: typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null,
+        size_bytes: Number.isSafeInteger(Number(media.fileLength))
+          ? Number(media.fileLength) : null,
+      },
+    };
+  }
+  return null;
+}
+
+export function normalizeBaileysMessage(message) {
+  const key = message?.key;
+  if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
+  // This connector is strictly inbound-only: never persist messages sent by the linked account.
+  // This early discard fully covers outgoing-message protection. An outgoing echo guard
+  // (fingerprint + TTL, as in SEGA_stats_bot) is NOT needed here because the service never
+  // sends messages and thus receives no echoes of its own sends. See docs/echo-guard-decision.md.
+  if (key.fromMe === true) return null;
+  if (typeof key.remoteJid !== "string" || !key.remoteJid.endsWith("@s.whatsapp.net")) return null;
+  if (key.remoteJid === "status@broadcast" || key.remoteJid.endsWith("@g.us")) return null;
+
+  const phoneDigits = key.remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return null;
+
+  const payload = extractPayload(message);
+  if (!payload) return null;
+  const sentAt = timestampToIso(message.messageTimestamp);
+  if (!sentAt) return null;
+
+  const content = typeof payload.content === "string"
+    ? payload.content.replace(/\u0000/g, "").slice(0, MAX_CONTENT_LENGTH)
+    : null;
+
+  return {
+    external_message_id: key.id.slice(0, 200),
+    direction: "inbound",
+    message_type: payload.type,
+    content,
+    customer_phone: `+${phoneDigits}`,
+    customer_name: typeof message.pushName === "string" && !key.fromMe
+      ? message.pushName.trim().slice(0, 120) || null
+      : null,
+    sender_name: typeof message.pushName === "string" && !key.fromMe
+      ? message.pushName.trim().slice(0, 120) || null
+      : null,
+    sent_at: sentAt,
+    media_mime_type: payload.media?.mime_type ?? null,
+    media_filename: payload.media?.filename ?? null,
+    media_size_bytes: payload.media?.size_bytes ?? null,
+  };
+}
