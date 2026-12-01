@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  fetchLatestBaileysVersion,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -170,7 +171,17 @@ async function connect() {
       try { previousSocket.end(new Error("Replacing stale WhatsApp socket")); } catch {}
     }
 
+    // WhatsApp can reject outdated Web client versions with HTTP 405.
+    // Fetch Baileys' current supported version; the helper returns its bundled
+    // version when the lookup fails, so startup remains available offline.
+    const latest = await fetchLatestBaileysVersion();
+    const waVersion = Array.isArray(latest?.version) ? latest.version : undefined;
+    if (latest?.error) {
+      console.warn("Could not fetch latest WhatsApp Web version; using bundled version.");
+    }
+
     const socket = makeWASocket({
+      ...(waVersion ? { version: waVersion } : {}),
       auth: state,
       logger,
       browser: Browsers.ubuntu("Customer Conversations"),
