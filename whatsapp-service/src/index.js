@@ -86,6 +86,16 @@ function startHttpServer() {
     }
     if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized" });
 
+    if (request.method === "POST" && path === "/reconnect") {
+      if (connecting || activeSocket) return sendJson(response, 409, { error: "connection_already_active" });
+      identityRejected = false;
+      reconnectAttempts = 0;
+      void connect().catch(() => {
+        console.error("Manual WhatsApp reconnect failed.");
+        scheduleReconnect();
+      });
+      return sendJson(response, 202, { accepted: true });
+    }
     if (request.method === "GET" && path === "/status") {
       return sendJson(response, 200, {
         connected: Boolean(activeSocket?.user),
@@ -269,6 +279,7 @@ async function connect() {
     });
   } catch (error) {
     connecting = false;
+    clearTimeout(pairingTimer);
     throw error;
   }
 }
