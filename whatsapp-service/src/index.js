@@ -183,6 +183,9 @@ function startHttpServer() {
     if (request.method === "POST" && path === "/reset") {
       let body = {};
       try { body = await readJson(request); } catch { return sendJson(response, 400, { error: "Corpo da solicitação inválido." }); }
+      if (connecting || authResetInProgress) {
+        return sendJson(response, 409, { error: "O serviço está iniciando ou reiniciando. Tente novamente em alguns segundos." });
+      }
       const registered = Boolean(activeAuthState?.creds?.registered || sessionRegistered);
       const connected = Boolean(activeSocket?.user);
       if (requiresResetConfirmation({ registered, connected, confirm: body.confirm === true })) {
@@ -388,7 +391,7 @@ async function connect() {
         }
         if (shouldReconnect({ loggedOut, identityRejected, stopping, attempts: reconnectAttempts })) {
           scheduleReconnect();
-        } else if (!stopping && !identityRejected) {
+        } else if (!stopping && !identityRejected && !loggedOut) {
           console.error("WhatsApp reconnect limit reached; manual or scheduled restart required.");
           try { await supabase.setStatus("error"); } catch { console.error("Could not update connection status."); }
         }
