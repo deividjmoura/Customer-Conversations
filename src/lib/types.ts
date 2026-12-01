@@ -1,0 +1,128 @@
+// Tipos de domínio — espelham as tabelas do Supabase.
+
+export type WhatsAppAccountType = "personal" | "business";
+export type WhatsAppConnectionStatus =
+  | "connected"
+  | "disconnected"
+  | "pending"
+  | "error";
+export type ConversationStatus = "open" | "pending" | "resolved" | "closed";
+export type MessageDirection = "inbound" | "outbound";
+export type MessageType = "text" | "image" | "audio" | "video" | "document";
+export type MessageStatus = "sent" | "delivered" | "read" | "failed";
+
+export interface Seller {
+  id: string;
+  organization_id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  avatar_url: string | null;
+  active: boolean;
+  created_at: string;
+}
+
+export interface WhatsAppConnection {
+  id: string;
+  organization_id: string;
+  seller_id: string;
+  phone_number: string;
+  account_type: WhatsAppAccountType;
+  connection_status: WhatsAppConnectionStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Customer {
+  id: string;
+  organization_id: string;
+  name: string;
+  phone_number: string;
+  avatar_url: string | null;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  organization_id: string;
+  customer_id: string;
+  seller_id: string;
+  whatsapp_connection_id: string;
+  status: ConversationStatus;
+  unread_count: number;
+  last_message_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  id: string;
+  organization_id: string;
+  conversation_id: string;
+  external_message_id: string | null;
+  direction: MessageDirection;
+  message_type: MessageType;
+  content: string | null;
+  media_url: string | null;
+  media_mime_type: string | null;
+  media_filename: string | null;
+  media_size_bytes: number | null;
+  status: MessageStatus | null;
+  sender_name: string | null;
+  sent_at: string;
+  created_at: string;
+}
+
+/**
+ * Resumo de conversa para a lista lateral (vem da view
+ * conversation_summaries). Já traz os dados de cliente, vendedor e
+ * a última mensagem, evitando N+1 no carregamento da lista.
+ */
+export interface ConversationSummary {
+  id: string;
+  organization_id: string;
+  status: ConversationStatus;
+  unread_count: number;
+  last_message_at: string | null;
+  created_at: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_avatar: string | null;
+  seller_id: string;
+  seller_name: string;
+  seller_avatar: string | null;
+  connection_phone: string;
+  connection_type: WhatsAppAccountType;
+  connection_status: WhatsAppConnectionStatus;
+  message_count: number;
+  last_message_content: string | null;
+  last_message_type: MessageType | null;
+}
+
+export interface DashboardData {
+  mode: "supabase" | "demo";
+  conversations: ConversationSummary[];
+  sellers: Pick<Seller, "id" | "name" | "avatar_url">[];
+  isAdmin: boolean;
+  userEmail: string | null;
+}
+
+export const CONVERSATION_STATUS_LABELS: Record<ConversationStatus, string> = {
+  open: "Aberta",
+  pending: "Pendente",
+  resolved: "Resolvida",
+  closed: "Encerrada",
+};
+
+export const ACCOUNT_TYPE_LABELS: Record<WhatsAppAccountType, string> = {
+  personal: "Pessoal",
+  business: "Business",
+};
+
+export const MESSAGE_TYPE_LABELS: Record<MessageType, string> = {
+  text: "Texto",
+  image: "Imagem",
+  audio: "Áudio",
+  video: "Vídeo",
+  document: "Documento",
+};
