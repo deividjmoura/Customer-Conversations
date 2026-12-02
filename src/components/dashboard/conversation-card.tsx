@@ -5,7 +5,7 @@ import { ACCOUNT_TYPE_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { phoneTail, prettyPhone, previewTextOf } from "@/lib/design";
 import { formatRelative } from "@/lib/format";
-import { Avatar } from "@/components/ui/avatar";
+import { CustomerAvatar } from "./customer-avatar";
 import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
 import { TagChips } from "./tag-chips";
 
@@ -56,9 +56,10 @@ export function ConversationCard({
         aria-label={"Abrir informações de " + conversation.customer_name}
         className="shrink-0 rounded-full transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-offset-4"
       >
-        <Avatar
+        <CustomerAvatar
+          conversationId={conversation.id}
           name={conversation.customer_name}
-          src={conversation.customer_avatar}
+          fallbackSrc={conversation.customer_avatar}
           size="md"
           statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
