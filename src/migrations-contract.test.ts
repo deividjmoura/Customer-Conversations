@@ -38,9 +38,9 @@ const sql0018 = readMigration("0018_connection_lifecycle.sql");
 const sql0022 = readMigration("0022_prevent_whatsapp_connection_phone_reassignment.sql");
 
 const listSignature = "create or replace function public.list_baileys_connections()";
-const listBody = functionBody(sql0018, listSignature);
 
 describe("0018 — RPC list_baileys_connections (superconjunto dos dois contratos)", () => {
+  const listBody = functionBody(sql0018, listSignature);
   it("expõe o contrato novo consumido pelo runtime novo", () => {
     expect(listBody).toContain("returns table (");
     expect(listBody).toContain("connection_id uuid");
@@ -101,5 +101,54 @@ describe("0018 — ensure_whatsapp_connection valida p_account_type", () => {
     expect(sql0022).toContain(
       "raise exception 'invalid_account_type' using errcode = '22023';",
     );
+  });
+});
+
+describe("0027 — restaura o filtro de vendedores ativos em list_baileys_connections", () => {
+  const sql0027 = readMigration("0027_restore_active_seller_connections.sql");
+  const sql0016 = readMigration("0016_list_baileys_connections.sql");
+  const body0027 = functionBody(sql0027, listSignature);
+
+  it("recria a função substituindo a definição anterior", () => {
+    const dropIndex = sql0027.indexOf("drop function if exists public.list_baileys_connections();");
+    const createIndex = sql0027.indexOf(listSignature);
+    expect(dropIndex).toBeGreaterThan(-1);
+    expect(createIndex).toBeGreaterThan(dropIndex);
+  });
+
+  it("restaura exatamente o filtro de vendedores ativos perdido na 0018", () => {
+    // A 0016 original filtrava s.active = true; a recriação da 0018
+    // deixou de filtrar e passou a devolver também conexões de
+    // vendedores inativos, que o serviço passou a restaurar no boot.
+    expect(sql0016).toContain("where s.active = true");
+    expect(functionBody(sql0018, listSignature)).not.toContain("s.active");
+    expect(body0027).toContain("where s.active = true");
+  });
+
+  it("preserva o superconjunto de colunas consumido pelos dois runtimes", () => {
+    expect(body0027).toContain("connection_id uuid");
+    expect(body0027).toContain("auto_connect boolean");
+    expect(body0027).toContain("connection_status public.whatsapp_connection_status");
+    expect(body0027).toContain("id uuid");
+    expect(body0027).toContain("account_type text");
+    expect(body0027).toContain("wc.auto_connect");
+    expect(body0027).toContain("wc.account_type::text");
+  });
+
+  it("mantém a segurança service_role-only e recarrega o schema", () => {
+    expect(body0027).toContain("raise exception 'not_authorized' using errcode = '42501'");
+    expect(sql0027).toContain(
+      "revoke all on function public.list_baileys_connections() from public, anon, authenticated;",
+    );
+    expect(sql0027).toContain(
+      "grant execute on function public.list_baileys_connections() to service_role;",
+    );
+    expect(sql0027).toContain("notify pgrst, 'reload schema'");
+  });
+
+  it("não altera dados de conexões nem de vendedores", () => {
+    expect(sql0027).not.toMatch(/\bdelete\s+from\b/i);
+    expect(sql0027).not.toMatch(/\bupdate\s+public\./i);
+    expect(sql0027).not.toMatch(/\binsert\s+into\b/i);
   });
 });
