@@ -115,7 +115,7 @@ A porta vem de `PORT` (Railway injeta `8080`); o domínio público deve usar o m
 
 - Somente chats individuais (`@s.whatsapp.net`); grupos, status, broadcasts e LID isolado são descartados.
 - Logs não incluem corpo de mensagens, telefones, códigos, credenciais ou conteúdo de sessão.
-- `service_role` e o token de pareamento existem apenas nas variáveis privadas do serviço Railway.
+- `service_role` e o token de pareamento existem apenas nas variáveis privadas do serviço Railway.\n- Objetos órfãos no bucket privado, sem mensagem associada e com mais de uma hora, são varridos na inicialização e a cada seis horas; falhas de associação também removem o objeto imediatamente.
 - Uma falha de persistência é contabilizada em `/health` (`ingestionFailed`) sem interromper o lote.
 
 ## Operação
