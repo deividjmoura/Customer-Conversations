@@ -57,49 +57,24 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 25 | `0026_global_whatsapp_phone_uniqueness.sql` | Índice único **global** de `phone_number` — fecha corridas de registro concorrente; falha fechada (23505) se existirem duplicados, sem apagar/reassociar nada. |
 | 26 | `0027_restore_active_seller_connections.sql` | Restaura o filtro `s.active = true` em `list_baileys_connections` (inventário de restauração apenas de vendedores ativos), preservando o superconjunto de colunas da 0018. |
 | 27 | `0028_scoped_outbound_send_authorization.sql` | RPC `send_outbound_message`: autoriza envio apenas para admin e valida tenant da conversa, conexão WhatsApp e cliente/telefone antes de devolver `connection_id` e telefone ao servidor. |
+| 28 | `0029_whatsapp_contact_name_sync.sql` | Sincroniza nomes de contatos recebidos pelo Baileys, com isolamento por conexão e organização. |
+| 29 | `0030_customer_profile_names_and_avatars.sql` | Sincroniza nome verificado e URL de foto de perfil do WhatsApp; RPC restrita a `service_role`. |
 
-### Status das migrations (atualizado em 2026-12-02)
+### Status das migrations (verificado em 2026-12-02)
 
-> Fontes de evidência: arquivos no repositório, suíte de contrato
-> (`src/migrations-contract.test.ts`), corpo do PR #13 e
-> `docs/railway-operations.md`. **Este repositório não tem acesso ao projeto
-> Supabase de produção** — a aplicação em produção deve ser confirmada no
-> SQL Editor/painel antes de qualquer deploy que dependa dela.
+A verificação foi feita diretamente no histórico de migrations do projeto Supabase de produção e por consultas somente de leitura ao catálogo PostgreSQL.
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **No repositório** | `0001`–`0028` (completas, na ordem; `0003` é seed demonstrativa) | `supabase/migrations/` |
-| **Validadas em ambiente local/isolado (2026-12-02)** | GitHub Actions no commit da PR #48: TypeScript typecheck e Next build aprovados; Vitest 271/271; testes Baileys 131/131; PostgreSQL 16.16 aplicou `0001`–`0028` e auditoria RLS 38/38, incluindo conexão cross-tenant | CI da branch `fix/0028-tenant-scoped-send-ci`; não é evidência de produção |
-| **Aplicadas em produção — evidência explícita** | `0016`–`0017` (corpo do PR #13: “Migrations 0016 e 0017 foram aplicadas em produção. São aditivas.”) | evidência documental, não re-verificada neste repositório |
-| **Baseline anterior presumido em produção — aplicação individual não comprovada** | `0001`–`0015` | **presunção, não registro**: migrations são aplicadas em ordem e as `0016`/`0017` documentadas exigem schema anterior; o serviço de produção descrito no PR #13 (com a conexão principal preservada) depende funcionalmente desse schema. **Nenhuma execução individual foi registrada** — confirmar no SQL Editor/painel antes de qualquer deploy que dependa delas |
-| **Pendentes de aplicação/confirmação em produção** | `0018`–`0028`. Não há evidência de aplicação dessas migrations em produção neste repositório; instruções de deploy e testes locais não comprovam execução remota | verificar cada migration no projeto Supabase correto e aplicar na ordem aprovada; `0026` falha se houver telefones globais duplicados; `0028` é pré-requisito do endpoint de envio de texto do app |
+| **Aplicadas em produção** | 0001, 0002, 0004–0030 | O histórico remoto contém os registros correspondentes às 29 migrations de schema do repositório. A 0030 está registrada remotamente como versão 20261202234325. |
+| **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
+| **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
 
+**Importante sobre o histórico remoto:** o Supabase registra versões com IDs timestampados e alguns nomes sem o prefixo numérico usado pelos arquivos locais. O projeto aplica SQL pelo fluxo controlado do SQL Editor, seguindo a ordem numérica da tabela acima. Não use supabase db push nem automatize uma sincronização de versões sem antes reconciliar todo o histórico remoto com os arquivos locais.
 
-> As migrações `0016`–`0028` são **aditivas** (nenhuma apaga dados, credenciais
-> ou mensagens) e necessárias para o pareamento de um segundo número, para as
-> etiquetas/respostas rápidas, para a paginação do histórico e para o endureci-
-> mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app.
-> Atenção: a `0018` recria `list_baileys_connections` descartando a versão da
-> `0016` de produção — mas a nova assinatura é um **superconjunto** que
-> preserva `id` e `account_type`, então o serviço Baileys antigo (runtime em
-> produção) continua restaurando as sessões, inclusive a principal, mesmo que
-> reinicie depois das migrações. A ordem migrações→deploy continua sendo a
-> recomendada, e a ordem inversa também é segura.
+A migration 0030_customer_profile_names_and_avatars.sql já foi aplicada em produção. Foi confirmado que a função sync_baileys_customer_profile(uuid,text,text,text) existe e que apenas service_role pode executá-la; anon e authenticated não têm permissão. A mark_conversation_read(uuid) também está presente no banco.
 
-### Seed de demonstração
-
-`0003_seed_demo.sql` contém conversas e clientes inteiramente fictícios.
-Ela é **opcional** e deve ser usada apenas em um ambiente isolado de
-demonstração. Não a aplique em uma base destinada a receber conversas
-reais. O projeto Supabase conectado tem um usuário administrador e sua
-organização, criados no teste de autenticação; não há clientes,
-vendedores, conexões WhatsApp, conversas ou mensagens.
-
-Para aplicar as migrations obrigatórias, use o SQL Editor e execute
-os arquivos listados acima, um por vez, na ordem. Atenção: o comando
-`supabase db push` aplica todos os arquivos da pasta de migrations,
-inclusive a seed `0003`; não o use em um ambiente real sem antes
-separar a seed do conjunto de migrations.
+A auditoria automatizada de PostgreSQL no GitHub Actions aplica as migrations em um banco descartável e executa os testes multi-tenant/RLS. Ela valida o conteúdo local, mas não substitui a consulta ao histórico remoto.
 
 ### Serviço Baileys: RPCs e permissões
 
@@ -207,19 +182,16 @@ rollback;
 
 ## 7. Dados de demonstração
 
-Use a seed apenas em um banco descartável/isolado. Antes de executar
-`0003_seed_demo.sql`, confirme que não há dados reais no banco:
-ela remove e recria a organização `organizacao-demonstracao`.
+Os dados fictícios estão em supabase/seed/demo.sql. A seed não está na pasta de migrations e não é aplicada no deploy normal. Execute somente em um projeto Supabase descartável.
 
-Para remover exclusivamente os dados da seed:
+Para remover dados de demonstração de um ambiente isolado:
 
 ```sql
 delete from public.organizations
 where slug = 'organizacao-demonstracao';
 ```
 
-A exclusão em cascata remove os dados filhos daquela organização.
-Nunca execute essa instrução sem confirmar o slug e o ambiente.
+A exclusão em cascata remove apenas os dados filhos daquela organização. Nunca execute essa instrução em produção sem confirmar o slug e o projeto.
 
 ## 8. Conector WhatsApp Baileys
 
