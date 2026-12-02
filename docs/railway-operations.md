@@ -1,17 +1,20 @@
 # Operação Railway: inventário, verificação e recomendação
 
-> **Estado desta análise:** o ambiente em que esta entrega foi preparada **não
-> tem credenciais do Railway** (`railway` CLI, `RAILWAY_TOKEN` ou acesso ao
-> painel). Tudo abaixo descreve o procedimento verificável e os critérios de
-> decisão; **nenhum serviço, domínio, volume ou dado foi alterado ou excluído**.
+> **Última verificação: 2026-12-02.** A conexão com Railway e Supabase foi
+> consultada diretamente. Os três serviços do ambiente production estavam
+> **online**, com zero réplicas em crash, zero alertas críticos/avisos e zero
+> falhas recentes de deployment. Web e Baileys estavam no commit
+> `a757c5b4`; o serviço de referência `conversations` permaneceu online,
+> sem alteração nesta revisão. O volume persistente do Baileys permaneceu
+> montado; nenhuma credencial ou sessão foi apagada.
 
-## Serviços conhecidos
+## Serviços verificados
 
-| Serviço | Papel esperado | Ação nesta entrega |
+| Serviço | Estado na última verificação | Observações |
 | --- | --- | --- |
-| `customer-conversations-web` | Aplicação Next.js | Nenhum deploy executado. Código novo no repositório. |
-| `whatsapp-baileys` | Conector Baileys (sessões WhatsApp) | Nenhum deploy executado. Código novo no repositório. |
-| `conversations` | Projeto de referência | **Não avaliado em produção** (sem acesso). Não foi modificado, implantado ou excluído. |
+| `customer-conversations-web` | Online | Deploy de produção concluído; sem falhas recentes. |
+| `whatsapp-baileys` | Online | Uma réplica ativa; volume persistente montado; sem falhas recentes. |
+| `conversations` | Online | Serviço de referência preservado, sem alteração nesta revisão. |
 
 ## Como confirmar o estado atual (requer acesso)
 
@@ -49,7 +52,7 @@ acesso ao painel.
 Seguir `whatsapp-service/docs/multi-session-rollout.md`:
 
 1. backup do Supabase confirmado;
-2. consultar o estado individual de `0001`–`0028` no projeto Supabase de destino e comparar com a seção **Status das migrations** em [SUPABASE.md](../SUPABASE.md). Aplicar somente o que estiver comprovadamente pendente, em ordem numérica, com backup confirmado; `0026` requer preflight de telefones duplicados e `0028` é pré-requisito do envio de texto atual. Não aplicar `0003_seed_demo.sql` em produção.
+2. consultar o histórico remoto e comparar com a seção **Status das migrations** em [SUPABASE.md](../SUPABASE.md). As migrations de schema `0001`, `0002`, `0004`–`0030` constavam aplicadas na última verificação; aplicar somente novas migrations pendentes, em ordem numérica, com backup confirmado. A seed `supabase/seed/demo.sql` fica fora da pasta de migrations e nunca deve ser aplicada em produção. Não usar `supabase db push` enquanto os IDs timestampados do histórico remoto não estiverem reconciliados com os nomes locais.
 3. deploy do serviço Baileys mantendo `WHATSAPP_CONNECTION_ID` e o volume;
 4. verificação `/health`, `/connections`, `/connections/<principal>/status`;
 5. deploy do app web;
