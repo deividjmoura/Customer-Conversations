@@ -216,6 +216,25 @@ test("envia mídia para bucket privado e associa o objeto à mensagem", async ()
   }
 });
 
+test("aceita PDF pelo MIME allowlist e associa o documento ao registro", async () => {
+  const stub = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await rpc.uploadMedia(CONFIG.connectionId, "DOC:001", Buffer.from("%PDF-1.7"), {
+      mimeType: "application/pdf",
+      filename: "contrato.pdf",
+    });
+    assert.match(stub.calls[0].url, /\/storage\/v1\/object\/whatsapp-media\//);
+    assert.equal(stub.calls[0].headers["Content-Type"], "application/pdf");
+    assert.match(stub.calls[0].url, /\.pdf$/);
+    assert.match(stub.calls[1].url, /attach_baileys_message_media$/);
+    assert.equal(stub.calls[1].body.p_media_mime_type, "application/pdf");
+    assert.equal(stub.calls[1].body.p_media_filename, "contrato.pdf");
+  } finally {
+    stub.restore();
+  }
+});
+
 test("recusa MIME de mídia não permitido antes de enviar ao Storage", async () => {
   const stub = stubFetch(() => jsonResponse({}));
   try {
