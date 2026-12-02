@@ -376,6 +376,51 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [fetchMessages, router],
   );
 
+  const handleSendMedia = useCallback(
+    async (
+      conversationId: string,
+      file: File,
+      caption: string,
+      ptt: boolean,
+      onProgress: (progress: number) => void,
+    ) => {
+      const form = new FormData();
+      form.set("file", file);
+      form.set("caption", caption);
+      form.set("ptt", String(ptt));
+
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `/api/conversations/${conversationId}/media`);
+        xhr.responseType = "json";
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        };
+        xhr.onload = () => {
+          const result = xhr.response as { accepted?: boolean; error?: string; warning?: string } | null;
+          if (xhr.status < 200 || xhr.status >= 300 || result?.accepted !== true) {
+            reject(new Error(result?.error || "Não foi possível enviar o arquivo."));
+            return;
+          }
+          if (result.warning) {
+            reject(new Error(result.warning));
+            return;
+          }
+          onProgress(100);
+          resolve();
+        };
+        xhr.onerror = () => reject(new Error("Falha de rede durante o envio. Confira a conversa antes de tentar novamente."));
+        xhr.ontimeout = () => reject(new Error("O envio demorou demais. Confira a conversa antes de tentar novamente."));
+        xhr.timeout = 120_000;
+        xhr.send(form);
+      });
+
+      await fetchMessages(conversationId, { force: true });
+      router.refresh();
+    },
+    [fetchMessages, router],
+  );
+
   const handleLogout = useCallback(async () => {
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -687,6 +732,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                         onSendMessage={
                           data.mode === "supabase"
                             ? (text) => handleSendMessage(chatId, text)
+                            : undefined
+                        }
+                        onSendMedia={
+                          data.mode === "supabase"
+                            ? (file, caption, ptt, progress) => handleSendMedia(chatId, file, caption, ptt, progress)
                             : undefined
                         }
                       />
