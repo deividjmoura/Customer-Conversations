@@ -25,6 +25,7 @@ import {
   XIcon,
 } from "@/components/ui/icons";
 import { TagChip } from "./tag-chips";
+import { CustomerCrmSection } from "./customer-crm-section";
 
 interface CustomerInfoPanelProps {
   conversation: ConversationSummary | null;
@@ -32,6 +33,7 @@ interface CustomerInfoPanelProps {
   mode: "supabase" | "demo";
   tags: ConversationTag[];
   onTagsChanged: (conversationId: string, tagIds: string[]) => void;
+  onConversationChanged?: () => void;
   onClose?: () => void;
 }
 
@@ -73,6 +75,7 @@ export function CustomerInfoPanel({
   mode,
   tags,
   onTagsChanged,
+  onConversationChanged = () => undefined,
   onClose,
 }: CustomerInfoPanelProps) {
   const [selectedTag, setSelectedTag] = useState("");
@@ -270,11 +273,7 @@ export function CustomerInfoPanel({
           )}
         </Section>
 
-        <Section title="Notas do CRM" icon={<InfoIcon />}>
-          <p className="mt-1 rounded-card border border-dashed border-line bg-raised px-3 py-2.5 text-[11.5px] leading-5 text-ink-subtle">
-            Negócio, valor e origem continuam fora do escopo desta versão. Nenhum dado é inventado aqui.
-          </p>
-        </Section>
+<CustomerCrmSection conversation={conversation} mode={mode} onChanged={onConversationChanged} />
 
         <div className="border-t border-line px-4 py-3">
           <p className={cn("flex items-center gap-1.5 text-[11px] text-ink-faint")}>
