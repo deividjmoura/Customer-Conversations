@@ -76,10 +76,25 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const calls = [];
   const mediaUploads = [];
   const mediaStatuses = [];
+  const mediaRequests = new Map();
   return {
     calls,
     mediaUploads,
     mediaStatuses,
+    mediaRequests,
+    async claimOutboundMediaRequest(connectionId, requestId) {
+      const key = `${connectionId}:${requestId}`;
+      if (mediaRequests.has(key)) return mediaRequests.get(key);
+      const claim = { claimed: true, status: "pending", messageId: null, mediaStored: false };
+      mediaRequests.set(key, claim);
+      return claim;
+    },
+    async completeOutboundMediaRequest(connectionId, requestId, messageId, mediaStored) {
+      mediaRequests.set(`${connectionId}:${requestId}`, {
+        claimed: false, status: "sent", messageId, mediaStored,
+      });
+      return true;
+    },
     async listConnections() {
       return connections;
     },
@@ -864,6 +879,7 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
     mimeType: "application/pdf",
     filename: "contrato.pdf",
     caption: "Segue o contrato",
+    requestId: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
   });
 
   assert.equal(outcome.messageId, "outbound-1");
@@ -878,6 +894,10 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
   assert.equal(supabase.mediaUploads.length, 1);
   assert.equal(supabase.mediaUploads[0].externalMessageId, "outbound-1");
   assert.equal(supabase.mediaUploads[0].metadata.mimeType, "application/pdf");
+  assert.equal(
+    supabase.mediaRequests.get(`${SECOND_ID}:b1e2a3c4-d5f6-4789-8123-456789abcdef`).status,
+    "sent",
+  );
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
