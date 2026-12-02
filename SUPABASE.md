@@ -40,6 +40,18 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 8 | `0009_private_rls_helpers_readonly.sql` | Helper de tenant em schema interno e remoção de políticas de escrita antigas. |
 | 9 | `0010_index_remaining_foreign_keys.sql` | Índices para chaves estrangeiras e filtros por organização. |
 | 10 | `0011_baileys_ingestion.sql` | RPCs restritas ao serviço Baileys, idempotência e criação segura de mensagens/conversas. |
+| 11 | `0012_register_whatsapp_connection.sql` | RPC administrativa de cadastro de conexão (organização/administrador vindos de `auth.uid()`). |
+| 12 | `0013_reuse_whatsapp_connection_phone.sql` | Reutilização do registro de conexão existente ao trocar o número. |
+| 13 | `0014_fix_baileys_message_type_enum_cast.sql` | Reparo idempotente do cast de enum na RPC de ingestão. |
+| 14 | `0015_persist_outbound_messages.sql` | Ingestão de mensagens enviadas pela própria conta. |
+| 15 | `0016_connection_lifecycle.sql` | `auto_connect`, desconexão individual, reconexão, listagem de conexões para o serviço e leitura de conversa. |
+| 16 | `0017_conversation_tags.sql` | Etiquetas e vínculos conversa↔etiqueta com RLS por organização. |
+| 17 | `0018_quick_replies.sql` | Respostas rápidas por organização com RLS. |
+| 18 | `0019_message_history_and_pagination.sql` | `messages.source`, índice de paginação, ingestão v2 (histórico não gera não lidas) e paginação por cursor. |
+
+> As migrações `0016`–`0019` são **aditivas** e necessárias para o pareamento de
+> um segundo número, para as etiquetas/respostas rápidas e para a paginação do
+> histórico. Aplique-as na ordem, antes de fazer deploy do app.
 
 ### Seed de demonstração
 
@@ -55,6 +67,25 @@ os arquivos listados acima, um por vez, na ordem. Atenção: o comando
 `supabase db push` aplica todos os arquivos da pasta de migrations,
 inclusive a seed `0003`; não o use em um ambiente real sem antes
 separar a seed do conjunto de migrations.
+
+### Serviço Baileys: RPCs e permissões
+
+| RPC | Papel autorizado | Função |
+| --- | --- | --- |
+| `get_baileys_connection_identity(connection_id)` | `service_role` | Telefone cadastrado, usado na verificação de identidade da sessão. |
+| `ingest_baileys_message_v2(...)` | `service_role` | Ingestão idempotente; incrementa `unread_count` apenas para mensagem `live` + `inbound`. |
+| `set_baileys_connection_status(connection_id, status)` | `service_role` | Transições de estado da conexão. |
+| `list_baileys_connections()` | `service_role` | Lista `id`, telefone, `auto_connect` e status para decidir o que restaurar no boot. |
+| `ensure_whatsapp_connection(phone, account_type)` | `authenticated` (admin da organização) | Reutiliza a conexão do telefone ou cria uma nova; nunca reescreve o número de outra conexão. |
+| `disconnect_whatsapp_connection(connection_id)` | `authenticated` (admin) | `auto_connect = false`, status `disconnected`; não apaga nada. |
+| `enable_whatsapp_connection(connection_id)` | `authenticated` (admin) | `auto_connect = true`, status `pending` quando aplicável. |
+| `mark_conversation_read(conversation_id)` | `authenticated` (membro) | Zera o contador de não lidas, idempotente. |
+| `list_conversation_messages(conversation_id, limit, before_sent_at, before_id)` | `authenticated` (membro) | Paginação por cursor estável dentro da organização. |
+| `record_admin_access(...)` | `authenticated` | Auditoria de leitura. |
+
+Nenhuma dessas RPCs pode ser executada pelo papel `anon`. Dados de mensagens
+continuam imutáveis para o cliente: as únicas escritas permitidas por RLS são
+etiquetas, vínculos conversa↔etiqueta e respostas rápidas da própria organização.
 
 ## 4. Autenticação
 

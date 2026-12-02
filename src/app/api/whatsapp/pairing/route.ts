@@ -1,140 +1,136 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { getSiteUrl } from "@/lib/supabase/config";
+import { requireAdminRequest } from "@/lib/whatsapp/admin-guard";
+import {
+  callConnectionService,
+  getServiceConfig,
+  isConnectionId,
+  normalizePhone,
+} from "@/lib/whatsapp/connection-service";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Cadastra/reutiliza a conexão do telefone informado e solicita o código de
+ * pareamento ao serviço Baileys para ESSA conexão.
+ *
+ * Correção principal: antes, o ID vinha fixo de `WHATSAPP_CONNECTION_ID`, de
+ * modo que um segundo número sobrescrevia o telefone da conexão do número
+ * principal (que é a sessão já pareada). Agora:
+ * - o registro é resolvido por telefone dentro da organização (reutiliza o ID
+ *   existente, nunca duplica, nunca reescreve outro número);
+ * - o pareamento é endereçado a `/connections/<id>/pairing`, com diretório de
+ *   autenticação próprio no volume;
+ * - erros específicos do serviço chegam à interface com código e mensagem.
+ */
 export async function POST(request: NextRequest) {
-  // Reject cross-site form submissions before touching the authenticated session.
-  const expectedOrigin = new URL(getSiteUrl()).origin;
-  const requestOrigin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  let suppliedOrigin: string | null = requestOrigin;
+  const guard = await requireAdminRequest(request);
+  if (!guard.ok) return guard.response;
+  const { supabase } = guard;
+
+  const { defaultConnectionId } = getServiceConfig();
+
+  let body: { phone?: unknown; accountType?: unknown; connectionId?: unknown };
   try {
-    if (!suppliedOrigin && referer) suppliedOrigin = new URL(referer).origin;
-  } catch {
-    suppliedOrigin = null;
-  }
-  if (!suppliedOrigin || suppliedOrigin !== expectedOrigin) {
-    return NextResponse.json({ error: "Origem da solicitação não autorizada." }, { status: 403 });
-  }
-
-  const supabase = await createClient();
-  if (!supabase) return NextResponse.json({ error: "Supabase não configurado." }, { status: 503 });
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Faça login para conectar o WhatsApp." }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-  if (profile?.role !== "admin") {
-    return NextResponse.json({ error: "Somente administradores podem conectar o WhatsApp." }, { status: 403 });
-  }
-
-  const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
-  const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
-  const connectionId = process.env.WHATSAPP_CONNECTION_ID;
-  if (!serviceUrl || !serviceToken || !connectionId) {
-    return NextResponse.json({ error: "O serviço de conexão ainda não está configurado." }, { status: 503 });
-  }
-
-  if (!/^[0-9a-f-]{36}$/i.test(connectionId)) {
-    return NextResponse.json({ error: "A configuração da conexão WhatsApp é inválida." }, { status: 503 });
-  }
-
-  let phone: string;
-  let accountType: "personal" | "business";
-  try {
-    const body = await request.json();
-    const rawPhone = String(body.phone || "").trim();
-    const digits = rawPhone.replace(/\D/g, "");
-    // A leading + means the user supplied an international country code.
-    // Without +, 10/11 digits are treated as a Brazilian local number.
-    phone = rawPhone.startsWith("+")
-      ? digits
-      : digits.length === 10 || digits.length === 11
-        ? `55${digits}`
-        : digits;
-    accountType = body.accountType === "personal" ? "personal" : "business";
-    if (
-      !/^\d{8,15}$/.test(phone) ||
-      !/^[1-9]/.test(phone) ||
-      (!rawPhone.startsWith("+") && digits.length < 10)
-    ) {
-      return NextResponse.json(
-        { error: "Informe um número válido, com DDD e código do país quando necessário." },
-        { status: 400 },
-      );
-    }
+    body = await request.json();
   } catch {
     return NextResponse.json({ error: "Informe o número do WhatsApp." }, { status: 400 });
   }
 
-  const { error: registrationError } = await supabase.rpc("register_whatsapp_connection", {
-    p_connection_id: connectionId,
-    p_phone_number: `+${phone}`,
-    p_account_type: accountType,
-  });
-  if (registrationError) {
-    const message = registrationError.message || "";
-    if (message.includes("phone_already_registered") || message.includes("connection_id_conflict")) {
-      return NextResponse.json({ error: "Este número já está cadastrado em outra conexão. Reutilize a conexão existente." }, { status: 409 });
-    }
-    console.error("WhatsApp connection registration failed:", registrationError.code);
-    return NextResponse.json({ error: "Não foi possível cadastrar a conexão WhatsApp." }, { status: 500 });
+  const normalized = normalizePhone(String(body.phone ?? ""));
+  if (!normalized.ok) {
+    return NextResponse.json({ error: normalized.error }, { status: 400 });
+  }
+  const phone = normalized.phone;
+  const accountType = body.accountType === "personal" ? "personal" : "business";
+
+  const requestedConnectionId =
+    typeof body.connectionId === "string" && body.connectionId.trim() ? body.connectionId.trim() : null;
+  if (requestedConnectionId && !isConnectionId(requestedConnectionId)) {
+    return NextResponse.json({ error: "Identificador de conexão inválido." }, { status: 400 });
   }
 
-  try {
-    const response = await fetch(`${serviceUrl}/pairing`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${serviceToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ phone }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
+  let connectionId: string;
+  if (requestedConnectionId) {
+    // Reutiliza exatamente o registro selecionado; a RPC valida organização,
+    // telefone e administrador, e preserva o vendedor existente.
+    const { data, error } = await supabase.rpc("register_whatsapp_connection", {
+      p_connection_id: requestedConnectionId,
+      p_phone_number: `+${phone}`,
+      p_account_type: accountType,
     });
-    const responseText = await response.text();
-    let result: { code?: unknown; error?: unknown; message?: unknown; expiresInSeconds?: unknown } = {};
-    try {
-      const parsed: unknown = responseText ? JSON.parse(responseText) : {};
-      if (typeof parsed === "string") result = { error: parsed };
-      else if (parsed && typeof parsed === "object") {
-        result = parsed as typeof result;
-      }
-    } catch {
-      result = { error: responseText.trim() };
+    if (error) return registrationError(error.message ?? "");
+    const returned = (data as { connection_id?: unknown } | null)?.connection_id;
+    if (typeof returned !== "string" || !isConnectionId(returned)) {
+      return NextResponse.json({ error: "Não foi possível cadastrar a conexão WhatsApp." }, { status: 500 });
     }
-    if (!response.ok) {
-      console.warn("WhatsApp pairing service rejected the request.");
-      if (response.status === 503) {
-        return NextResponse.json({
-          error: "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão.",
-        }, { status: 503 });
-      }
-      const serviceError = typeof result.error === "string" && result.error.trim()
-        ? result.error
-        : typeof result.message === "string" && result.message.trim()
-          ? result.message
-          : "O serviço WhatsApp recusou a solicitação.";
-      return NextResponse.json({ error: serviceError }, { status: response.status });
+    connectionId = returned;
+  } else {
+    // Resolve por telefone: reutiliza o registro já existente do número
+    // (inclusive com status `error`) e só cria quando realmente não existe.
+    const { data, error } = await supabase.rpc("ensure_whatsapp_connection", {
+      p_phone_number: `+${phone}`,
+      p_account_type: accountType,
+    });
+    if (error) return registrationError(error.message ?? "");
+    const returned = (data as { connection_id?: unknown } | null)?.connection_id;
+    if (typeof returned !== "string" || !isConnectionId(returned)) {
+      return NextResponse.json({ error: "Não foi possível registrar a conexão WhatsApp." }, { status: 500 });
     }
-    if (typeof result.code !== "string" || !result.code) {
-      return NextResponse.json({ error: "O serviço não gerou o código de pareamento." }, { status: 502 });
-    }
-    const expiresInSeconds = typeof result.expiresInSeconds === "number" && Number.isFinite(result.expiresInSeconds)
-      ? Math.max(1, Math.floor(result.expiresInSeconds))
-      : 60;
-    return NextResponse.json(
-      { code: result.code, expiresInSeconds },
-      { headers: { "cache-control": "no-store" } },
-    );
-  } catch {
-    console.warn("WhatsApp pairing service is unavailable; connection registration was preserved.");
-    return NextResponse.json({ error: "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão." }, { status: 502 });
+    connectionId = returned;
   }
+
+  const result = await callConnectionService(connectionId, "pairing", {
+    body: { phone },
+    timeoutMs: 40_000,
+    allowLegacyFallback: connectionId === defaultConnectionId,
+  });
+
+  if (!result.ok) {
+    console.warn("WhatsApp pairing service rejected the request.", { code: result.code });
+    return NextResponse.json(
+      { error: result.error, code: result.code, connectionId },
+      { status: result.status },
+    );
+  }
+
+  const code = result.data.code;
+  if (typeof code !== "string" || !code) {
+    return NextResponse.json(
+      {
+        error: "O serviço não devolveu um código de pareamento. A conexão foi registrada; tente novamente com o mesmo número.",
+        code: "pairing_code_missing",
+        connectionId,
+      },
+      { status: 502 },
+    );
+  }
+
+  const rawExpires = result.data.expiresInSeconds;
+  const expiresInSeconds =
+    typeof rawExpires === "number" && Number.isFinite(rawExpires) ? Math.max(1, Math.floor(rawExpires)) : 60;
+
+  return NextResponse.json(
+    { code, expiresInSeconds, connectionId, reused: result.data.reused === true },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
+
+function registrationError(message: string) {
+  if (message.includes("phone_already_registered")) {
+    return NextResponse.json(
+      { error: "Este número já está cadastrado. Selecione a conexão existente para tentar o pareamento novamente." },
+      { status: 409 },
+    );
+  }
+  if (message.includes("connection_id_conflict")) {
+    return NextResponse.json(
+      { error: "A conexão selecionada pertence a outro número. Selecione a conexão correta ou remova o número do formulário." },
+      { status: 409 },
+    );
+  }
+  if (message.includes("admin_required") || message.includes("not_authenticated")) {
+    return NextResponse.json({ error: "Somente administradores podem conectar o WhatsApp." }, { status: 403 });
+  }
+  console.error("WhatsApp connection registration failed.", { code: message.slice(0, 80) });
+  return NextResponse.json({ error: "Não foi possível cadastrar a conexão WhatsApp." }, { status: 500 });
 }

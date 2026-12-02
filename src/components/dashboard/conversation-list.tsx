@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ConversationSummary } from "@/lib/types";
+import type { ConversationSummary, ConversationTag } from "@/lib/types";
 import { MESSAGE_TYPE_LABELS } from "@/lib/types";
 import { cn, formatPhone } from "@/lib/utils";
 import { formatListTime, formatRelative } from "@/lib/format";
@@ -9,6 +9,8 @@ import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { SearchInput, Select } from "@/components/ui/inputs";
 import { EmptyState } from "@/components/ui/feedback";
+import { filterConversationsByTag } from "@/lib/tags";
+import { TagChips } from "./tag-chips";
 import {
   AudioIcon,
   FileIcon,
@@ -21,8 +23,11 @@ import {
 interface ConversationListProps {
   conversations: ConversationSummary[];
   sellers: { id: string; name: string; avatar_url: string | null }[];
+  tags: ConversationTag[];
   selectedId: string | null;
+  tagFilter: string | null;
   onSelect: (id: string) => void;
+  onTagFilterChange: (tagId: string | null) => void;
 }
 
 function previewText(conv: ConversationSummary): string {
@@ -57,8 +62,11 @@ const DATE_FILTERS = [
 export function ConversationList({
   conversations,
   sellers,
+  tags,
   selectedId,
+  tagFilter,
   onSelect,
+  onTagFilterChange,
 }: ConversationListProps) {
   const [search, setSearch] = useState("");
   const [sellerFilter, setSellerFilter] = useState("all");
@@ -82,7 +90,7 @@ export function ConversationList({
     ).getTime();
     const dayMs = 86_400_000;
 
-    return conversations.filter((c) => {
+    return filterConversationsByTag(conversations, tagFilter).filter((c) => {
       if (sellerFilter !== "all" && c.seller_id !== sellerFilter) return false;
 
       if (dateFilter !== "all") {
@@ -105,7 +113,7 @@ export function ConversationList({
       }
       return true;
     });
-  }, [conversations, search, sellerFilter, dateFilter]);
+  }, [conversations, search, sellerFilter, dateFilter, tagFilter]);
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -131,6 +139,39 @@ export function ConversationList({
             options={DATE_FILTERS}
           />
         </div>
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1" aria-label="Filtrar por etiqueta">
+            <button
+              type="button"
+              onClick={() => onTagFilterChange(null)}
+              aria-pressed={tagFilter === null}
+              className={cn(
+                "rounded-full px-2 py-0.5 text-[11px] font-medium ring-1",
+                tagFilter === null
+                  ? "bg-slate-900 text-white ring-slate-900"
+                  : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50",
+              )}
+            >
+              Todas
+            </button>
+            {tags.map((tag) => (
+              <button
+                key={tag.id}
+                type="button"
+                onClick={() => onTagFilterChange(tagFilter === tag.id ? null : tag.id)}
+                aria-pressed={tagFilter === tag.id}
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[11px] font-medium ring-1",
+                  tagFilter === tag.id
+                    ? "bg-slate-900 text-white ring-slate-900"
+                    : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50",
+                )}
+              >
+                {tag.name}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -197,9 +238,12 @@ export function ConversationList({
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 text-[11px] text-slate-400">
-                        {c.seller_name} · {formatRelative(c.last_message_at)}
+                      <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+                        <span className="truncate">
+                          {c.seller_name} · {formatRelative(c.last_message_at)}
+                        </span>
                       </div>
+                      <TagChips tags={tags} tagIds={c.tag_ids} max={2} className="mt-1" />
                     </div>
                   </button>
                 </li>

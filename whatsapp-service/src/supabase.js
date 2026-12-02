@@ -1,3 +1,7 @@
+// Acesso restrito ao Supabase com a service role do serviço Railway.
+// Todas as operações recebem o connection ID explicitamente: o serviço pode
+// atender várias conexões e nenhuma chamada pode herdar o ID de outra sessão.
+
 export function createSupabaseRpc(config) {
   async function rpc(name, payload) {
     const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
@@ -12,20 +16,22 @@ export function createSupabaseRpc(config) {
     });
     if (!response.ok) {
       // Avoid echoing PostgREST error bodies, which may include submitted data.
-      throw new Error(`Supabase RPC ${name} failed (${response.status})`);
+      const error = new Error(`Supabase RPC ${name} failed (${response.status})`);
+      error.status = response.status;
+      throw error;
     }
     return response.status === 204 ? null : response.json();
   }
 
   return {
-    getConfiguredPhone() {
+    getConfiguredPhone(connectionId = config.connectionId) {
       return rpc("get_baileys_connection_identity", {
-        p_connection_id: config.connectionId,
+        p_connection_id: connectionId,
       });
     },
-    ingest(event) {
-      return rpc("ingest_baileys_message", {
-        p_connection_id: config.connectionId,
+    async ingest(connectionId, event) {
+      const payload = {
+        p_connection_id: connectionId,
         p_external_message_id: event.external_message_id,
         p_direction: event.direction,
         p_message_type: event.message_type,
@@ -37,13 +43,28 @@ export function createSupabaseRpc(config) {
         p_media_mime_type: event.media_mime_type,
         p_media_filename: event.media_filename,
         p_media_size_bytes: event.media_size_bytes,
-      });
+      };
+      try {
+        return await rpc("ingest_baileys_message_v2", {
+          ...payload,
+          p_source: event.source === "history" ? "history" : "live",
+        });
+      } catch (error) {
+        // Compatibilidade de rollout: se a migration 0019 ainda não foi
+        // aplicada, a RPC v2 não existe (404). Usar a v1 evita PERDER
+        // mensagens durante a janela entre deploy do serviço e do banco.
+        if (error.status !== 404) throw error;
+        return rpc("ingest_baileys_message", payload);
+      }
     },
-    setStatus(status) {
+    setStatus(connectionId, status) {
       return rpc("set_baileys_connection_status", {
-        p_connection_id: config.connectionId,
+        p_connection_id: connectionId,
         p_status: status,
       });
+    },
+    listConnections() {
+      return rpc("list_baileys_connections", {});
     },
   };
 }

@@ -12,7 +12,7 @@ real com o WhatsApp.
 ## Stack
 
 - **Frontend:** Next.js 15, TypeScript, Tailwind CSS, componentes
-  reutilizáveis — hospedagem na Vercel.
+  reutilizáveis — hospedada no **Railway** (produção).
 - **Backend:** Supabase, PostgreSQL, Supabase Auth, Realtime,
   Row Level Security (RLS).
 
@@ -29,8 +29,13 @@ Uma interface **SaaS profissional** com três áreas:
   indicadores de lida/enviada e arquivos (imagem, áudio, vídeo,
   documento). **Somente leitura** — não há envio de mensagens.
 - **C. Informações do cliente** (lateral direita): nome, telefone,
-  vendedor, última interação, quantidade de mensagens e status,
-  preparada para dados futuros de CRM.
+  vendedor, última interação, quantidade de mensagens, status e
+  **etiquetas** da conversa.
+- **Conexões**: cada número WhatsApp tem sessão própria; o administrador
+  pode parear, desconectar (sem excluir nada) e reconectar um número sem
+  afetar os outros.
+- **Etiquetas** e **respostas rápidas**: CRUD por organização; `/` no campo
+  de rascunho abre sugestões (inserir nunca envia).
 
 ## Dois modos de funcionamento
 
@@ -48,7 +53,14 @@ O projeto roda automaticamente em um dos dois modos:
 - **[ENVIRONMENT.md](./ENVIRONMENT.md)** — variáveis de ambiente.
 - **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase,
   migrations, auth, RLS.
-- **[DEPLOY.md](./DEPLOY.md)** — publicação na Vercel.
+- **[docs/railway-operations.md](./docs/railway-operations.md)** — inventário da
+  produção no Railway, checklist de verificação e recomendação sobre o serviço
+  de referência `conversations`.
+- **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
+  — ordem de aplicação das migrações, deploy, verificação e rollback do
+  pareamento por número.
+- **[DEPLOY.md](./DEPLOY.md)** — histórico do primeiro deploy na Vercel (não é
+  o ambiente de produção).
 
 ## Começando
 
@@ -104,6 +116,8 @@ Estrutura em `supabase/migrations/`:
 | `0003_seed_demo.sql` | Dados **fictícios** de demonstração. |
 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
 | `0005_realtime.sql` | Publicação Realtime e índice. |
+| `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
+| `0016`–`0019` | Ciclo de vida por conexão, etiquetas, respostas rápidas, origem das mensagens e paginação do histórico. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { ConversationSummary, Message } from "@/lib/types";
+import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
 import { ACCOUNT_TYPE_LABELS, MESSAGE_TYPE_LABELS } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
 import { formatDaySeparator, formatMessageTime } from "@/lib/format";
@@ -20,19 +20,23 @@ import {
   InfoIcon,
   MessageSquareIcon,
   PhoneIcon,
-  SendIcon,
   VideoIcon,
 } from "@/components/ui/icons";
+import { MessageComposer } from "./message-composer";
 
 interface MessageViewerProps {
   conversation: ConversationSummary | null;
   messages: Message[];
+  quickReplies: QuickReply[];
   loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
   error: string | null;
   mode: "supabase" | "demo";
   infoOpen: boolean;
   onBack: () => void;
   onToggleInfo: () => void;
+  onLoadOlder: () => void;
 }
 
 function AttachmentCard({ message }: { message: Message }) {
@@ -161,18 +165,25 @@ function MessageList({ messages }: { messages: Message[] }) {
 export function MessageViewer({
   conversation,
   messages,
+  quickReplies,
   loading,
+  loadingOlder,
+  hasMore,
   error,
   mode,
   infoOpen,
   onBack,
   onToggleInfo,
+  onLoadOlder,
 }: MessageViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
 
+  // Rola para o fim apenas quando chega mensagem nova ou troca a conversa.
+  // Carregar páginas antigas (prepend) não deve pular o scroll do usuário.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [messages, conversation?.id, loading]);
+  }, [lastMessageId, conversation?.id, loading]);
 
   if (!conversation) {
     return (
@@ -261,24 +272,29 @@ export function MessageViewer({
           <EmptyState
             icon={<MessageSquareIcon className="h-6 w-6" />}
             title="Sem mensagens"
-            description="Esta conversa ainda não possui mensagens registradas."
+            description="Esta conversa ainda não possui mensagens registradas. O histórico exibido é apenas o que o WhatsApp entregou."
             className="h-full"
           />
         ) : (
-          <MessageList messages={messages} />
+          <>
+            {hasMore && (
+              <div className="flex justify-center px-4 pt-4">
+                <button
+                  type="button"
+                  onClick={onLoadOlder}
+                  disabled={loadingOlder}
+                  className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 disabled:text-slate-400"
+                >
+                  {loadingOlder ? "Carregando…" : "Carregar mensagens anteriores"}
+                </button>
+              </div>
+            )}
+            <MessageList messages={messages} />
+          </>
         )}
       </div>
 
-      {/* Composer (somente visualização) */}
-      <div className="border-t border-slate-200 bg-white px-4 py-3">
-        <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-400">
-          <SendIcon className="h-4 w-4" />
-          <span className="flex-1">
-            Envio de mensagens será habilitado na integração com o WhatsApp.
-          </span>
-          <Badge variant="neutral">Somente leitura</Badge>
-        </div>
-      </div>
+      <MessageComposer quickReplies={quickReplies} />
     </div>
   );
 }
