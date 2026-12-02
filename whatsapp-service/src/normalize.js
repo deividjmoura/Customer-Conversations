@@ -46,7 +46,7 @@ function extractPayload(message) {
     const suppliedMimeType = typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null;
     const isGif = (key === "videoMessage" && media.gifPlayback === true)
       || suppliedMimeType?.split(";")[0].trim().toLowerCase() === "image/gif"
-      || /\\.gif$/i.test(filename ?? "");
+      || /\.gif$/i.test(filename ?? "");
     // WhatsApp may wrap an animated GIF as documentMessage. Treat it as an
     // image attachment so it enters the media download queue and the chat can
     // render the original animation instead of an inert document card.
