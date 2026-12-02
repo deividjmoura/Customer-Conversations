@@ -46,6 +46,11 @@ const metrics = {
   reconnects: 0,
   ingestionSucceeded: 0,
   ingestionFailed: 0,
+  ingestionSkipped: 0,
+  historyBatches: 0,
+  historyMessagesReceived: 0,
+  liveBatches: 0,
+  liveMessagesReceived: 0,
   lastConnectedAt: null,
 };
 
@@ -157,6 +162,11 @@ function startHttpServer() {
         reconnectAttempts,
         ingestionSucceeded: metrics.ingestionSucceeded,
         ingestionFailed: metrics.ingestionFailed,
+        ingestionSkipped: metrics.ingestionSkipped,
+        historyBatches: metrics.historyBatches,
+        historyMessagesReceived: metrics.historyMessagesReceived,
+        liveBatches: metrics.liveBatches,
+        liveMessagesReceived: metrics.liveMessagesReceived,
         lastConnectedAt: metrics.lastConnectedAt,
         lastCloseCode,
       });
@@ -419,10 +429,31 @@ async function connect() {
     async function ingestMessages(messages, source) {
       if (!supabase || !Array.isArray(messages) || messages.length === 0) return;
       const events = [];
+      const lidMapping = socket.signalRepository?.lidMapping;
       for (const message of messages) {
         try {
-          const event = normalizeBaileysMessage(message);
+          let candidate = message;
+          const key = message?.key;
+          const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
+          const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+
+          // Baileys v7 may deliver a direct conversation using only its LID.
+          // Resolve it through the session's own mapping store instead of
+          // dropping a valid customer message because remoteJidAlt is absent.
+          if (remoteJid.endsWith("@lid") && !remoteJidAlt && lidMapping?.getPNForLID) {
+            try {
+              const phoneJid = await lidMapping.getPNForLID(remoteJid);
+              if (typeof phoneJid === "string" && phoneJid.endsWith("@s.whatsapp.net")) {
+                candidate = { ...message, key: { ...key, remoteJidAlt: phoneJid } };
+              }
+            } catch {
+              console.warn("Inbound LID-to-phone lookup failed.");
+            }
+          }
+
+          const event = normalizeBaileysMessage(candidate);
           if (event) events.push(event);
+          else metrics.ingestionSkipped += 1;
         } catch {
           metrics.ingestionFailed += 1;
           console.warn(`Inbound ${source} message normalization failed.`);
@@ -450,6 +481,8 @@ async function connect() {
     // incremental sync without requesting the potentially large full archive.
     socket.ev.on("messaging-history.set", async ({ messages, syncType, isLatest, progress }) => {
       if (!supabase) return;
+      metrics.historyBatches += 1;
+      metrics.historyMessagesReceived += Array.isArray(messages) ? messages.length : 0;
       console.log("WhatsApp history sync received.", {
         messages: Array.isArray(messages) ? messages.length : 0,
         syncType: syncType ?? null,
@@ -460,6 +493,13 @@ async function connect() {
     });
 
     socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      metrics.liveBatches += 1;
+      metrics.liveMessagesReceived += Array.isArray(messages) ? messages.length : 0;
+      console.log("WhatsApp live message event received.", {
+        type: type ?? null,
+        count: Array.isArray(messages) ? messages.length : 0,
+        hasRequestId: Boolean(requestId),
+      });
       // Baileys documents requestId upserts as phone-requested placeholder
       // resends. Drop them to avoid treating history placeholders as new chats.
       if (requestId || !["notify", "append"].includes(type)) return;
