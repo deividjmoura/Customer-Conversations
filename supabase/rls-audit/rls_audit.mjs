@@ -194,6 +194,54 @@ async function main() {
     );
     check("service: ingest_baileys_message_v2 ingere mensagem", ing.rowCount >= 1, `returning id=${ing.rows[0]?.id}`);
 
+    // Contact-name sync is strictly scoped to the connection's organization
+    // and only updates customers already linked to that WhatsApp connection.
+    const contactSync = await sc.query(
+      "select sync_baileys_contact_names($1,$2::jsonb) as updated",
+      [
+        F.connA,
+        JSON.stringify([
+          { phone_number: "+554791111111", display_name: "Nome WhatsApp A" },
+          { phone_number: "+554792222222", display_name: "Tentativa de alterar tenant B" },
+        ]),
+      ],
+    );
+    const syncedCustomerA = await sc.query(
+      "select name, name_source from customers where id = $1",
+      [F.custA],
+    );
+    const untouchedCustomerB = await sc.query(
+      "select name from customers where id = $1",
+      [F.custB],
+    );
+    check(
+      "service: sync_baileys_contact_names atualiza apenas o contato da conexão A",
+      contactSync.rows[0]?.updated === 1 &&
+        syncedCustomerA.rows[0]?.name === "Nome WhatsApp A" &&
+        syncedCustomerA.rows[0]?.name_source === "whatsapp" &&
+        untouchedCustomerB.rows[0]?.name === "Customer B",
+    );
+
+    // A manual CRM label is never overwritten by later WhatsApp metadata.
+    await sc.query(
+      "update customers set name = 'Nome manual do CRM', name_source = 'manual' where id = $1",
+      [F.custA],
+    );
+    const manualSync = await sc.query(
+      "select sync_baileys_contact_names($1,$2::jsonb) as updated",
+      [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Novo push name" }])],
+    );
+    const manualCustomer = await sc.query(
+      "select name, name_source from customers where id = $1",
+      [F.custA],
+    );
+    check(
+      "service: sync_baileys_contact_names preserva nome manual do CRM",
+      manualSync.rows[0]?.updated === 0 &&
+        manualCustomer.rows[0]?.name === "Nome manual do CRM" &&
+        manualCustomer.rows[0]?.name_source === "manual",
+    );
+
     // set_baileys_connection_status: service_role altera status.
     const st = await sc.query("select * from set_baileys_connection_status($1,'disconnected')", [F.connA]);
     check("service: set_baileys_connection_status funciona", st.rowCount >= 1);
@@ -229,6 +277,14 @@ async function main() {
         [F.connA],
       ),
       "authenticated: ingest_baileys_message_v2 rejeita",
+      "42501",
+    );
+    await expectError(
+      c.query(
+        "select sync_baileys_contact_names($1,$2::jsonb)",
+        [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Tentativa não autorizada" }])],
+      ),
+      "authenticated: sync_baileys_contact_names rejeita",
       "42501",
     );
   }
