@@ -189,14 +189,77 @@ const MESSAGES: Record<string, Message[]> = {
   ],
 };
 
+const DEMO_TAGS: DashboardData["tags"] = [
+  {
+    id: "demo-tag-vip",
+    organization_id: DEMO_ORG,
+    name: "VIP",
+    color: "violet",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: "demo-tag-orcamento",
+    organization_id: DEMO_ORG,
+    name: "Orçamento",
+    color: "amber",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+];
+
+const DEMO_QUICK_REPLIES: DashboardData["quickReplies"] = [
+  {
+    id: "demo-reply-saudacao",
+    organization_id: DEMO_ORG,
+    shortcut: "saudacao",
+    content: "Olá! Tudo bem? Como posso ajudar hoje?",
+    created_by: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: "demo-reply-horario",
+    organization_id: DEMO_ORG,
+    shortcut: "horario",
+    content: "Nosso atendimento funciona de segunda a sexta, das 8h às 18h.",
+    created_by: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+];
+
 export function getDemoDashboardData(): DashboardData {
   return {
     mode: "demo",
     conversations: [...CONVERSATIONS].sort(
       (a, b) =>
         (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""),
-    ),
+    ).map((conversation, index) => ({
+      ...conversation,
+      tag_ids: index === 0 ? ["demo-tag-vip"] : index === 1 ? ["demo-tag-orcamento"] : [],
+    })),
     sellers: SELLERS,
+    tags: DEMO_TAGS,
+    quickReplies: DEMO_QUICK_REPLIES,
+    connections: [
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        seller_id: "demo-seller-ana",
+        seller_name: "Ana Souza",
+        phone_number: "+5547996162721",
+        account_type: "business",
+        connection_status: "connected",
+        auto_connect: true,
+        disconnected_at: null,
+        service_connected: true,
+        service_registered: true,
+        service_pairing_pending: false,
+        service_last_close_code: null,
+      },
+    ],
+    serviceAvailable: true,
+    organizationId: DEMO_ORG,
     isAdmin: true,
     userEmail: "demo@exemplo.com",
   };

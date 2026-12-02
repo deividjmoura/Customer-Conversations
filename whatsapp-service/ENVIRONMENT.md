@@ -1,33 +1,56 @@
 # Variáveis do deployment Railway (whatsapp-service)
 
-Cada deployment atende **uma conexão**. O app Vercel também mantém um WHATSAPP_CONNECTION_ID único no ambiente de produção. Assim, o escopo atual é uma conexão por conjunto Vercel + Railway. Para múltiplas conexões em um mesmo app, será necessário resolver o connection ID pelo tenant autenticado e separar sockets/volumes por conexão, ou usar deployments separados de Vercel e Railway. Use um volume próprio e um WHATSAPP_CONNECTION_ID exclusivo por deployment Railway.
+Cada deployment pode atender **uma ou várias** conexões WhatsApp. Cada conexão tem socket, diretório de autenticação, timers e contadores isolados.
 
 | Variável | Obrigatória | Descrição |
 | --- | --- | --- |
-| WHATSAPP_CONNECT_ENABLED | Sim | true para iniciar o socket. |
-| SUPABASE_URL | Sim | URL HTTPS do projeto Supabase. |
-| SUPABASE_SERVICE_ROLE_KEY | Sim | Segredo privado do serviço. Nunca colocar na Vercel ou no navegador. |
-| WHATSAPP_CONNECTION_ID | Sim | UUID de uma conexão existente no Supabase. |
-| WHATSAPP_PAIRING_TOKEN | Sim | Token aleatório forte, com no mínimo 32 caracteres. |
-| WHATSAPP_AUTH_DIR | Não | Diretório persistente; padrão /app/data/whatsapp-auth. |
-| PORT | Sim (Railway injeta) | Porta HTTP; Railway injeta `8080`. O domínio público deve usar o mesmo target port. Fallback local: `8080`. |
-| LOG_LEVEL | Não | Nível Pino; padrão warn. |
+| `WHATSAPP_CONNECT_ENABLED` | Sim | `true` para iniciar o serviço e restaurar sessões elegíveis. |
+| `SUPABASE_URL` | Sim | URL HTTPS do projeto Supabase. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Sim | Segredo privado do serviço. Nunca no navegador nem em variáveis `NEXT_PUBLIC_*`. |
+| `WHATSAPP_PAIRING_TOKEN` | Sim | Token aleatório forte, mínimo 32 caracteres. É o mesmo Bearer usado pelo app. |
+| `WHATSAPP_CONNECTION_ID` | Recomendada | UUID da **conexão legada**. Mantém a sessão existente na raiz do volume; sem ela, o serviço só gerencia conexões criadas via pareamento e as rotas legadas respondem 400. |
+| `WHATSAPP_MULTI_SESSION` | Não | `false` restringe o serviço a `WHATSAPP_CONNECTION_ID`. Padrão: multi-sessão habilitado. |
+| `WHATSAPP_MANAGED_CONNECTION_IDS` | Não | Lista de UUIDs separados por vírgula que **este** deployment gerencia. Use quando houver mais de um deployment para evitar dois sockets do mesmo número. |
+| `WHATSAPP_AUTH_DIR` | Não | Diretório persistente; padrão `/app/data/whatsapp-auth`. |
+| `PORT` | Sim (Railway injeta) | `8080`. O domínio público deve usar o mesmo target port. |
+| `LOG_LEVEL` | Não | Nível Pino; padrão `warn`. |
 
-A Vercel recebe apenas WHATSAPP_SERVICE_URL, WHATSAPP_SERVICE_TOKEN (mesmo valor de WHATSAPP_PAIRING_TOKEN), WHATSAPP_CONNECTION_ID e NEXT_PUBLIC_SITE_URL. Nunca exponha tokens em variáveis NEXT_PUBLIC_*.
+## Layout do volume
+
+```
+$WHATSAPP_AUTH_DIR/                      <- sessão da conexão legada (número principal), inalterada
+$WHATSAPP_AUTH_DIR/connections/<uuid>/   <- sessão de cada conexão adicional
+    creds.json
+    session.disabled                     <- desconexão explícita (não restaurar)
+    session.logged-out                   <- sessão invalidada pelo WhatsApp
+    session.identity-rejected            <- sessão autenticada com telefone diferente do cadastro (só secundárias)
+```
+
+- **Nunca apague o volume** para resolver falha de pareamento.
+- O diretório legado não é movido nem recriado ao atualizar o serviço.
+- Os marcadores são criados/removidos automaticamente; apagar `session.disabled` à mão equivale a autorizar a restauração no próximo boot.
+
+## Aplicação (Railway)
+
+| Variável | Valor |
+| --- | --- |
+| `WHATSAPP_SERVICE_URL` | Domínio público do serviço Baileys, ex.: `https://whatsapp-baileys-production.up.railway.app` |
+| `WHATSAPP_SERVICE_TOKEN` | Mesmo valor de `WHATSAPP_PAIRING_TOKEN` |
+| `WHATSAPP_CONNECTION_ID` | Opcional: conexão padrão para as rotas legadas |
+| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `NEXT_PUBLIC_SITE_URL` | Configuração normal do app |
 
 ## Limites operacionais
 
-- Reconexão exponencial com jitter, começando em 5s, teto de 5 minutos e máximo de 8 tentativas consecutivas.
-- Uma sessão conectada e verificada zera o contador de tentativas.
-- Após 8 falhas, o status vira error; reinicie o deployment ou faça `POST /reconnect` autenticado.
-- `POST /reset` autenticado limpa o diretório de autenticação e reinicia o socket. Se a sessão estiver registrada e conectada, exige `{"confirm":true}`.
-- POST /pairing limita a espera do Baileys a 15s. O servidor HTTP limita request, headers e keep-alive.
-- /health não exige token e expõe somente métricas agregadas não sensíveis. /status, /pairing e /reconnect exigem Bearer token.
-- Mensagens são ingeridas em lotes de até 5. A RPC do banco usa ON CONFLICT (conversation_id, external_message_id) DO NOTHING, mantendo idempotência.
+- Reconexão exponencial com jitter (5s → teto 5min), máximo de 8 tentativas consecutivas; depois disso o status vira `error` até ação manual.
+- Sessão conectada e com identidade verificada zera o contador de tentativas.
+- Pareamento: espera de até 10s pelo handshake + 15s pelo código; reutilização do código por 45s; validade de 60s.
+- Ingestão em lotes de até 5 chamadas concorrentes; a RPC usa `ON CONFLICT DO NOTHING` por `(conversation_id, external_message_id)`.
+- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect` e `/reset` exigem Bearer.
 
 ## Diagnóstico
 
-- pending: conexão cadastrada, aguardando pareamento. Repita o pareamento com o mesmo número e conexão.
-- disconnected: sessão caiu e pode estar em backoff.
-- error: logout, identidade divergente ou limite de retentativas. Corrija o telefone/identidade e reinicie ou chame POST /reconnect.
-- Não apague o volume de autenticação para resolver falhas transitórias. Isso pode forçar um novo pareamento.
+- `pending`: cadastro feito, sem sessão registrada. Gere o código com o **mesmo número** e a **mesma conexão**.
+- `disconnected`: sessão caiu e pode estar em backoff, **ou** foi desconectada explicitamente (`auto_connect=false`).
+- `error`: logout, divergência de identidade ou limite de tentativas. Verifique o telefone cadastrado; use reconectar ou redefinir sessão.
+
+Logout e divergência de identidade nunca são reconectados automaticamente e nunca apagam credenciais.

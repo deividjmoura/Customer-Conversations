@@ -10,6 +10,8 @@ export type ConversationStatus = "open" | "pending" | "resolved" | "closed";
 export type MessageDirection = "inbound" | "outbound";
 export type MessageType = "text" | "image" | "audio" | "video" | "document";
 export type MessageStatus = "sent" | "delivered" | "read" | "failed";
+export type MessageSource = "live" | "history";
+export type TagColor = "slate" | "brand" | "emerald" | "amber" | "rose" | "violet";
 
 export interface Seller {
   id: string;
@@ -29,6 +31,8 @@ export interface WhatsAppConnection {
   phone_number: string;
   account_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
+  auto_connect: boolean;
+  disconnected_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -69,6 +73,7 @@ export interface Message {
   media_size_bytes: number | null;
   status: MessageStatus | null;
   sender_name: string | null;
+  source?: MessageSource | null;
   sent_at: string;
   created_at: string;
 }
@@ -97,14 +102,65 @@ export interface ConversationSummary {
   message_count: number;
   last_message_content: string | null;
   last_message_type: MessageType | null;
+  /** IDs das etiquetas vinculadas (preenchido pelo provedor de dados). */
+  tag_ids?: string[];
+}
+
+export interface ConversationTag {
+  id: string;
+  organization_id: string;
+  name: string;
+  color: TagColor;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuickReply {
+  id: string;
+  organization_id: string;
+  shortcut: string;
+  content: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Conexão + status ao vivo do serviço Baileys (quando disponível). */
+export interface ConnectionOverview {
+  id: string;
+  seller_id: string;
+  seller_name: string;
+  phone_number: string;
+  account_type: WhatsAppAccountType;
+  connection_status: WhatsAppConnectionStatus;
+  auto_connect: boolean;
+  disconnected_at: string | null;
+  service_connected: boolean | null;
+  service_registered: boolean | null;
+  service_pairing_pending: boolean | null;
+  service_last_close_code: number | null;
 }
 
 export interface DashboardData {
   mode: "supabase" | "demo";
   conversations: ConversationSummary[];
   sellers: Pick<Seller, "id" | "name" | "avatar_url">[];
+  tags: ConversationTag[];
+  quickReplies: QuickReply[];
+  connections: ConnectionOverview[];
+  serviceAvailable: boolean;
+  organizationId: string | null;
   isAdmin: boolean;
   userEmail: string | null;
+}
+
+export interface MessagesPage {
+  messages: Message[];
+  hasMore: boolean;
+  /** Cursor para carregar mensagens anteriores (ISO de sent_at + id). */
+  nextBefore: string | null;
+  nextBeforeId: string | null;
+  error: string | null;
 }
 
 export const CONVERSATION_STATUS_LABELS: Record<ConversationStatus, string> = {
@@ -126,3 +182,12 @@ export const MESSAGE_TYPE_LABELS: Record<MessageType, string> = {
   video: "Vídeo",
   document: "Documento",
 };
+
+export const CONNECTION_STATUS_LABELS: Record<WhatsAppConnectionStatus, string> = {
+  connected: "Conectado",
+  disconnected: "Desconectado",
+  pending: "Aguardando pareamento",
+  error: "Erro",
+};
+
+export const TAG_COLORS: TagColor[] = ["slate", "brand", "emerald", "amber", "rose", "violet"];

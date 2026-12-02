@@ -1,166 +1,334 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { DashboardData, Message, WhatsAppConnection } from "@/lib/types";
+import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
+import { CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { prettyPhone } from "@/lib/design";
+import {
+  DEFAULT_FILTERS,
+  groupIntoBoard,
+  summarizeBoard,
+  type ConversationFilters,
+  type LaneId,
+} from "@/lib/design";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LogoutIcon, MessageSquareIcon } from "@/components/ui/icons";
-import { ConversationList } from "./conversation-list";
-import { MessageViewer } from "./message-viewer";
+import { Field, Select, TextInput } from "@/components/ui/inputs";
+import { Alert } from "@/components/ui/feedback";
+import { Modal } from "@/components/ui/overlay";
+import { CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
+import { AppSidebar } from "./app-sidebar";
+import { TopBar } from "./top-bar";
+import { ConversationBoard } from "./conversation-board";
+import { ConversationPanel } from "./conversation-panel";
 import { CustomerInfoPanel } from "./customer-info-panel";
+import { ConnectionsPanel } from "./connections-panel";
+import { TagManager } from "./tag-manager";
+import { QuickReplyManager } from "./quick-reply-manager";
 
 interface DashboardShellProps {
   data: DashboardData;
   initialConversationId: string | null;
 }
 
-export function DashboardShell({
-  data,
-  initialConversationId,
-}: DashboardShellProps) {
+interface PageState {
+  hasMore: boolean;
+  before: string | null;
+  beforeId: string | null;
+}
+
+const PAGE_SIZE = 50;
+
+function mergeMessages(current: Message[], incoming: Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  for (const message of current) byId.set(message.id, message);
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => {
+    const delta = Date.parse(a.sent_at) - Date.parse(b.sent_at);
+    if (delta !== 0) return delta;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function DashboardShell({ data, initialConversationId }: DashboardShellProps) {
   const router = useRouter();
+
+  // Estado sincronizado com o servidor (router.refresh após escritas).
+  const [conversations, setConversations] = useState(data.conversations);
+  const [tags, setTags] = useState(data.tags);
+  const [quickReplies, setQuickReplies] = useState(data.quickReplies);
+  const [connections, setConnections] = useState(data.connections);
+  const [serviceAvailable, setServiceAvailable] = useState(data.serviceAvailable);
+
+  const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
+  const [mobileLane, setMobileLane] = useState<LaneId>("unread");
   const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
   const [messagesCache, setMessagesCache] = useState<Record<string, Message[]>>({});
-  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [pageState, setPageState] = useState<Record<string, PageState>>({});
+  // Já nasce carregando a conversa inicial: evita piscar "sem mensagens".
+  const [loadingId, setLoadingId] = useState<string | null>(initialConversationId);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [connections, setConnections] = useState<WhatsAppConnection[]>([]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Diálogos.
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [quickRepliesOpen, setQuickRepliesOpen] = useState(false);
+
+  // Pareamento.
+  const [targetConnectionId, setTargetConnectionId] = useState<string>("");
   const [phone, setPhone] = useState("");
   const [accountType, setAccountType] = useState<"business" | "personal">("business");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingTtl, setPairingTtl] = useState(60);
   const [pairingExpiresAt, setPairingExpiresAt] = useState<number | null>(null);
   const [pairingSecondsLeft, setPairingSecondsLeft] = useState(0);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
-
-  const fetchMessages = useCallback(async (id: string, force = false) => {
-    if (!force && messagesCache[id]) return;
-    setLoadingId(id);
-    setError(null);
-    try {
-      const res = await fetch(`/api/conversations/${id}/messages`, { cache: "no-store" });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Erro ao carregar mensagens.");
-      }
-      const body = (await res.json()) as { messages: Message[] };
-      setMessagesCache((prev) => ({ ...prev, [id]: body.messages }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro desconhecido.");
-    } finally {
-      setLoadingId(null);
-    }
-  }, [messagesCache]);
+  const [codeCopied, setCodeCopied] = useState(false);
 
   useEffect(() => {
-    if (initialConversationId) fetchMessages(initialConversationId);
-  }, [initialConversationId, fetchMessages]);
+    setConversations(data.conversations);
+    setTags(data.tags);
+    setQuickReplies(data.quickReplies);
+    setConnections(data.connections);
+    setServiceAvailable(data.serviceAvailable);
+  }, [data.conversations, data.tags, data.quickReplies, data.connections, data.serviceAvailable]);
 
-  // Subscribe to new messages for the open conversation. The old polling only
-  // refreshed Server Component props; it did not invalidate this client cache.
+  const markRead = useCallback(
+    async (id: string) => {
+      if (data.mode !== "supabase") return;
+      // Atualização otimista imediata na lista; o servidor confirma via RPC.
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === id && conversation.unread_count !== 0
+            ? { ...conversation, unread_count: 0 }
+            : conversation,
+        ),
+      );
+      try {
+        await fetch(`/api/conversations/${id}/read`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      } catch {
+        // Leitura é idempotente; o próximo refresh reconcilia o contador.
+      }
+    },
+    [data.mode],
+  );
+
+  // Refs mantêm `fetchMessages` estável: sem isso, cada mensagem recebida
+  // recriaria a subscription do Realtime (loop de canais).
+  const messagesRef = useRef(messagesCache);
+  const pageRef = useRef(pageState);
+  useEffect(() => {
+    messagesRef.current = messagesCache;
+  }, [messagesCache]);
+  useEffect(() => {
+    pageRef.current = pageState;
+  }, [pageState]);
+
+  const fetchMessages = useCallback(
+    async (id: string, options: { force?: boolean; older?: boolean } = {}) => {
+      const { force = false, older = false } = options;
+      if (!older && !force && messagesRef.current[id]) return;
+      if (older && !pageRef.current[id]?.hasMore) return;
+
+      if (older) setLoadingOlder(true);
+      else setLoadingId(id);
+      setError(null);
+      try {
+        const cursor = older ? pageRef.current[id] : null;
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+        if (cursor?.before) {
+          params.set("before", cursor.before);
+          if (cursor.beforeId) params.set("beforeId", cursor.beforeId);
+        }
+        const response = await fetch(`/api/conversations/${id}/messages?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const body = (await response.json().catch(() => ({}))) as {
+          messages?: Message[];
+          hasMore?: boolean;
+          nextBefore?: string | null;
+          nextBeforeId?: string | null;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
+
+        const incoming = body.messages ?? [];
+        setMessagesCache((previous) => ({
+          ...previous,
+          [id]: older ? mergeMessages(previous[id] ?? [], incoming) : mergeMessages([], incoming),
+        }));
+        setPageState((previous) => ({
+          ...previous,
+          [id]: {
+            hasMore: body.hasMore === true,
+            before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
+            beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
+          },
+        }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Erro desconhecido.");
+      } finally {
+        setLoadingId(null);
+        setLoadingOlder(false);
+      }
+    },
+    [],
+  );
+
+  const refreshTimer = useRef<number | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current !== null) return;
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      router.refresh();
+    }, 600);
+  }, [router]);
+
+  useEffect(() => () => {
+    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!initialConversationId) return;
+    void fetchMessages(initialConversationId);
+    void markRead(initialConversationId);
+  }, [initialConversationId, fetchMessages, markRead]);
+
+  // Mensagens novas da conversa aberta (Realtime).
   useEffect(() => {
     if (data.mode !== "supabase" || !selectedId) return;
     const supabase = createClient();
     if (!supabase) return;
 
-    const unsubscribeMessages = subscribeConversationRealtime(
-      supabase,
-      selectedId,
-      (message) => {
-        setMessagesCache((previous) => {
-          const current = previous[selectedId] ?? [];
-          if (current.some((item) => item.id === message.id)) return previous;
-          return {
-            ...previous,
-            [selectedId]: [...current, message].sort(
-              (a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at),
-            ),
-          };
-        });
-        router.refresh();
-      },
-    );
+    const unsubscribeMessages = subscribeConversationRealtime(supabase, selectedId, (message) => {
+      setMessagesCache((previous) => ({
+        ...previous,
+        [selectedId]: mergeMessages(previous[selectedId] ?? [], [message]),
+      }));
+      if (message.direction === "inbound") void markRead(selectedId);
+      scheduleRefresh();
+    });
 
-    // Fallback for transient Realtime disconnects; explicitly reload messages.
+    // Fallback para quedas transitórias do Realtime.
     const fallbackTimer = window.setInterval(() => {
-      void fetchMessages(selectedId, true);
+      void fetchMessages(selectedId, { force: true });
     }, 20_000);
 
     return () => {
       unsubscribeMessages();
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, selectedId, router, fetchMessages]);
+  }, [data.mode, selectedId, scheduleRefresh, fetchMessages, markRead]);
 
-  // Keep the sidebar live even when no conversation is currently selected.
+  // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas).
   useEffect(() => {
     if (data.mode !== "supabase") return;
     const supabase = createClient();
     if (!supabase) return;
 
-    const refreshConnections = async () => {
-      const { data, error } = await supabase
-        .from("whatsapp_connections")
-        .select("*")
-        .order("created_at", { ascending: true });
-      if (!error) setConnections((data ?? []) as WhatsAppConnection[]);
-    };
-
-    void refreshConnections();
-    const conversationChannel = supabase
+    const channel = supabase
       .channel("dashboard:conversations")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "conversations" },
-        () => router.refresh(),
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
+        scheduleRefresh();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => {
+        scheduleRefresh();
+      })
       .subscribe();
+
+    // Estado das conexões WhatsApp ao vivo (integração de produção): cada
+    // conta reflete o próprio status no painel de conexões sem recarregar.
     const connectionChannel = supabase
       .channel("dashboard:whatsapp-connections")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "whatsapp_connections" },
-        () => { void refreshConnections(); },
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "whatsapp_connections" }, () => {
+        router.refresh();
+      })
       .subscribe();
 
-    const fallbackTimer = window.setInterval(() => {
-      router.refresh();
-      void refreshConnections();
-    }, 15_000);
+    const fallbackTimer = window.setInterval(() => scheduleRefresh(), 20_000);
     return () => {
-      void supabase.removeChannel(conversationChannel);
+      void supabase.removeChannel(channel);
       void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, router]);
+  }, [data.mode, scheduleRefresh, router]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
       setPairingSecondsLeft(0);
       return;
     }
-    const updateCountdown = () => {
-      setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
-    };
-    updateCountdown();
-    const timer = window.setInterval(updateCountdown, 1000);
+    const update = () => setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [pairingExpiresAt]);
 
-  const handleSelect = useCallback((id: string) => {
-    setSelectedId(id);
-    setInfoOpen(false);
-    fetchMessages(id);
-  }, [fetchMessages]);
+  // Escape fecha as gavetas (informações e navegação móvel).
+  useEffect(() => {
+    if (!infoOpen && !mobileNavOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setInfoOpen(false);
+      setMobileNavOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [infoOpen, mobileNavOpen]);
 
-  const handleBack = useCallback(() => setSelectedId(null), []);
+  const handleSelect = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      setInfoOpen(false);
+      setMobileNavOpen(false);
+      void fetchMessages(id);
+      void markRead(id);
+    },
+    [fetchMessages, markRead],
+  );
+
+  // Envio pelo telefone da conversa (fluxo de produção preservado): POST
+  // autenticado na rota da conversa, confirmação pelo serviço Baileys e
+  // persistência outbound antes do aceite. Nunca repete envio incerto.
+  const handleSendMessage = useCallback(
+    async (text: string) => {
+      if (!selectedId) throw new Error("Selecione uma conversa antes de enviar.");
+      const response = await fetch(`/api/conversations/${selectedId}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+        cache: "no-store",
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        accepted?: boolean;
+        error?: string;
+      };
+      if (!response.ok || result.accepted !== true) {
+        throw new Error(result.error || "Não foi possível confirmar o envio.");
+      }
+
+      // O Baileys persiste a mensagem pelo próprio messages.upsert. Aguardar
+      // uma pequena janela e recarregar; nunca reenviar por segurança.
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      await fetchMessages(selectedId, { force: true });
+      router.refresh();
+    },
+    [selectedId, fetchMessages, router],
+  );
 
   const handleLogout = useCallback(async () => {
     if (isSupabaseConfigured()) {
@@ -171,7 +339,18 @@ export function DashboardShell({
     router.refresh();
   }, [router]);
 
-  const handlePairing = useCallback(async (event: import("react").FormEvent<HTMLFormElement>) => {
+  const openPairing = useCallback((connection?: ConnectionOverview) => {
+    setTargetConnectionId(connection?.id ?? "");
+    setPhone(connection?.phone_number ?? "");
+    setAccountType(connection?.account_type ?? "business");
+    setPairingCode(null);
+    setPairingExpiresAt(null);
+    setPairingError(null);
+    setCodeCopied(false);
+    setPairingOpen(true);
+  }, []);
+
+  const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pairingCode && pairingSecondsLeft > 0) return;
     setPairingLoading(true);
@@ -182,162 +361,404 @@ export function DashboardShell({
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ phone, accountType }),
+        body: JSON.stringify({
+          phone,
+          accountType,
+          ...(targetConnectionId ? { connectionId: targetConnectionId } : {}),
+        }),
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const base = result.error || "Não foi possível gerar o código.";
-        const businessHint =
-          accountType === "business"
-            ? " Algumas contas WhatsApp Business estão falhando no pareamento (erro 516 no servidor). Se o problema persistir, tente com uma conta pessoal ou aguarde atualização do Baileys."
-            : "";
-        throw new Error(base + businessHint);
+      const result = (await response.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+        expiresInSeconds?: number;
+        connectionId?: string;
+      };
+      if (!response.ok || !result.code) {
+        throw new Error(result.error || "Não foi possível gerar o código.");
       }
       setPairingCode(result.code);
-      const expiresInSeconds = typeof result.expiresInSeconds === "number" && Number.isFinite(result.expiresInSeconds)
-        ? Math.max(1, Math.floor(result.expiresInSeconds))
-        : 60;
-      setPairingExpiresAt(Date.now() + expiresInSeconds * 1000);
+      const expires = typeof result.expiresInSeconds === "number" ? result.expiresInSeconds : 60;
+      setPairingTtl(Math.max(1, expires));
+      setPairingExpiresAt(Date.now() + Math.max(1, expires) * 1000);
+      if (result.connectionId) setTargetConnectionId(result.connectionId);
+      router.refresh();
     } catch (err) {
       setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
     } finally {
       setPairingLoading(false);
     }
-  }, [phone, accountType, pairingCode, pairingSecondsLeft]);
+  };
 
-  const handleSendMessage = useCallback(async (text: string) => {
-    if (!selectedId) throw new Error("Selecione uma conversa antes de enviar.");
-    const response = await fetch(`/api/conversations/${selectedId}/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
-      cache: "no-store",
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result.accepted !== true) {
-      throw new Error(result.error || "Não foi possível confirmar o envio.");
+  const copyCode = async () => {
+    if (!pairingCode) return;
+    try {
+      await navigator.clipboard.writeText(pairingCode);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1800);
+    } catch {
+      // clipboard indisponível
     }
+  };
 
-    // Baileys persists the outgoing message from its messages.upsert event.
-    // Refresh after a short settling window; never retry an uncertain send.
-    await new Promise((resolve) => window.setTimeout(resolve, 700));
-    await fetchMessages(selectedId, true);
-    router.refresh();
-  }, [selectedId, fetchMessages, router]);
+  const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
+  const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
+  const connectionPhones = useMemo(
+    () =>
+      Array.from(new Set(conversations.map((conversation) => conversation.connection_phone)))
+        .filter((phone) => Boolean(phone))
+        .sort(),
+    [conversations],
+  );
+  const connectionAlerts = useMemo(
+    () => connections.filter((connection) => connection.connection_status === "error").length,
+    [connections],
+  );
 
-  const selectedConversation = data.conversations.find((c) => c.id === selectedId) ?? null;
-  const messages = selectedId ? (messagesCache[selectedId] ?? []) : [];
+  const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const messages = selectedId ? messagesCache[selectedId] ?? [] : [];
+  const currentPage = selectedId ? pageState[selectedId] : undefined;
+
+  const sidebarProps = {
+    mode: data.mode,
+    isAdmin: data.isAdmin,
+    userEmail: data.userEmail,
+    onOpenConnections: () => setConnectionsOpen(true),
+    onOpenTags: () => setTagsOpen(true),
+    onOpenQuickReplies: () => setQuickRepliesOpen(true),
+    onLogout: () => void handleLogout(),
+    connectionAlerts,
+  };
 
   return (
-    <div className="flex h-screen flex-col bg-slate-100">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
-            <MessageSquareIcon className="h-4 w-4" />
-          </div>
-          <span className="text-sm font-semibold text-slate-900">Conversas</span>
-          {data.mode === "demo" && <Badge variant="warning">Demonstração</Badge>}
-        </div>
-        {data.mode === "supabase" && connections.length > 0 && (
-          <details className="relative hidden md:block">
-            <summary className="cursor-pointer list-none rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
-              {connections.length} {connections.length === 1 ? "telefone conectado" : "telefones cadastrados"}
-            </summary>
-            <div className="absolute right-0 top-10 z-40 min-w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-              {connections.map((connection) => (
-                <div key={connection.id} className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-xs">
-                  <span className="font-medium text-slate-700">{connection.phone_number}</span>
-                  <span className={cn(
-                    "rounded-full px-2 py-1",
-                    connection.connection_status === "connected"
-                      ? "bg-emerald-50 text-emerald-700"
-                      : connection.connection_status === "error"
-                        ? "bg-rose-50 text-rose-700"
-                        : "bg-slate-100 text-slate-500",
-                  )}>
-                    {connection.connection_status === "connected" ? "Conectado" :
-                      connection.connection_status === "pending" ? "Pendente" :
-                        connection.connection_status === "error" ? "Erro" : "Desconectado"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        <div className="flex items-center gap-3">
-          {data.mode === "supabase" && data.isAdmin && (
-            <Button size="sm" onClick={() => { setPairingOpen(true); setPairingError(null); setPairingCode(null); setPairingExpiresAt(null); }}>
-              Conectar WhatsApp
-            </Button>
-          )}
-          {data.userEmail && <span className="hidden text-sm text-slate-500 sm:inline">{data.userEmail}</span>}
-          <Button variant="ghost" size="sm" onClick={handleLogout}>
-            <LogoutIcon className="h-4 w-4" />
-            <span className="hidden sm:inline">Sair</span>
-          </Button>
-        </div>
-      </header>
+    <div className="flex h-[100dvh] overflow-hidden bg-canvas">
+      {/* Navegação fixa (desktop) */}
+      <AppSidebar
+        {...sidebarProps}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+        className="hidden lg:flex"
+      />
 
-      <main className="flex flex-1 overflow-hidden">
-        <div className={cn("w-full flex-col border-r border-slate-200 sm:flex sm:w-80 lg:w-96", selectedId ? "hidden sm:flex" : "flex")}>
-          <ConversationList conversations={data.conversations} selectedId={selectedId} onSelect={handleSelect} />
-        </div>
-        <div className={cn("flex-1 flex-col", selectedId ? "flex" : "hidden sm:flex")}>
-          <MessageViewer conversation={selectedConversation} messages={messages} loading={loadingId === selectedId && !messages.length} error={error} mode={data.mode} infoOpen={infoOpen} onBack={handleBack} onToggleInfo={() => setInfoOpen((o) => !o)} onSendMessage={handleSendMessage} />
-        </div>
-        <div className={cn("fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] border-l border-slate-200 bg-white shadow-xl transition-transform", infoOpen ? "flex translate-x-0 flex-col" : "hidden translate-x-full", "lg:static lg:z-auto lg:w-80 lg:max-w-none lg:shadow-none lg:translate-x-0 lg:flex")}>
-          <CustomerInfoPanel conversation={selectedConversation} messages={messages} mode={data.mode} />
-        </div>
-      </main>
-
-      {infoOpen && <div className="fixed inset-0 z-30 bg-black/20 lg:hidden" onClick={() => setInfoOpen(false)} />}
-
-      {pairingOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="pairing-title">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 id="pairing-title" className="text-lg font-semibold text-slate-900">Conectar WhatsApp</h2>
-                <p className="mt-1 text-sm text-slate-500">Informe o número da conta que será vinculada.</p>
-              </div>
-              <button type="button" onClick={() => setPairingOpen(false)} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">✕</button>
-            </div>
-            <form onSubmit={handlePairing} className="mt-5 space-y-4">
-              <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-account-type">Tipo de conta</label>
-              <select id="whatsapp-account-type" value={accountType} onChange={(event) => setAccountType(event.target.value === "personal" ? "personal" : "business")} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100">
-                <option value="business">WhatsApp Business</option>
-                <option value="personal">WhatsApp pessoal</option>
-              </select>
-              {accountType === "business" && (
-                <p className="-mt-2 text-xs text-amber-700">Algumas contas Business estão com falha temporária no pareamento (erro 516). Se o celular mostrar “Não foi possível conectar o dispositivo”, tente uma conta pessoal ou aguarde correção do Baileys.</p>
-              )}
-              <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Número da conta WhatsApp</label>
-              <input id="whatsapp-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} value={phone} onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))} placeholder="+55 47 99616-2721 ou 4796162721" aria-describedby="whatsapp-phone-help" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
-              <p id="whatsapp-phone-help" className="-mt-2 text-xs text-slate-500">Aceita número nacional ou internacional, com ou sem formatação. Números brasileiros sem código do país recebem +55 automaticamente.</p>
-              <Button type="submit" disabled={pairingLoading || (Boolean(pairingCode) && pairingSecondsLeft > 0) || phone.replace(/\D/g, "").length < 8 || phone.replace(/\D/g, "").length > 15} className="w-full">
-                {pairingLoading ? "Gerando código..." : pairingCode && pairingSecondsLeft > 0 ? "Código válido" : "Gerar código de pareamento"}
-              </Button>
-            </form>
-            {pairingError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{pairingError}</p>}
-            {pairingCode && (
-              <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
-                <p className="text-sm font-medium text-emerald-900">Seu código de pareamento</p>
-                <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-emerald-950">{pairingCode}</p>
-                <p className="mt-2 text-sm font-semibold text-emerald-900">
-                  {pairingSecondsLeft > 0
-                    ? `Validade: ${Math.floor(pairingSecondsLeft / 60)}:${String(pairingSecondsLeft % 60).padStart(2, "0")} — digite agora`
-                    : "Este código expirou. Gere um novo código."}
-                </p>
-                {pairingSecondsLeft > 0 && (
-                  <p className="mt-2 text-sm font-semibold text-emerald-900">Digite este código no WhatsApp em até 40 segundos. Gerar outro invalida este.</p>
-                )}
-                <p className="mt-3 text-left text-sm leading-6 text-emerald-900">WhatsApp → Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone. Digite o código acima.</p>
-              </div>
-            )}
-            <p className="mt-4 text-xs leading-5 text-slate-500">O código é temporário. Não compartilhe com ninguém. Esta integração apenas recebe e exibe mensagens.</p>
+      {/* Navegação móvel */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div
+            className="absolute inset-0 bg-sidebar/45 backdrop-blur-[2px] animate-fade-in"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden
+          />
+          <div className="relative flex h-full animate-slide-in-left">
+            <AppSidebar
+              {...sidebarProps}
+              collapsed={false}
+              onToggleCollapse={() => undefined}
+              className="w-[16rem] shadow-drawer"
+            />
           </div>
         </div>
       )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          summary={summary}
+          filters={filters}
+          onFiltersChange={setFilters}
+          sellers={data.sellers}
+          connectionPhones={connectionPhones}
+          tags={tags}
+          isAdmin={data.isAdmin}
+          mode={data.mode}
+          connectionAlerts={connectionAlerts}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenPairing={() => openPairing()}
+          onOpenConnections={() => setConnectionsOpen(true)}
+          onClearFilters={() => setFilters(DEFAULT_FILTERS)}
+        />
+
+        <main className="flex min-h-0 flex-1">
+          <div
+            className={cn(
+              "min-w-0 flex-1",
+              selectedId ? "hidden xl:block" : "block",
+            )}
+          >
+            <ConversationBoard
+              groups={groups}
+              tags={tags}
+              selectedId={selectedId}
+              onSelect={handleSelect}
+              mobileLane={mobileLane}
+              onMobileLaneChange={setMobileLane}
+            />
+          </div>
+
+          {selectedConversation && (
+            <div className="flex min-h-0 w-full flex-col border-line xl:w-[30rem] xl:border-l 2xl:w-[34rem]">
+              <ConversationPanel
+                conversation={selectedConversation}
+                messages={messages}
+                tags={tags}
+                quickReplies={quickReplies}
+                loading={loadingId === selectedId && messages.length === 0}
+                loadingOlder={loadingOlder}
+                hasMore={currentPage?.hasMore === true}
+                error={error}
+                mode={data.mode}
+                infoOpen={infoOpen}
+                onBack={() => setSelectedId(null)}
+                onToggleInfo={() => setInfoOpen((open) => !open)}
+                onLoadOlder={() => {
+                  if (selectedId) void fetchMessages(selectedId, { older: true });
+                }}
+                onRetry={() => {
+                  if (selectedId) void fetchMessages(selectedId, { force: true });
+                }}
+                onSendMessage={data.mode === "supabase" ? handleSendMessage : undefined}
+              />
+            </div>
+          )}
+
+          {!selectedConversation && (
+            <div className="hidden w-[21rem] shrink-0 border-l border-line bg-surface xl:block">
+              <CustomerInfoPanel
+                conversation={null}
+                messages={[]}
+                mode={data.mode}
+                tags={tags}
+                onTagsChanged={() => router.refresh()}
+              />
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Gaveta de informações do cliente */}
+      {selectedConversation && infoOpen && (
+        <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Informações do cliente">
+          <div
+            className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
+            onClick={() => setInfoOpen(false)}
+            aria-hidden
+          />
+          <div className="absolute inset-y-0 right-0 w-[21.5rem] max-w-[92vw] animate-slide-left border-l border-line bg-surface shadow-drawer">
+            <CustomerInfoPanel
+              conversation={selectedConversation}
+              messages={messages}
+              mode={data.mode}
+              tags={tags}
+              onTagsChanged={() => router.refresh()}
+              onClose={() => setInfoOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      <ConnectionsPanel
+        open={connectionsOpen}
+        connections={connections}
+        serviceAvailable={serviceAvailable}
+        onClose={() => setConnectionsOpen(false)}
+        onPair={(connection) => {
+          setConnectionsOpen(false);
+          openPairing(connection);
+        }}
+        onChanged={() => router.refresh()}
+      />
+
+      <TagManager
+        open={tagsOpen}
+        organizationId={data.organizationId}
+        tags={tags}
+        onClose={() => setTagsOpen(false)}
+        onChanged={() => router.refresh()}
+      />
+
+      <QuickReplyManager
+        open={quickRepliesOpen}
+        organizationId={data.organizationId}
+        quickReplies={quickReplies}
+        onClose={() => setQuickRepliesOpen(false)}
+        onChanged={() => router.refresh()}
+      />
+
+      <Modal
+        open={pairingOpen}
+        onClose={() => setPairingOpen(false)}
+        title="Conectar WhatsApp"
+        description="Cada número usa uma conexão e uma sessão próprias. Parear um número não afeta os outros."
+        icon={<SmartphoneIcon className="h-4 w-4" />}
+        size="md"
+        footer={
+          <>
+            <span className="mr-auto max-w-xs text-[11px] leading-4 text-ink-subtle">
+              Código temporário. Se falhar, repita com o mesmo número e a mesma conexão.
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setPairingOpen(false)}>
+              Fechar
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={handlePairing} className="space-y-4">
+          {connections.length > 0 && (
+            <Field
+              label="Conexão"
+              htmlFor="pairing-connection"
+              hint="Selecione a conexão existente ou escolha “Outro número” para cadastrar pelo telefone."
+            >
+              <Select
+                id="pairing-connection"
+                value={targetConnectionId}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setTargetConnectionId(next);
+                  const connection = connections.find((item) => item.id === next);
+                  if (connection) {
+                    setPhone(connection.phone_number);
+                    setAccountType(connection.account_type);
+                  } else {
+                    setPhone("");
+                  }
+                  setPairingCode(null);
+                  setPairingExpiresAt(null);
+                  setPairingError(null);
+                }}
+                options={[
+                  { value: "", label: "Outro número (criar/reutilizar pelo telefone)" },
+                  ...connections.map((connection) => ({
+                    value: connection.id,
+                    label: `${prettyPhone(connection.phone_number)} · ${
+                      CONNECTION_STATUS_LABELS[connection.connection_status]
+                    }`,
+                  })),
+                ]}
+                className="w-full"
+              />
+            </Field>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Tipo de conta" htmlFor="whatsapp-account-type">
+              <Select
+                id="whatsapp-account-type"
+                value={accountType}
+                disabled={Boolean(targetConnectionId)}
+                onChange={(event) =>
+                  setAccountType(event.target.value === "personal" ? "personal" : "business")
+                }
+                options={[
+                  { value: "business", label: "WhatsApp Business" },
+                  { value: "personal", label: "WhatsApp pessoal" },
+                ]}
+                className="w-full"
+              />
+            </Field>
+
+            <Field
+              label="Número da conta"
+              htmlFor="whatsapp-phone"
+              hint={targetConnectionId ? "Número cadastrado nesta conexão." : "Brasileiros sem DDI recebem +55."}
+            >
+              <TextInput
+                id="whatsapp-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                maxLength={24}
+                readOnly={Boolean(targetConnectionId)}
+                value={phone}
+                onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))}
+                placeholder="+55 47 99616-2721"
+                className="tabular-nums read-only:bg-raised read-only:text-ink-muted"
+              />
+            </Field>
+          </div>
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={
+              pairingLoading ||
+              (Boolean(pairingCode) && pairingSecondsLeft > 0) ||
+              phone.replace(/\D/g, "").length < 8 ||
+              phone.replace(/\D/g, "").length > 15
+            }
+          >
+            {pairingLoading
+              ? "Gerando código…"
+              : pairingCode && pairingSecondsLeft > 0
+                ? "Código válido — insira no aparelho"
+                : "Gerar código de pareamento"}
+          </Button>
+        </form>
+
+        {pairingError && (
+          <Alert tone="danger" className="mt-4" title="Não foi possível gerar o código">
+            {pairingError}
+          </Alert>
+        )}
+
+        {pairingCode && (
+          <div className="mt-4 overflow-hidden rounded-panel border border-accent-ring bg-accent-soft/60">
+            <div className="flex items-start justify-between gap-3 px-4 pt-3.5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-strong/80">
+                  Código de pareamento
+                </p>
+                <p className="mt-1 text-[11.5px] text-accent-strong/70">
+                  {pairingSecondsLeft > 0
+                    ? `Expira em ${String(Math.floor(pairingSecondsLeft / 60)).padStart(2, "0")}:${String(
+                        pairingSecondsLeft % 60,
+                      ).padStart(2, "0")}`
+                    : "Expirado — gere um novo código"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyCode()}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[11.5px] font-medium transition-colors",
+                  codeCopied
+                    ? "bg-success text-white"
+                    : "bg-white/70 text-accent-strong hover:bg-white",
+                )}
+              >
+                <CopyIcon className="h-3.5 w-3.5" />
+                {codeCopied ? "Copiado" : "Copiar"}
+              </button>
+            </div>
+
+            <p className="mt-2 select-all px-4 font-mono text-[26px] font-semibold tracking-[0.22em] text-accent-strong">
+              {pairingCode}
+            </p>
+
+            <div className="mt-2 h-1 w-full bg-accent-ring/50">
+              <div
+                className="h-full bg-accent transition-[width] duration-1000 ease-linear"
+                style={{ width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%` }}
+              />
+            </div>
+
+            <ol className="space-y-1.5 px-4 py-3 text-[11.5px] leading-5 text-accent-strong/90">
+              <li className="flex gap-2">
+                <span className="font-semibold">1.</span> Abra o WhatsApp no aparelho deste número.
+              </li>
+              <li className="flex gap-2">
+                <span className="font-semibold">2.</span> Aparelhos conectados → Conectar um aparelho.
+              </li>
+              <li className="flex gap-2">
+                <span className="font-semibold">3.</span> Escolha “Conectar com número de telefone” e digite o
+                código acima.
+              </li>
+            </ol>
+          </div>
+        )}
+
+        <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-faint">
+          <PhoneIcon className="h-3 w-3" />
+          O código aparece apenas para administradores da organização e nunca é registrado em log.
+        </p>
+      </Modal>
     </div>
   );
 }

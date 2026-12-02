@@ -1,51 +1,69 @@
 "use client";
 
-import type { ConversationSummary, Message } from "@/lib/types";
-import { ACCOUNT_TYPE_LABELS, CONVERSATION_STATUS_LABELS } from "@/lib/types";
-import { cn, formatPhone } from "@/lib/utils";
-import { formatFullDateTime } from "@/lib/format";
-import { Avatar } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
+import type { ConversationSummary, ConversationTag, Message } from "@/lib/types";
 import {
+  ACCOUNT_TYPE_LABELS,
+  CONNECTION_STATUS_LABELS,
+  CONVERSATION_STATUS_LABELS,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { prettyPhone } from "@/lib/design";
+import { formatFullDateTime } from "@/lib/format";
+import { connectionTone, conversationTone } from "@/lib/status";
+import { createClient } from "@/lib/supabase/client";
+import { Avatar } from "@/components/ui/avatar";
+import { StatusPill } from "@/components/ui/badge";
+import { Button, IconButton } from "@/components/ui/button";
+import {
+  AtIcon,
+  CopyIcon,
   InfoIcon,
   PhoneIcon,
+  TagIcon,
   UsersIcon,
+  XIcon,
 } from "@/components/ui/icons";
+import { TagChip } from "./tag-chips";
 
 interface CustomerInfoPanelProps {
   conversation: ConversationSummary | null;
   messages: Message[];
   mode: "supabase" | "demo";
+  tags: ConversationTag[];
+  onTagsChanged: () => void;
+  onClose?: () => void;
 }
 
-const STATUS_VARIANT: Record<string, "brand" | "warning" | "success" | "neutral"> = {
-  open: "brand",
-  pending: "warning",
-  resolved: "success",
-  closed: "neutral",
-};
+function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 py-2">
+      <span className="shrink-0 text-[11.5px] text-ink-subtle">{label}</span>
+      <span className="min-w-0 text-right text-[12.5px] font-medium text-ink">{children}</span>
+    </div>
+  );
+}
 
-const CONN_VARIANT: Record<string, "success" | "neutral" | "warning" | "danger"> = {
-  connected: "success",
-  disconnected: "neutral",
-  pending: "warning",
-  error: "danger",
-};
-
-function InfoRow({
-  label,
+function Section({
+  title,
+  icon,
   children,
+  action,
 }: {
-  label: string;
+  title: string;
+  icon?: React.ReactNode;
   children: React.ReactNode;
+  action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 py-2.5">
-      <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
-        {label}
-      </span>
-      <span className="text-right text-sm text-slate-700">{children}</span>
-    </div>
+    <section className="border-t border-line px-4 py-3.5">
+      <div className="mb-1 flex items-center gap-1.5">
+        {icon && <span className="text-ink-faint [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>}
+        <h3 className="eyebrow flex-1">{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -53,100 +71,214 @@ export function CustomerInfoPanel({
   conversation,
   messages,
   mode,
+  tags,
+  onTagsChanged,
+  onClose,
 }: CustomerInfoPanelProps) {
+  const [selectedTag, setSelectedTag] = useState("");
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
   if (!conversation) {
     return (
-      <div className="hidden h-full flex-col bg-white lg:flex" />
+      <div className="flex h-full w-full items-center justify-center bg-surface px-6">
+        <p className="max-w-[14rem] text-center text-[12.5px] leading-6 text-ink-subtle">
+          Selecione uma conversa para ver os dados do contato, da conexão e as etiquetas.
+        </p>
+      </div>
     );
   }
 
   const firstInteraction = messages[0]?.sent_at ?? null;
+  const attachedIds = conversation.tag_ids ?? [];
+  const attachedTags = tags.filter((tag) => attachedIds.includes(tag.id));
+  const availableTags = tags.filter((tag) => !attachedIds.includes(tag.id));
+
+  const mutateTags = async (operation: "attach" | "detach", tagId: string) => {
+    if (mode !== "supabase") return;
+    const supabase = createClient();
+    if (!supabase) return;
+    setTagBusy(true);
+    setTagError(null);
+    try {
+      const { error } =
+        operation === "attach"
+          ? await supabase.from("conversation_tag_links").insert({
+              conversation_id: conversation.id,
+              tag_id: tagId,
+              organization_id: conversation.organization_id,
+            })
+          : await supabase
+              .from("conversation_tag_links")
+              .delete()
+              .eq("conversation_id", conversation.id)
+              .eq("tag_id", tagId);
+      // 23505 = vínculo já existente: o estado desejado já está aplicado.
+      if (error && error.code !== "23505") {
+        setTagError("Não foi possível atualizar as etiquetas desta conversa.");
+        return;
+      }
+      setSelectedTag("");
+      onTagsChanged();
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
+  const copyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(conversation.customer_phone);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // sem clipboard: nada é prometido
+    }
+  };
 
   return (
-    <aside className="hidden h-full flex-col overflow-y-auto bg-white lg:flex">
-      <div className="border-b border-slate-200 p-4">
-        <h3 className="text-sm font-semibold text-slate-900">
+    <aside className="flex h-full w-full flex-col overflow-hidden bg-surface" aria-label="Informações do cliente">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+        <h2 className="flex-1 text-[13px] font-semibold tracking-tight text-ink">
           Informações do cliente
-        </h3>
-      </div>
-
-      <div className="flex flex-col items-center gap-3 border-b border-slate-200 p-6 text-center">
-        <Avatar
-          name={conversation.customer_name}
-          src={conversation.customer_avatar}
-          size="xl"
-        />
-        <div>
-          <p className="text-base font-semibold text-slate-900">
-            {conversation.customer_name}
-          </p>
-          <p className="mt-0.5 flex items-center justify-center gap-1 text-sm text-slate-500">
-            <PhoneIcon className="h-3.5 w-3.5" />
-            {formatPhone(conversation.customer_phone)}
-          </p>
-        </div>
-        {mode === "demo" && (
-          <Badge variant="warning">Dados fictícios</Badge>
+        </h2>
+        {onClose && (
+          <IconButton label="Fechar informações" onClick={onClose} size="icon-sm">
+            <XIcon />
+          </IconButton>
         )}
       </div>
 
-      <div className="divide-y divide-slate-100 px-4 py-2">
-        <InfoRow label="Vendedor">
-          <span className="inline-flex items-center gap-2">
-            <UsersIcon className="h-4 w-4 text-slate-400" />
-            {conversation.seller_name}
-          </span>
-        </InfoRow>
-        <InfoRow label="Conexão">
-          <span className="inline-flex items-center gap-2">
-            {formatPhone(conversation.connection_phone)}
-            <Badge variant="neutral">
-              {ACCOUNT_TYPE_LABELS[conversation.connection_type]}
-            </Badge>
-          </span>
-        </InfoRow>
-        <InfoRow label="Status da conexão">
-          <Badge variant={CONN_VARIANT[conversation.connection_status]}>
-            {conversation.connection_status}
-          </Badge>
-        </InfoRow>
-        <InfoRow label="Status da conversa">
-          <Badge variant={STATUS_VARIANT[conversation.status]}>
-            {CONVERSATION_STATUS_LABELS[conversation.status]}
-          </Badge>
-        </InfoRow>
-        <InfoRow label="Última interação">
-          {formatFullDateTime(conversation.last_message_at)}
-        </InfoRow>
-        <InfoRow label="Primeira interação">
-          {formatFullDateTime(firstInteraction)}
-        </InfoRow>
-        <InfoRow label="Mensagens">
-          <span className="font-medium text-slate-900">
-            {conversation.message_count}
-          </span>
-        </InfoRow>
-      </div>
-
-      {/* Área preparada para o CRM (dados futuros) */}
-      <div className="mt-auto border-t border-slate-200 p-4">
-        <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">
-          <InfoIcon className="h-3.5 w-3.5" />
-          Dados do CRM (em breve)
-        </div>
-        <div className="space-y-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-sm text-slate-400">
-          <p>Tags, negócio, valor e localização serão preenchidos por uma integração de CRM futura.</p>
-          <div className="flex flex-wrap gap-1.5">
-            <span className="rounded-md bg-white px-2 py-0.5 text-xs text-slate-400 ring-1 ring-slate-200">
-              Tags
-            </span>
-            <span className="rounded-md bg-white px-2 py-0.5 text-xs text-slate-400 ring-1 ring-slate-200">
-              Negócio
-            </span>
-            <span className="rounded-md bg-white px-2 py-0.5 text-xs text-slate-400 ring-1 ring-slate-200">
-              Origem
-            </span>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Perfil */}
+        <div className="px-4 pb-4 pt-5">
+          <div className="flex items-start gap-3">
+            <Avatar
+              name={conversation.customer_name}
+              src={conversation.customer_avatar}
+              size="lg"
+              statusDot={conversation.connection_status === "connected" ? "online" : "offline"}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[14px] font-semibold tracking-tight text-ink">
+                {conversation.customer_name}
+              </p>
+              <button
+                type="button"
+                onClick={() => void copyPhone()}
+                className="group mt-0.5 inline-flex items-center gap-1.5 text-[12px] tabular-nums text-ink-muted transition-colors hover:text-ink"
+                title="Copiar telefone"
+              >
+                {prettyPhone(conversation.customer_phone)}
+                <span className="text-ink-faint transition-colors group-hover:text-accent">
+                  {copied ? <span className="text-[11px] font-medium text-success">copiado</span> : <CopyIcon className="h-3 w-3" />}
+                </span>
+              </button>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <StatusPill
+                  tone={conversationTone(conversation.status)}
+                  label={CONVERSATION_STATUS_LABELS[conversation.status]}
+                />
+                {mode === "demo" && (
+                  <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-semibold text-warning ring-1 ring-inset ring-warning/20">
+                    Dados fictícios
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
+        </div>
+
+        <Section title="Atendimento" icon={<UsersIcon />}>
+          <InfoRow label="Vendedor">{conversation.seller_name}</InfoRow>
+          <InfoRow label="Mensagens">
+            <span className="tabular-nums">{conversation.message_count}</span>
+          </InfoRow>
+          <InfoRow label="Última interação">{formatFullDateTime(conversation.last_message_at)}</InfoRow>
+          <InfoRow label="Primeira interação">{formatFullDateTime(firstInteraction)}</InfoRow>
+        </Section>
+
+        <Section title="Conexão" icon={<PhoneIcon />}>
+          <InfoRow label="Número">{prettyPhone(conversation.connection_phone)}</InfoRow>
+          <InfoRow label="Tipo">{ACCOUNT_TYPE_LABELS[conversation.connection_type]}</InfoRow>
+          <InfoRow label="Status">
+            <StatusPill
+              tone={connectionTone(conversation.connection_status)}
+              label={CONNECTION_STATUS_LABELS[conversation.connection_status]}
+            />
+          </InfoRow>
+        </Section>
+
+        <Section title="Etiquetas" icon={<TagIcon />}>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {attachedTags.length === 0 ? (
+              <p className="text-[12px] text-ink-subtle">Nenhuma etiqueta aplicada.</p>
+            ) : (
+              attachedTags.map((tag) => (
+                <TagChip
+                  key={tag.id}
+                  tag={tag}
+                  disabled={tagBusy}
+                  onRemove={() => void mutateTags("detach", tag.id)}
+                />
+              ))
+            )}
+          </div>
+
+          {mode === "supabase" && (
+            <div className="mt-2.5 flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <select
+                  aria-label="Etiqueta para adicionar"
+                  value={selectedTag}
+                  onChange={(event) => setSelectedTag(event.target.value)}
+                  disabled={tagBusy || availableTags.length === 0}
+                  className="field h-8 appearance-none py-0 pl-2 pr-7 text-[12px]"
+                >
+                  <option value="">
+                    {availableTags.length === 0 ? "Todas aplicadas" : "Adicionar etiqueta…"}
+                  </option>
+                  {availableTags.map((tag) => (
+                    <option key={tag.id} value={tag.id}>
+                      {tag.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint [&_svg]:h-3 [&_svg]:w-3">
+                  <TagIcon />
+                </span>
+              </div>
+              <Button
+                size="sm"
+                className="h-8 px-2.5"
+                disabled={!selectedTag || tagBusy}
+                onClick={() => void mutateTags("attach", selectedTag)}
+              >
+                Aplicar
+              </Button>
+            </div>
+          )}
+          {tagError && (
+            <p role="alert" className="mt-2 text-[11.5px] font-medium text-danger">
+              {tagError}
+            </p>
+          )}
+        </Section>
+
+        <Section title="Notas do CRM" icon={<InfoIcon />}>
+          <p className="mt-1 rounded-card border border-dashed border-line bg-raised px-3 py-2.5 text-[11.5px] leading-5 text-ink-subtle">
+            Negócio, valor e origem continuam fora do escopo desta versão. Nenhum dado é inventado aqui.
+          </p>
+        </Section>
+
+        <div className="border-t border-line px-4 py-3">
+          <p className={cn("flex items-center gap-1.5 text-[11px] text-ink-faint")}>
+            <AtIcon className="h-3 w-3" />
+            Identificador da conversa
+          </p>
+          <p className="mt-1 truncate font-mono text-[10.5px] text-ink-subtle" title={conversation.id}>
+            {conversation.id}
+          </p>
         </div>
       </div>
     </aside>
