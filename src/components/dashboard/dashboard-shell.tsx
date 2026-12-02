@@ -67,14 +67,16 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
   const [mobileLane, setMobileLane] = useState<LaneId>("unread");
   const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
+  const [openChatIds, setOpenChatIds] = useState<string[]>(initialConversationId ? [initialConversationId] : []);
+  const [minimizedChatIds, setMinimizedChatIds] = useState<string[]>([]);
   const [messagesCache, setMessagesCache] = useState<Record<string, Message[]>>({});
   const [pageState, setPageState] = useState<Record<string, PageState>>({});
-  // Já nasce carregando a conversa inicial: evita piscar "sem mensagens".
-  const [loadingId, setLoadingId] = useState<string | null>(initialConversationId);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadingById, setLoadingById] = useState<Record<string, boolean>>(
+    initialConversationId ? { [initialConversationId]: true } : {},
+  );
+  const [loadingOlderById, setLoadingOlderById] = useState<Record<string, boolean>>({});
+  const [errorsById, setErrorsById] = useState<Record<string, string | null>>({});
   const [infoOpen, setInfoOpen] = useState(false);
-  const [chatMinimized, setChatMinimized] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Diálogos.
@@ -144,9 +146,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       if (!older && !force && messagesRef.current[id]) return;
       if (older && !pageRef.current[id]?.hasMore) return;
 
-      if (older) setLoadingOlder(true);
-      else setLoadingId(id);
-      setError(null);
+      if (older) setLoadingOlderById((previous) => ({ ...previous, [id]: true }));
+      else setLoadingById((previous) => ({ ...previous, [id]: true }));
+      setErrorsById((previous) => ({ ...previous, [id]: null }));
       try {
         const cursor = older ? pageRef.current[id] : null;
         const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
@@ -180,10 +182,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           },
         }));
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erro desconhecido.");
+        setErrorsById((previous) => ({
+          ...previous,
+          [id]: err instanceof Error ? err.message : "Erro desconhecido.",
+        }));
       } finally {
-        setLoadingId(null);
-        setLoadingOlder(false);
+        setLoadingById((previous) => ({ ...previous, [id]: false }));
+        setLoadingOlderById((previous) => ({ ...previous, [id]: false }));
       }
     },
     [],
@@ -208,31 +213,29 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     void markRead(initialConversationId);
   }, [initialConversationId, fetchMessages, markRead]);
 
-  // Mensagens novas da conversa aberta (Realtime).
+  // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
   useEffect(() => {
-    if (data.mode !== "supabase" || !selectedId) return;
+    if (data.mode !== "supabase") return;
     const supabase = createClient();
     if (!supabase) return;
-
-    const unsubscribeMessages = subscribeConversationRealtime(supabase, selectedId, (message) => {
-      setMessagesCache((previous) => ({
-        ...previous,
-        [selectedId]: mergeMessages(previous[selectedId] ?? [], [message]),
-      }));
-      if (message.direction === "inbound") void markRead(selectedId);
-      scheduleRefresh();
+    const activeIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
+    const cleanups = activeIds.map((id) => {
+      const unsubscribe = subscribeConversationRealtime(supabase, id, (message) => {
+        setMessagesCache((previous) => ({
+          ...previous,
+          [id]: mergeMessages(previous[id] ?? [], [message]),
+        }));
+        if (message.direction === "inbound") void markRead(id);
+        scheduleRefresh();
+      });
+      const timer = window.setInterval(() => void fetchMessages(id, { force: true }), 20_000);
+      return () => {
+        unsubscribe();
+        window.clearInterval(timer);
+      };
     });
-
-    // Fallback para quedas transitórias do Realtime.
-    const fallbackTimer = window.setInterval(() => {
-      void fetchMessages(selectedId, { force: true });
-    }, 20_000);
-
-    return () => {
-      unsubscribeMessages();
-      window.clearInterval(fallbackTimer);
-    };
-  }, [data.mode, selectedId, scheduleRefresh, fetchMessages, markRead]);
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead]);
 
   // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas).
   useEffect(() => {
@@ -293,8 +296,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const handleSelect = useCallback(
     (id: string) => {
       setSelectedId(id);
+      setOpenChatIds((previous) => previous.includes(id) ? previous : [...previous, id]);
+      setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
       setInfoOpen(false);
-      setChatMinimized(false);
       setMobileNavOpen(false);
       void fetchMessages(id);
       void markRead(id);
@@ -302,13 +306,36 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [fetchMessages, markRead],
   );
 
+  const closeChat = useCallback((id: string) => {
+    const remaining = openChatIds.filter((item) => item !== id);
+    setOpenChatIds(remaining);
+    setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
+    const remainingVisible = remaining.filter((item) => !minimizedChatIds.includes(item));
+    setSelectedId((current) => current === id ? (remainingVisible[remainingVisible.length - 1] ?? null) : current);
+    setInfoOpen(false);
+  }, [openChatIds, minimizedChatIds]);
+
+  const minimizeChat = useCallback((id: string) => {
+    setMinimizedChatIds((previous) => previous.includes(id) ? previous : [...previous, id]);
+    const remainingVisible = openChatIds.filter((item) => item !== id && !minimizedChatIds.includes(item));
+    setSelectedId((current) => current === id
+      ? (remainingVisible[remainingVisible.length - 1] ?? null)
+      : current);
+    setInfoOpen(false);
+  }, [openChatIds, minimizedChatIds]);
+
+  const restoreChat = useCallback((id: string) => {
+    setSelectedId(id);
+    setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
+    setInfoOpen(false);
+  }, []);
+
   // Envio pelo telefone da conversa (fluxo de produção preservado): POST
   // autenticado na rota da conversa, confirmação pelo serviço Baileys e
   // persistência outbound antes do aceite. Nunca repete envio incerto.
   const handleSendMessage = useCallback(
-    async (text: string) => {
-      if (!selectedId) throw new Error("Selecione uma conversa antes de enviar.");
-      const response = await fetch(`/api/conversations/${selectedId}/messages`, {
+    async (conversationId: string, text: string) => {
+      const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text }),
@@ -325,10 +352,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       // O Baileys persiste a mensagem pelo próprio messages.upsert. Aguardar
       // uma pequena janela e recarregar; nunca reenviar por segurança.
       await new Promise((resolve) => window.setTimeout(resolve, 700));
-      await fetchMessages(selectedId, { force: true });
+      await fetchMessages(conversationId, { force: true });
       router.refresh();
     },
-    [selectedId, fetchMessages, router],
+    [fetchMessages, router],
   );
 
   const handleLogout = useCallback(async () => {
@@ -416,8 +443,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   );
 
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) ?? null;
-  const messages = selectedId ? messagesCache[selectedId] ?? [] : [];
-  const currentPage = selectedId ? pageState[selectedId] : undefined;
+  const visibleChatIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
+  const minimizedConversations = openChatIds
+    .filter((id) => minimizedChatIds.includes(id))
+    .map((id) => conversations.find((conversation) => conversation.id === id))
+    .filter((conversation): conversation is NonNullable<typeof conversation> => Boolean(conversation));
 
   const sidebarProps = {
     mode: data.mode,
@@ -472,7 +502,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           <div
             className={cn(
               "min-w-0 flex-1",
-              selectedId && !chatMinimized ? "hidden xl:block" : "block",
+              visibleChatIds.length > 0 ? "hidden xl:flex-[0_0_38%]" : "block",
             )}
           >
             <ConversationBoard
@@ -485,34 +515,52 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             />
           </div>
 
-          {selectedConversation && !chatMinimized && (
-            <div className="flex min-h-0 w-full flex-col border-line xl:w-[30rem] xl:border-l 2xl:w-[34rem]">
-              <ConversationPanel
-                conversation={selectedConversation}
-                messages={messages}
-                tags={tags}
-                quickReplies={quickReplies}
-                loading={loadingId === selectedId && messages.length === 0}
-                loadingOlder={loadingOlder}
-                hasMore={currentPage?.hasMore === true}
-                error={error}
-                mode={data.mode}
-                infoOpen={infoOpen}
-                onBack={() => { setSelectedId(null); setChatMinimized(false); }}
-                onMinimize={() => { setInfoOpen(false); setChatMinimized(true); }}
-                onToggleInfo={() => setInfoOpen((open) => !open)}
-                onLoadOlder={() => {
-                  if (selectedId) void fetchMessages(selectedId, { older: true });
-                }}
-                onRetry={() => {
-                  if (selectedId) void fetchMessages(selectedId, { force: true });
-                }}
-                onSendMessage={data.mode === "supabase" ? handleSendMessage : undefined}
-              />
+          {visibleChatIds.length > 0 && (
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-x-auto">
+              {visibleChatIds.map((chatId) => {
+                const conversation = conversations.find((item) => item.id === chatId);
+                if (!conversation) return null;
+                const chatMessages = messagesCache[chatId] ?? [];
+                const chatPage = pageState[chatId];
+                const isActive = chatId === selectedId;
+                return (
+                  <div
+                    key={chatId}
+                    className={cn(
+                      "min-h-0 w-full min-w-[22rem] shrink-0 flex-col border-line xl:flex xl:border-l",
+                      isActive ? "flex" : "hidden xl:flex",
+                    )}
+                    style={{ width: `${100 / visibleChatIds.length}%` }}
+                  >
+                    <ConversationPanel
+                      conversation={conversation}
+                      messages={chatMessages}
+                      tags={tags}
+                      quickReplies={quickReplies}
+                      loading={loadingById[chatId] === true && chatMessages.length === 0}
+                      loadingOlder={loadingOlderById[chatId] === true}
+                      hasMore={chatPage?.hasMore === true}
+                      error={errorsById[chatId] ?? null}
+                      mode={data.mode}
+                      infoOpen={isActive && infoOpen}
+                      onBack={() => closeChat(chatId)}
+                      onClose={() => closeChat(chatId)}
+                      onMinimize={() => minimizeChat(chatId)}
+                      onToggleInfo={() => {
+                        setSelectedId(chatId);
+                        setInfoOpen((open) => isActive ? !open : true);
+                      }}
+                      onLoadOlder={() => void fetchMessages(chatId, { older: true })}
+                      onRetry={() => void fetchMessages(chatId, { force: true })}
+                      onSendMessage={data.mode === "supabase" ? (text) => handleSendMessage(chatId, text) : undefined}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {!selectedConversation && (
+          {!selectedConversation && visibleChatIds.length === 0 && (
             <div className="hidden w-[21rem] shrink-0 border-l border-line bg-surface xl:block">
               <CustomerInfoPanel
                 conversation={null}
@@ -526,19 +574,23 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         </main>
       </div>
 
-      {selectedConversation && chatMinimized && (
-        <div className="fixed bottom-4 right-4 z-20 flex max-w-[min(92vw,24rem)] items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-drawer">
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">Conversa minimizada</p>
-            <p className="truncate text-[13px] font-semibold text-ink">{selectedConversation.customer_name}</p>
-          </div>
-          <Button size="sm" variant="secondary" onClick={() => setChatMinimized(false)}>Reabrir</Button>
-          <Button size="sm" variant="ghost" onClick={() => { setSelectedId(null); setChatMinimized(false); }}>Fechar</Button>
+      {minimizedConversations.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-20 flex max-w-[min(92vw,42rem)] flex-wrap items-center justify-end gap-2">
+          {minimizedConversations.map((conversation) => (
+            <div key={conversation.id} className="flex max-w-[min(92vw,20rem)] items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-drawer">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">Conversa minimizada</p>
+                <p className="truncate text-[13px] font-semibold text-ink">{conversation.customer_name}</p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => restoreChat(conversation.id)}>Reabrir</Button>
+              <Button size="sm" variant="ghost" onClick={() => closeChat(conversation.id)}>Fechar</Button>
+            </div>
+          ))}
         </div>
       )}
 
       {/* Gaveta de informações do cliente */}
-      {selectedConversation && !chatMinimized && infoOpen && (
+      {selectedConversation && visibleChatIds.includes(selectedConversation.id) && infoOpen && (
         <div id="customer-info-drawer" className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label="Informações do cliente">
           <div
             className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
@@ -548,7 +600,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           <div className="absolute inset-y-0 right-0 w-[21.5rem] max-w-[92vw] animate-slide-left border-l border-line bg-surface shadow-drawer">
             <CustomerInfoPanel
               conversation={selectedConversation}
-              messages={messages}
+              messages={selectedId ? messagesCache[selectedId] ?? [] : []}
               mode={data.mode}
               tags={tags}
               onTagsChanged={handleTagsChanged}

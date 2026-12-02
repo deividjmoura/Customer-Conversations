@@ -35,6 +35,7 @@ describe("DashboardShell", () => {
     const first = data.conversations[0];
     expect(html).toContain(first.customer_name);
     expect(html).toContain("Rascunho");
+    expect(html).toContain("Fechar conversa");
     // Sem envio no modo demonstração: motivo explícito no botão desabilitado.
     expect(html).toContain("O envio fica disponível quando uma conta WhatsApp estiver conectada");
     expect(html).toContain("respostas rápidas");
