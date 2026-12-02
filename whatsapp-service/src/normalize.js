@@ -60,8 +60,8 @@ export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
   // Persist both directions. For fromMe messages Baileys' remoteJid is the
-  // customer/recipient, so it remains the conversation identity. The service
-  // never sends messages itself; these are WhatsApp-originated account sends.
+  // customer/recipient, so it remains the conversation identity. This includes
+  // panel sends and messages sent from another linked WhatsApp device.
   const remoteJid = typeof key.remoteJid === "string" ? key.remoteJid : "";
   const remoteJidAlt = typeof key.remoteJidAlt === "string" ? key.remoteJidAlt : "";
   if (
