@@ -334,19 +334,23 @@ export function createMultiSessionRuntime({ config, supabase }) {
         },
       };
     }
-
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline && !(session.socket?.requestPairingCode && session.pairingReady)) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    if (!(session.socket?.requestPairingCode && session.pairingReady)) {
-      return { status: 503, body: { error: "A conexão WhatsApp ainda está inicializando. Tente novamente em alguns segundos." } };
-    }
-    if (session.authState?.creds?.registered) {
-      return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
+    if (session.pairingInFlight) {
+      return { status: 409, body: { error: "Já existe uma solicitação de pareamento em andamento para este telefone." } };
     }
 
+    session.pairingInFlight = true;
     try {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && !(session.socket?.requestPairingCode && session.pairingReady)) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!(session.socket?.requestPairingCode && session.pairingReady)) {
+        return { status: 503, body: { error: "A conexão WhatsApp ainda está inicializando. Tente novamente em alguns segundos." } };
+      }
+      if (session.authState?.creds?.registered) {
+        return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
+      }
+
       const code = await promiseWithTimeout(session.socket.requestPairingCode(phone), 15_000);
       const generatedAt = Date.now();
       session.pairingCode = {
@@ -359,6 +363,8 @@ export function createMultiSessionRuntime({ config, supabase }) {
     } catch {
       console.warn("WhatsApp pairing code generation failed.", { connectionId });
       return { status: 502, body: { error: "Não foi possível gerar o código de pareamento agora." } };
+    } finally {
+      session.pairingInFlight = false;
     }
   }
 
@@ -414,8 +420,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
       const session = getSession(body?.connectionId);
       if (!session) return sendJson(response, 404, { error: "connection_not_found" });
       const registered = Boolean(session.authState?.creds?.registered);
-      const connected = Boolean(session.socket?.user);
-      if (registered && connected && body?.confirm !== true) {
+      if (registered && body?.confirm !== true) {
         return sendJson(response, 409, { error: "A sessão está registrada e conectada. Confirme explicitamente o reset." });
       }
       try {
