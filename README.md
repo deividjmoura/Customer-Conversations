@@ -60,6 +60,8 @@ O projeto roda automaticamente em um dos dois modos:
   pareamento por número.
 - **[DEPLOY.md](./DEPLOY.md)** — fluxo de deploy no Railway (migrations →
   Baileys → web) e checklist.
+- **[docs/legal/](./docs/legal/README.md)** — documentos legais e de
+  privacidade (rascunhos operacionais pendentes de revisão profissional).
 
 ## Começando
 

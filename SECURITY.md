@@ -134,3 +134,10 @@ mas não substitui um teste end-to-end com duas contas reais.
 - Testar upload/entrega de mídias com URLs privadas e expiração.
 - Definir retenção, exclusão e exportação de dados pessoais antes de
   receber conversas reais.
+
+## Documentos legais relacionados
+
+Política de Segurança, resposta a incidentes, uso aceitável, retenção e
+exclusão e checklist de revisão jurídica vivem em
+[docs/legal/](./docs/legal/README.md) (rascunhos operacionais pendentes de
+revisão profissional — não constituem parecer jurídico).
