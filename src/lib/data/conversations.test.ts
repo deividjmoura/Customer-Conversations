@@ -130,6 +130,20 @@ describe("getConversationMessages", () => {
     expect(result.messages).toHaveLength(1);
   });
 
+  it("não bloqueia a leitura quando a auditoria fica pendente", async () => {
+    supabaseMock.rpc.mockImplementation((name: string) => {
+      if (name === "record_admin_access") return new Promise(() => {});
+      return Promise.resolve({ data: [message("m1", "2026-01-01T10:00:00.000Z")], error: null });
+    });
+    const result = await getConversationMessages("conversation-3");
+    expect(result.error).toBeNull();
+    expect(result.messages).toHaveLength(1);
+    expect(supabaseMock.rpc).toHaveBeenCalledWith("record_admin_access", {
+      p_conversation_id: "conversation-3",
+      p_action: "view",
+    });
+  });
+
   it("pagina por cursor e sinaliza que há mais mensagens", async () => {
     const rows = [
       message("m4", "2026-01-04T10:00:00.000Z"),

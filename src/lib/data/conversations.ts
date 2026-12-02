@@ -137,30 +137,27 @@ export async function getConversationMessages(
     return { messages: [], hasMore: false, nextBefore: null, nextBeforeId: null, error: "Sem conexão com o Supabase." };
   }
 
-  // Auditoria e leitura são independentes: executá-las em paralelo evita
-  // pagar duas viagens sequenciais ao banco em cada abertura/atualização.
-  const auditPromise = Promise.resolve(supabase
-    .rpc("record_admin_access", {
-      p_conversation_id: conversationId,
-      p_action: "view",
-    })
-    .then(({ error: auditError }) => {
+  // A leitura de mensagens não depende da auditoria: a auditoria é
+  // fire-and-forget com tratamento de rejeição próprio, então uma RPC de
+  // auditoria lenta ou travada não bloqueia nem atrasa a resposta de leitura.
+  void (async () => {
+    try {
+      const { error: auditError } = await supabase.rpc("record_admin_access", {
+        p_conversation_id: conversationId,
+        p_action: "view",
+      });
       if (auditError) console.warn("Conversation access audit failed.");
-    }))
-    .catch(() => {
+    } catch {
       console.warn("Conversation access audit failed.");
-    });
+    }
+  })();
 
-  const [, messagesResult] = await Promise.all([
-    auditPromise,
-    supabase.rpc("list_conversation_messages", {
-      p_conversation_id: conversationId,
-      p_limit: limit + 1,
-      p_before_sent_at: options.before ?? null,
-      p_before_id: options.beforeId ?? null,
-    }),
-  ]);
-  const { data, error } = messagesResult;
+  const { data, error } = await supabase.rpc("list_conversation_messages", {
+    p_conversation_id: conversationId,
+    p_limit: limit + 1,
+    p_before_sent_at: options.before ?? null,
+    p_before_id: options.beforeId ?? null,
+  });
 
   if (error) {
     const message = error.message ?? "";

@@ -232,4 +232,31 @@ describe("POST /api/conversations/[id]/messages", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
+
+  it("não bloqueia a confirmação do envio quando a auditoria fica pendente", async () => {
+    // A RPC de auditoria nunca resolve: o resultado do envio não deve
+    // depender dela (fire-and-forget com tratamento de rejeição próprio).
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "record_admin_access") {
+        return new Promise(() => {});
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "msg-1" }), { status: 202 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.accepted).toBe(true);
+    expect(payload.messageId).toBe("msg-1");
+    expect(fetchMock).toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
 });
