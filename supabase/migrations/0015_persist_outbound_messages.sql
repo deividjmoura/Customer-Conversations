@@ -1,5 +1,6 @@
--- Persist both inbound customer messages and outbound account messages.
--- The dashboard remains read-only: this records events Baileys receives from WhatsApp.
+-- Persist inbound customer messages and outbound account messages.
+-- Panel sends are issued by the trusted Baileys service and persisted through
+-- the same messages.upsert/RPC path as sends from linked WhatsApp devices.
 
 create or replace function public.ingest_baileys_message(
   p_connection_id uuid,
