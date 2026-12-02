@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
-import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
+import type { ConversationSummary, ConversationTag, Message, QuickReply } from "@/lib/types";
 import {
   ACCOUNT_TYPE_LABELS,
   CONNECTION_STATUS_LABELS,
@@ -12,7 +12,7 @@ import {
 import { cn, formatBytes } from "@/lib/utils";
 import { prettyPhone } from "@/lib/design";
 import { formatDaySeparator, formatMessageTime } from "@/lib/format";
-import { connectionTone, conversationTone } from "@/lib/status";
+import { conversationTone } from "@/lib/status";
 import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
@@ -23,20 +23,22 @@ import {
   AudioIcon,
   CheckCheckIcon,
   CheckIcon,
+  ChevronRightIcon,
   DownloadIcon,
   FileIcon,
   ImageIcon,
   MessageSquareIcon,
-  PanelRightIcon,
-  ChevronDownIcon,
-  PhoneIcon,
+  MinimizeIcon,
+  PauseIcon,
+  PlayIcon,
   RefreshIcon,
+  SplitIcon,
   VideoIcon,
+  WifiOffIcon,
   XIcon,
 } from "@/components/ui/icons";
 import { MessageComposer } from "./message-composer";
 import { TagChips } from "./tag-chips";
-import type { ConversationTag } from "@/lib/types";
 
 interface ConversationPanelProps {
   conversation: ConversationSummary;
@@ -64,11 +66,43 @@ interface ConversationPanelProps {
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
+const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
-function MessageText({ content }: { content: string }) {
+function formatPtBytes(bytes: number | null | undefined): string {
+  const raw = formatBytes(bytes);
+  return raw ? raw.replace(".", ",") : "";
+}
+
+function truncateMiddle(text: string, maxLength = 30): string {
+  if (text.length <= maxLength) return text;
+  const keepStart = Math.ceil((maxLength - 1) * 0.58);
+  const keepEnd = Math.max(4, maxLength - 1 - keepStart);
+  return `${text.slice(0, keepStart)}…${text.slice(-keepEnd)}`;
+}
+
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function capitalizeFirst(text: string): string {
+  if (!text) return "";
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function MessageText({
+  content,
+  meta,
+}: {
+  content: string;
+  meta: React.ReactNode;
+}) {
   const parts = content.split(URL_SPLIT);
   return (
-    <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[1.55]">
+    <p className="whitespace-pre-wrap break-words text-bubble leading-[22px]">
       {parts.map((part, index) =>
         part.startsWith("http") ? (
           <a
@@ -76,7 +110,7 @@ function MessageText({ content }: { content: string }) {
             href={part}
             target="_blank"
             rel="noreferrer noopener"
-            className="underline decoration-current/40 underline-offset-2 transition-opacity hover:opacity-80"
+            className="underline decoration-current/45 underline-offset-2 transition-opacity hover:opacity-80"
           >
             {part}
           </a>
@@ -84,21 +118,196 @@ function MessageText({ content }: { content: string }) {
           <span key={`text-${index}`}>{part}</span>
         ),
       )}
+      <span className="float-right ml-3 mt-1.5 inline-flex select-none items-center gap-1 align-bottom">
+        {meta}
+      </span>
     </p>
   );
 }
 
+function AudioBubblePlayer({
+  mediaUrl,
+  mediaState,
+  sizeLabel,
+  filename,
+  outbound,
+}: {
+  mediaUrl: string | null;
+  mediaState: "loading" | "pending" | "ready" | "failed" | "unavailable";
+  sizeLabel: string;
+  filename: string | null;
+  outbound: boolean;
+}) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  const togglePlay = () => {
+    const audio = audioRef.current;
+    if (!audio || !mediaUrl) return;
+    if (playing) {
+      audio.pause();
+    } else {
+      void audio.play().catch(() => setPlaying(false));
+    }
+  };
+
+  const handleSeek = (event: React.MouseEvent<HTMLDivElement>) => {
+    const audio = audioRef.current;
+    if (!audio || !duration) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * duration;
+    setCurrentTime(audio.currentTime);
+  };
+
+  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const unavailable = mediaState === "failed" || mediaState === "unavailable";
+  const pending = mediaState === "loading" || mediaState === "pending";
+
+  return (
+    <div className="min-w-[230px] max-w-[300px] py-0.5">
+      {mediaUrl && (
+        <audio
+          ref={audioRef}
+          preload="metadata"
+          src={mediaUrl}
+          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => {
+            setPlaying(false);
+            setCurrentTime(0);
+          }}
+          className="hidden"
+        />
+      )}
+
+      {unavailable ? (
+        <div className="flex h-9 items-center gap-3">
+          <span
+            className={cn(
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+              outbound
+                ? "bg-bubble-out-surface text-bubble-out-meta"
+                : "bg-surface-2 text-ink-3",
+            )}
+          >
+            <WifiOffIcon className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p
+              className={cn(
+                "text-aux font-medium",
+                outbound ? "text-bubble-out-ink" : "text-ink-2",
+              )}
+            >
+              Áudio indisponível
+            </p>
+            <div
+              className={cn(
+                "mt-1.5 border-b border-dashed",
+                outbound ? "border-bubble-out-line" : "border-line-strong",
+              )}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex h-9 items-center gap-3">
+          <button
+            type="button"
+            disabled={!mediaUrl}
+            onClick={togglePlay}
+            aria-label={playing ? "Pausar áudio" : "Reproduzir áudio"}
+            className={cn(
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-opacity",
+              outbound
+                ? "bg-bubble-out-surface text-bubble-out-ink hover:opacity-90"
+                : "bg-primary-tint text-primary hover:opacity-90",
+              !mediaUrl && "cursor-not-allowed opacity-60",
+            )}
+          >
+            {pending ? (
+              <Spinner className="h-4 w-4" />
+            ) : playing ? (
+              <PauseIcon className="h-4 w-4" />
+            ) : (
+              <PlayIcon className="h-4 w-4" />
+            )}
+          </button>
+
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration || 100)}
+            aria-valuenow={Math.round(currentTime)}
+            aria-label="Progresso do áudio"
+            onClick={handleSeek}
+            className={cn(
+              "relative h-[3px] flex-1 cursor-pointer overflow-hidden rounded-full",
+              outbound ? "bg-bubble-out-line" : "bg-line",
+            )}
+          >
+            <span
+              className={cn(
+                "block h-full rounded-full",
+                outbound ? "bg-bubble-out-ink" : "bg-primary",
+              )}
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+
+          <span
+            className={cn(
+              "shrink-0 text-caption tabular-nums",
+              outbound ? "text-bubble-out-meta" : "text-ink-3",
+            )}
+          >
+            {playing || currentTime > 0 ? formatDuration(currentTime) : formatDuration(duration)}
+          </span>
+        </div>
+      )}
+
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <span
+          className={cn(
+            "text-caption tabular-nums",
+            outbound ? "text-bubble-out-meta" : "text-ink-3",
+          )}
+        >
+          Áudio{sizeLabel ? ` · ${sizeLabel}` : ""}
+          {pending ? " · preparando" : ""}
+        </span>
+        {mediaUrl && (
+          <a
+            href={mediaUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            download={filename ?? undefined}
+            aria-label="Baixar áudio"
+            title="Baixar áudio"
+            className={cn(
+              "inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+              outbound
+                ? "text-bubble-out-meta hover:bg-bubble-out-surface hover:text-bubble-out-ink"
+                : "text-ink-3 hover:bg-surface-2 hover:text-ink",
+            )}
+          >
+            <DownloadIcon className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AttachmentCard({ message, outbound }: { message: Message; outbound: boolean }) {
-  const Icon =
-    message.message_type === "image"
-      ? ImageIcon
-      : message.message_type === "audio"
-        ? AudioIcon
-        : message.message_type === "video"
-          ? VideoIcon
-          : FileIcon;
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [mediaState, setMediaState] = useState<"loading" | "pending" | "ready" | "failed" | "unavailable">("loading");
+  const [mediaState, setMediaState] = useState<
+    "loading" | "pending" | "ready" | "failed" | "unavailable"
+  >("loading");
 
   useEffect(() => {
     let cancelled = false;
@@ -129,7 +338,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
           return;
         }
 
-        const result = await response.json() as { url?: string };
+        const result = (await response.json()) as { url?: string };
         if (cancelled || typeof result.url !== "string" || !result.url) return;
         setMediaUrl(result.url);
         setMediaState("ready");
@@ -150,189 +359,286 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
     };
   }, [message.conversation_id, message.id, message.message_type, message.media_download_status]);
 
+  const sizeLabel = formatPtBytes(message.media_size_bytes);
+
+  if (message.message_type === "audio") {
+    return (
+      <AudioBubblePlayer
+        mediaUrl={mediaUrl}
+        mediaState={mediaState}
+        sizeLabel={sizeLabel}
+        filename={message.media_filename}
+        outbound={outbound}
+      />
+    );
+  }
+
+  if (message.message_type === "image") {
+    return (
+      <div className="max-w-[320px]">
+        {mediaUrl ? (
+          <div className="overflow-hidden rounded-md bg-surface-2">
+            <Image
+              src={mediaUrl}
+              alt={message.content || message.media_filename || "Imagem recebida"}
+              width={640}
+              height={480}
+              unoptimized
+              className={cn("h-auto max-h-80 w-full object-contain", !outbound && "media-dim")}
+            />
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "flex aspect-[4/3] max-h-80 w-[260px] max-w-full flex-col items-center justify-center gap-1.5 rounded-md border",
+              outbound
+                ? "border-bubble-out-line bg-bubble-out-surface text-bubble-out-meta"
+                : "border-line bg-surface-2 text-ink-3",
+            )}
+          >
+            {mediaState === "loading" || mediaState === "pending" ? (
+              <Spinner className="h-5 w-5" />
+            ) : (
+              <ImageIcon className="h-6 w-6" />
+            )}
+            <span className="text-caption tabular-nums">
+              {sizeLabel || "Imagem"}
+              {mediaState === "failed" || mediaState === "unavailable" ? " · indisponível" : ""}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (message.message_type === "video") {
+    return (
+      <div className="max-w-[320px]">
+        {mediaUrl ? (
+          <video
+            controls={!message.media_is_gif}
+            autoPlay={message.media_is_gif === true}
+            loop={message.media_is_gif === true}
+            muted={message.media_is_gif === true}
+            playsInline
+            preload="metadata"
+            src={mediaUrl}
+            className={cn(
+              "max-h-80 w-full rounded-md bg-[var(--media-well)]",
+              !outbound && "media-dim",
+            )}
+          />
+        ) : (
+          <div
+            className={cn(
+              "flex aspect-video max-h-80 w-[260px] max-w-full flex-col items-center justify-center gap-1.5 rounded-md bg-[var(--media-well)] text-[var(--media-well-fg)]",
+            )}
+          >
+            {mediaState === "loading" || mediaState === "pending" ? (
+              <Spinner className="h-5 w-5" />
+            ) : (
+              <VideoIcon className="h-6 w-6" />
+            )}
+            <span className="text-caption tabular-nums">
+              {sizeLabel || "Vídeo"}
+              {mediaState === "failed" || mediaState === "unavailable" ? " · indisponível" : ""}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Documento (chip raio md, tile de ícone 40px raio sm, nome truncado no meio)
+  const displayName = truncateMiddle(
+    message.media_filename ?? MESSAGE_TYPE_LABELS[message.message_type],
+    30,
+  );
+  const statusSuffix =
+    mediaState === "pending" || mediaState === "loading"
+      ? "preparando"
+      : mediaState === "failed" || mediaState === "unavailable"
+        ? "indisponível"
+        : null;
+
   return (
     <div
       className={cn(
-        "mt-1.5 max-w-sm rounded-xl p-2.5",
+        "flex min-w-[220px] max-w-[320px] items-center gap-3 rounded-md border p-2.5",
         outbound
-          ? "bg-white/12 ring-1 ring-inset ring-white/15"
-          : "bg-raised ring-1 ring-inset ring-line",
+          ? "border-bubble-out-line bg-bubble-out-surface"
+          : "border-line bg-surface-2",
       )}
     >
-      <div className="flex items-center gap-2.5">
-        <span
+      <span
+        className={cn(
+          "flex h-10 w-10 shrink-0 items-center justify-center rounded-control",
+          outbound ? "bg-bubble-out-surface text-bubble-out-ink" : "bg-surface text-primary border border-line",
+        )}
+      >
+        <FileIcon className="h-5 w-5" />
+      </span>
+
+      <div className="min-w-0 flex-1">
+        <p
+          className="truncate text-body font-medium"
+          title={message.media_filename ?? undefined}
+        >
+          {displayName}
+        </p>
+        <p
           className={cn(
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-            outbound ? "bg-white/15 text-white" : "bg-surface text-ink-subtle ring-1 ring-line",
+            "text-caption tabular-nums",
+            outbound ? "text-bubble-out-meta" : "text-ink-3",
           )}
         >
-          <Icon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[12.5px] font-medium">
-            {message.media_filename ?? MESSAGE_TYPE_LABELS[message.message_type]}
-          </p>
-          <p className={cn("text-[11px]", outbound ? "text-white/70" : "text-ink-faint")}>
-            {formatBytes(message.media_size_bytes) || MESSAGE_TYPE_LABELS[message.message_type]}
-            {mediaState === "pending" || mediaState === "loading" ? " · preparando" : ""}
-            {mediaState === "failed" || mediaState === "unavailable" ? " · indisponível" : ""}
-          </p>
-        </div>
-        {mediaUrl ? (
-          <a
-            href={mediaUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            download={message.media_filename ?? undefined}
-            aria-label="Abrir ou baixar mídia"
-            className={cn(
-              "flex h-7 w-7 items-center justify-center rounded-lg",
-              outbound ? "text-white/85 hover:bg-white/10" : "text-ink-subtle hover:bg-surface",
-            )}
-          >
-            <DownloadIcon className="h-4 w-4" />
-          </a>
-        ) : (
-          <span className={cn("flex h-7 w-7 items-center justify-center", outbound ? "text-white/45" : "text-ink-faint")}>
-            {mediaState === "pending" || mediaState === "loading" ? <Spinner className="h-3.5 w-3.5" /> : <DownloadIcon className="h-4 w-4" />}
-          </span>
-        )}
+          {sizeLabel || "Documento"}
+          {statusSuffix ? ` · ${statusSuffix}` : ""}
+        </p>
       </div>
 
-      {mediaUrl && message.message_type === "image" && (
-        <div className="mt-2 overflow-hidden rounded-lg bg-surface">
-          <Image
-            src={mediaUrl}
-            alt={message.content || message.media_filename || "Imagem recebida"}
-            width={640}
-            height={480}
-            unoptimized
-            className="h-auto max-h-80 w-full object-contain"
-          />
-        </div>
-      )}
-
-      {mediaUrl && message.message_type === "audio" && (
-        <div className="mt-2 flex h-14 w-full items-center rounded-lg bg-surface px-3 ring-1 ring-line">
-          <audio
-            controls
-            preload="metadata"
-            src={mediaUrl}
-            className="w-full"
-          />
-        </div>
-      )}
-
-      {mediaUrl && message.message_type === "video" && (
-        <video
-          controls={!message.media_is_gif}
-          autoPlay={message.media_is_gif === true}
-          loop={message.media_is_gif === true}
-          muted={message.media_is_gif === true}
-          playsInline
-          preload="metadata"
-          src={mediaUrl}
-          className="mt-2 max-h-80 w-full rounded-lg bg-black"
-        />
-      )}
-
-      {/* Reserva de altura estável enquanto a URL assinada não chegou: evita
-          o salto que escondia as últimas mensagens após o posicionamento
-          inicial. A proporção dos placeholders segue a capa usada na
-          renderização final (imagem 4:3 limitada a max-h-80, vídeo 16:9). */}
-      {!mediaUrl && message.message_type === "image" && (
-        <div className={cn(
-          "mt-2 flex aspect-[4/3] max-h-80 w-full items-center justify-center rounded-lg",
-          outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
-        )}>
-          <ImageIcon className="h-6 w-6" />
-        </div>
-      )}
-
-      {!mediaUrl && message.message_type === "audio" && (
-        <div className={cn(
-          "mt-2 flex h-14 w-full items-center justify-center rounded-lg",
-          outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
-        )}>
-          <AudioIcon className="h-5 w-5" />
-        </div>
-      )}
-
-      {!mediaUrl && message.message_type === "video" && (
-        <div className={cn(
-          "mt-2 flex aspect-video max-h-80 w-full items-center justify-center rounded-lg bg-black",
-          outbound ? "text-white/50" : "text-ink-faint",
-        )}>
-          <VideoIcon className="h-6 w-6" />
-        </div>
+      {mediaUrl ? (
+        <a
+          href={mediaUrl}
+          target="_blank"
+          rel="noreferrer noopener"
+          download={message.media_filename ?? undefined}
+          aria-label="Baixar documento"
+          title="Baixar documento"
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-control transition-colors",
+            outbound
+              ? "text-bubble-out-ink hover:bg-bubble-out-surface"
+              : "text-ink-2 hover:bg-surface hover:text-ink",
+          )}
+        >
+          <DownloadIcon className="h-4 w-4" />
+        </a>
+      ) : (
+        <span
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center",
+            outbound ? "text-bubble-out-meta" : "text-ink-3",
+          )}
+        >
+          {mediaState === "pending" || mediaState === "loading" ? (
+            <Spinner className="h-4 w-4" />
+          ) : (
+            <DownloadIcon className="h-4 w-4 opacity-50" />
+          )}
+        </span>
       )}
     </div>
   );
 }
-function MessageBubble({ message }: { message: Message }) {
+
+function MessageBubble({
+  message,
+  isFirstInGroup,
+}: {
+  message: Message;
+  isFirstInGroup: boolean;
+}) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
 
+  const meta = (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 text-[11px] leading-none tabular-nums",
+        outbound ? "text-bubble-out-meta" : "text-ink-3",
+      )}
+    >
+      <span>{formatMessageTime(message.sent_at)}</span>
+      {showStatus && (
+        <span
+          title={
+            message.status === "read"
+              ? "Lida"
+              : message.status === "failed"
+                ? "Falha no envio"
+                : "Enviada"
+          }
+        >
+          {message.status === "read" ? (
+            <CheckCheckIcon className="h-3.5 w-3.5" />
+          ) : (
+            <CheckIcon className="h-3.5 w-3.5" />
+          )}
+        </span>
+      )}
+    </span>
+  );
+
   return (
-    <div className={cn("flex animate-fade-in", outbound ? "justify-end" : "justify-start")}>
+    <div className={cn("flex", outbound ? "justify-end" : "justify-start")}>
       <div
         className={cn(
-          "bubble animate-slide-up",
-          outbound ? "bubble-outbound" : "bubble-inbound",
+          "max-w-[min(68ch,78%)] rounded-bubble px-3 py-2 text-bubble leading-[22px]",
+          outbound
+            ? "bg-bubble-out text-bubble-out-ink"
+            : "border border-line bg-bubble-in text-ink",
+          isFirstInGroup && (outbound ? "rounded-tr-tail" : "rounded-tl-tail"),
         )}
       >
-        {message.message_type !== "text" && message.content && (
-          <p className="mb-1 whitespace-pre-wrap break-words text-[13.5px] leading-[1.55]">
-            {message.content}
-          </p>
-        )}
         {message.message_type === "text" ? (
-          <MessageText content={message.content ?? ""} />
+          <MessageText content={message.content ?? ""} meta={meta} />
         ) : (
-          <AttachmentCard message={message} outbound={outbound} />
+          <div>
+            {message.content && (
+              <p className="mb-1.5 whitespace-pre-wrap break-words text-bubble leading-[22px]">
+                {message.content}
+              </p>
+            )}
+            <AttachmentCard message={message} outbound={outbound} />
+            <div className="mt-1 flex justify-end">{meta}</div>
+          </div>
         )}
-        <div
-          className={cn(
-            "mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums",
-            outbound ? "text-white/80" : "text-ink-subtle",
-          )}
-        >
-          <span>{formatMessageTime(message.sent_at)}</span>
-          {showStatus && (
-            <span title={message.status === "read" ? "Lida" : message.status === "failed" ? "Falha no envio" : "Enviada"}>
-              {message.status === "read" ? (
-                <CheckCheckIcon className="h-3.5 w-3.5" />
-              ) : (
-                <CheckIcon className="h-3.5 w-3.5" />
-              )}
-            </span>
-          )}
-        </div>
       </div>
     </div>
   );
 }
 
-function MessageList({ messages }: { messages: Message[] }) {
-  let lastDay = "";
+function MessageList({
+  messages,
+  centered,
+}: {
+  messages: Message[];
+  centered: boolean;
+}) {
   return (
-    <div className="space-y-2.5 px-4 pb-6 pt-4 sm:px-6">
-      {messages.map((message) => {
+    <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
+      {messages.map((message, index) => {
+        const prev = index > 0 ? messages[index - 1] : null;
         const day = message.sent_at.slice(0, 10);
-        const showSeparator = day !== lastDay;
-        lastDay = day;
+        const prevDay = prev ? prev.sent_at.slice(0, 10) : "";
+        const showSeparator = day !== prevDay;
+
+        const prevTime = prev ? new Date(prev.sent_at).getTime() : 0;
+        const currTime = new Date(message.sent_at).getTime();
+        const groupedWithPrev =
+          !showSeparator &&
+          prev !== null &&
+          prev.direction === message.direction &&
+          Math.abs(currTime - prevTime) <= GROUP_WINDOW_MS;
+
+        const isFirstInGroup = !groupedWithPrev;
+
         return (
-          <div key={message.id} className="space-y-2.5">
+          <div
+            key={message.id}
+            className={cn(
+              index === 0 ? "mt-0" : showSeparator ? "mt-4" : groupedWithPrev ? "mt-0.5" : "mt-3",
+            )}
+          >
             {showSeparator && (
-              <div className="flex items-center gap-3 py-2">
-                <span className="h-px flex-1 bg-line/80" aria-hidden />
-                <span className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-subtle ring-1 ring-line first-letter:uppercase">
-                  {formatDaySeparator(message.sent_at)}
+              <div className="mb-3 flex justify-center py-1">
+                <span className="inline-flex h-6 items-center rounded-full border border-line bg-surface px-3 text-caption font-medium text-ink-2">
+                  {capitalizeFirst(formatDaySeparator(message.sent_at))}
                 </span>
-                <span className="h-px flex-1 bg-line/80" aria-hidden />
               </div>
             )}
-            <MessageBubble message={message} />
+            <MessageBubble message={message} isFirstInGroup={isFirstInGroup} />
           </div>
         );
       })}
@@ -340,16 +646,21 @@ function MessageList({ messages }: { messages: Message[] }) {
   );
 }
 
-function MessagesSkeleton() {
+function MessagesSkeleton({ centered }: { centered: boolean }) {
   return (
-    <div className="space-y-4 px-4 py-6 sm:px-6" aria-hidden>
-      {[0, 1, 2, 3, 4].map((index) => (
+    <div
+      className={cn(
+        "space-y-3 px-4 py-6 sm:px-6",
+        centered && "mx-auto max-w-[880px]",
+      )}
+      aria-hidden="true"
+    >
+      {[0, 1, 2].map((index) => (
         <div key={index} className={cn("flex", index % 2 === 0 ? "justify-start" : "justify-end")}>
           <Skeleton
             className={cn(
-              "h-12 rounded-2xl",
-              index % 3 === 0 ? "w-3/5" : "w-2/5",
-              index % 2 === 0 ? "rounded-bl-md" : "rounded-br-md",
+              "h-14 rounded-bubble",
+              index === 0 ? "w-1/2 rounded-tl-tail" : index === 1 ? "w-2/5 rounded-tr-tail" : "w-3/5 rounded-tl-tail",
             )}
           />
         </div>
@@ -369,6 +680,10 @@ export function ConversationPanel({
   error,
   mode,
   infoOpen,
+  splitActive = false,
+  canSplit = false,
+  splitMode = false,
+  onToggleSplit,
   onBack,
   onClose,
   onMinimize,
@@ -387,15 +702,13 @@ export function ConversationPanel({
   const olderLoadScrollHeightRef = useRef<number | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [hasNew, setHasNew] = useState(false);
-  // Espelho de atBottom para o ResizeObserver decidir sem recriar o observer
-  // (e sem capturar valor obsoleto em closure).
+  const [newCount, setNewCount] = useState(0);
   const atBottomRef = useRef(true);
   const loadingOlderRef = useRef(false);
   loadingOlderRef.current = loadingOlder;
   const hasMessages = !loading && !error && messages.length > 0;
+  const centered = !splitActive;
 
-  // `behavior: "smooth"` em JS ignora o CSS `scroll-behavior` (e, portanto, a
-  // preferência reduced-motion). Respeitar explicitamente.
   const preferredScrollBehavior = (): ScrollBehavior =>
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
@@ -403,12 +716,10 @@ export function ConversationPanel({
       ? "auto"
       : "smooth";
 
-
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
 
-    // Captura a altura antes da resposta de paginação alterar o DOM.
     if (loadingOlder) {
       if (olderLoadScrollHeightRef.current === null) {
         olderLoadScrollHeightRef.current = element.scrollHeight;
@@ -418,8 +729,6 @@ export function ConversationPanel({
 
     if (loading) return;
 
-    // Na primeira renderização com o histórico pronto (ou ao trocar de chat),
-    // posiciona no fim antes da pintura, sem animar o histórico desde o topo.
     if (initializedConversationRef.current !== conversation.id) {
       initializedConversationRef.current = conversation.id;
       firstMessageIdRef.current = firstMessageId;
@@ -429,11 +738,10 @@ export function ConversationPanel({
       atBottomRef.current = true;
       setAtBottom(true);
       setHasNew(false);
+      setNewCount(0);
       return;
     }
 
-    // Ao anexar mensagens antigas no topo, compensa o aumento da altura para
-    // manter exatamente o mesmo conteúdo visível na mesma posição.
     if (olderLoadScrollHeightRef.current !== null) {
       const previousHeight = olderLoadScrollHeightRef.current;
       olderLoadScrollHeightRef.current = null;
@@ -445,8 +753,6 @@ export function ConversationPanel({
       return;
     }
 
-    // Mudança apenas no primeiro ID também pode ocorrer por reconciliação;
-    // não deve provocar auto-scroll nem alterar o ponto de leitura.
     if (lastMessageId === lastMessageIdRef.current) {
       firstMessageIdRef.current = firstMessageId;
       return;
@@ -455,34 +761,16 @@ export function ConversationPanel({
     lastMessageIdRef.current = lastMessageId;
     firstMessageIdRef.current = firstMessageId;
 
-    // Só acompanha mensagens novas quando o usuário já estava no fim.
     if (atBottom) {
       element.scrollTo({ top: element.scrollHeight, behavior: preferredScrollBehavior() });
       setHasNew(false);
+      setNewCount(0);
     } else {
       setHasNew(true);
+      setNewCount((count) => count + 1);
     }
   }, [firstMessageId, lastMessageId, conversation.id, loading, loadingOlder, atBottom]);
 
-  /**
-   * C1/C3 — reancoragem por mudança REAL de altura do conteúdo.
-   *
-   * Mídia (imagem/áudio/vídeo) monta depois que a URL assinada chega e o
-   * placeholder cresce para o tamanho final; o efeito por IDs não enxerga
-   * isso (nenhum ID muda) e o fundo real descia sem correção, escondendo as
-   * mensagens mais recentes atrás do campo de digitação. O ResizeObserver
-   * observa o conteúdo interno e, enquanto o usuário está no fundo (ou logo
-   * após o posicionamento inicial), reaplica `scrollTop = scrollHeight`
-   * SEM animação — assim rajadas do Realtime não perseguem um alvo
-   * obsoleto de `scrollTo({ behavior: "smooth" })`.
-   *
-   * - Usuário lendo mensagens antigas (`atBottom === false`): não reancora.
-   * - `loadingOlder`: observer fica em pausa; a compensação de altura da
-   *   paginação (`olderLoadScrollHeightRef`) permanece a única fonte.
-   * - Sem loop: ajustar o `scrollTop` do contêiner não altera a altura do
-   *   conteúdo observado; alturas repetidas e a primeira medição são
-   *   ignoradas.
-   */
   useEffect(() => {
     const content = contentRef.current;
     const element = scrollRef.current;
@@ -513,7 +801,10 @@ export function ConversationPanel({
     const nearBottom = distance < 80;
     atBottomRef.current = nearBottom;
     setAtBottom(nearBottom);
-    if (nearBottom) setHasNew(false);
+    if (nearBottom) {
+      setHasNew(false);
+      setNewCount(0);
+    }
   };
 
   const scrollToBottom = () => {
@@ -522,114 +813,168 @@ export function ConversationPanel({
       behavior: preferredScrollBehavior(),
     });
     setHasNew(false);
+    setNewCount(0);
   };
+
+  const hasTags = (conversation.tag_ids?.length ?? 0) > 0;
 
   return (
     <section
       aria-label={`Conversa com ${conversation.customer_name}`}
-      className="flex h-full min-h-0 flex-col bg-canvas"
+      className="flex h-full min-h-0 flex-col bg-bg"
     >
-      <header className="shrink-0 border-b border-line bg-surface/95 backdrop-blur">
-        <div className="flex items-center gap-3 px-3 py-2.5 sm:px-4">
+      {/* Cabeçalho clicável estilo WhatsApp (64px) */}
+      <header className="shrink-0 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
+        <div className="flex min-h-[52px] items-center gap-2">
           <IconButton
             label="Voltar ao quadro"
             onClick={onBack}
             variant="ghost"
+            size="icon-md"
             className="lg:hidden"
           >
             <ArrowLeftIcon />
           </IconButton>
 
-          <Avatar
-            name={conversation.customer_name}
-            src={conversation.customer_avatar}
-            size="md"
-            statusDot={conversation.connection_status === "connected" ? "online" : "offline"}
-          />
+          <button
+            type="button"
+            onClick={onToggleInfo}
+            aria-label={`Abrir informações de ${conversation.customer_name}`}
+            aria-expanded={infoOpen}
+            aria-controls="customer-info-drawer"
+            className={cn(
+              "group/header flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors duration-150 ease-emphasized hover:bg-surface-2",
+              infoOpen && "bg-surface-2",
+            )}
+          >
+            <Avatar
+              name={conversation.customer_name}
+              src={conversation.customer_avatar}
+              size="md"
+              statusDot={conversation.connection_status === "connected" ? "online" : null}
+            />
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-sm font-semibold tracking-tight text-ink">
-                {conversation.customer_name}
-              </h2>
-              <StatusPill
-                tone={conversationTone(conversation.status)}
-                label={CONVERSATION_STATUS_LABELS[conversation.status]}
-                className="hidden sm:inline-flex"
-              />
-              {mode === "demo" && (
-                <span className="hidden rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-semibold text-warning sm:inline">
-                  Demonstração
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 truncate text-base font-semibold tracking-tight text-ink">
+                  {conversation.customer_name}
                 </span>
+                <StatusPill
+                  tone={conversationTone(conversation.status)}
+                  label={CONVERSATION_STATUS_LABELS[conversation.status]}
+                />
+                {mode === "demo" && (
+                  <span className="hidden h-6 items-center rounded-full border border-warn-border bg-warn-tint px-2.5 text-caption font-medium text-warn sm:inline-flex">
+                    Demonstração
+                  </span>
+                )}
+                {hasTags && (
+                  <TagChips
+                    tags={tags}
+                    tagIds={conversation.tag_ids}
+                    max={2}
+                    className="hidden min-[900px]:inline-flex"
+                  />
+                )}
+              </div>
+
+              {/* Linha 2: telefone nunca truncado; quebra em segunda linha se faltar espaço */}
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-aux">
+                <span className="whitespace-nowrap font-medium tabular-nums text-ink-2">
+                  {prettyPhone(conversation.customer_phone)}
+                </span>
+                <span className="text-ink-3" aria-hidden="true">·</span>
+                <span
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums text-ink-3"
+                  title={`${prettyPhone(conversation.connection_phone)} · ${CONNECTION_STATUS_LABELS[conversation.connection_status]}`}
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      conversation.connection_status === "connected"
+                        ? "bg-ok"
+                        : conversation.connection_status === "error"
+                          ? "bg-danger"
+                          : "bg-neutral",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {prettyPhone(conversation.connection_phone)}
+                  </span>
+                </span>
+              </div>
+
+              {hasTags && (
+                <div className="mt-1.5 min-[900px]:hidden">
+                  <TagChips tags={tags} tagIds={conversation.tag_ids} max={2} />
+                </div>
               )}
             </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
-              <PhoneIcon className="h-3 w-3 shrink-0" />
-              <span className="truncate tabular-nums">{prettyPhone(conversation.customer_phone)}</span>
-              <span className="text-ink-faint">·</span>
-              <span
-                className="inline-flex min-w-0 items-center gap-1"
-                title={`${conversation.connection_phone} · ${CONNECTION_STATUS_LABELS[conversation.connection_status]}`}
-              >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full",
-                    conversation.connection_status === "connected"
-                      ? "bg-success"
-                      : conversation.connection_status === "error"
-                        ? "bg-danger"
-                        : "bg-ink-faint",
-                  )}
-                />
-                <span className="truncate">
-                  {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {conversation.connection_phone}
-                </span>
-              </span>
-            </div>
-          </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconButton label="Minimizar conversa" onClick={onMinimize} variant="ghost">
-              <ChevronDownIcon />
-            </IconButton>
-            <IconButton label="Fechar conversa" onClick={onClose} variant="ghost">
-              <XIcon />
+            <ChevronRightIcon
+              className={cn(
+                "h-4 w-4 shrink-0 text-ink-3 opacity-0 transition-[opacity,transform] duration-150 group-hover/header:opacity-100 group-focus-visible/header:opacity-100",
+                infoOpen && "rotate-90 opacity-100 text-primary",
+              )}
+            />
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {canSplit && onToggleSplit && (
+              <IconButton
+                label={splitMode ? "Sair do modo dividido" : "Dividir visualização"}
+                aria-pressed={splitMode}
+                onClick={onToggleSplit}
+                variant={splitMode ? "tint" : "ghost"}
+                size="icon-md"
+                className="hidden min-[1100px]:inline-flex"
+              >
+                <SplitIcon />
+              </IconButton>
+            )}
+            <IconButton
+              label="Recolher para o dock"
+              onClick={onMinimize}
+              variant="ghost"
+              size="icon-md"
+            >
+              <MinimizeIcon />
             </IconButton>
             <IconButton
-              label={infoOpen ? "Fechar informações do cliente" : "Informações do cliente"}
-              onClick={onToggleInfo}
-              variant={infoOpen ? "soft" : "ghost"}
-              aria-expanded={infoOpen}
-              aria-controls="customer-info-drawer"
+              label="Fechar conversa"
+              onClick={onClose}
+              variant="ghost"
+              size="icon-md"
             >
-              <PanelRightIcon />
+              <XIcon />
             </IconButton>
           </div>
         </div>
-
-        {(conversation.tag_ids?.length ?? 0) > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-2.5 sm:px-4 lg:pl-[3.75rem]">
-            <TagChips tags={tags} tagIds={conversation.tag_ids} max={4} />
-          </div>
-        )}
       </header>
 
+      {/* Histórico de mensagens */}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
+          role="log"
+          aria-live="polite"
+          aria-label="Histórico de mensagens"
           onScroll={handleScroll}
           data-testid="conversation-scroll"
           className="h-full overflow-y-auto overscroll-contain"
         >
           {loading ? (
-            <MessagesSkeleton />
+            <MessagesSkeleton centered={centered} />
           ) : error ? (
             <div className="flex h-full items-center justify-center px-6">
-              <div className="max-w-sm rounded-panel border border-danger/20 bg-surface p-5 text-center shadow-card">
-                <p className="text-sm font-semibold text-ink">Não foi possível carregar as mensagens</p>
-                <p className="mt-1 text-[13px] leading-6 text-ink-muted">{error}</p>
-                <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
-                  <RefreshIcon className="h-3.5 w-3.5" />
+              <div className="max-w-sm rounded-lg border border-danger-border bg-surface p-6 text-center">
+                <p className="text-body font-semibold text-ink">
+                  Não foi possível carregar as mensagens
+                </p>
+                <p className="mt-1.5 text-aux leading-5 text-ink-2">{error}</p>
+                <Button variant="secondary" size="sm" className="mt-4" onClick={onRetry}>
+                  <RefreshIcon className="h-4 w-4" />
                   Tentar novamente
                 </Button>
               </div>
@@ -649,15 +994,15 @@ export function ConversationPanel({
                     variant="secondary"
                     size="sm"
                     onClick={onLoadOlder}
-                    disabled={loadingOlder}
+                    loading={loadingOlder}
                     className="rounded-full"
                   >
-                    {loadingOlder ? <Spinner className="h-3.5 w-3.5" /> : <RefreshIcon className="h-3.5 w-3.5" />}
+                    {!loadingOlder && <RefreshIcon className="h-4 w-4" />}
                     {loadingOlder ? "Carregando histórico…" : "Carregar mensagens anteriores"}
                   </Button>
                 </div>
               )}
-              <MessageList messages={messages} />
+              <MessageList messages={messages} centered={centered} />
             </div>
           )}
         </div>
@@ -666,10 +1011,11 @@ export function ConversationPanel({
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-[11.5px] font-medium text-white shadow-pop transition-transform hover:-translate-y-0.5"
+            className="absolute bottom-4 left-1/2 flex h-9 -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface px-3.5 text-aux font-semibold text-ink shadow-e2 transition-colors hover:bg-surface-2"
           >
-            <ArrowDownIcon className="h-3.5 w-3.5" />
-            Novas mensagens
+            <ArrowDownIcon className="h-4 w-4 text-primary" />
+            <span>↓ Novas mensagens</span>
+            {newCount > 0 && <span className="count-badge">{newCount}</span>}
           </button>
         )}
       </div>
@@ -677,6 +1023,7 @@ export function ConversationPanel({
       <MessageComposer
         quickReplies={quickReplies}
         onSendMessage={onSendMessage}
+        centered={centered}
         disabledReason="O envio fica disponível quando uma conta WhatsApp estiver conectada"
       />
     </section>
