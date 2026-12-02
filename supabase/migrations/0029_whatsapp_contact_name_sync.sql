@@ -10,7 +10,8 @@ alter table public.customers
 -- Their origin cannot be reconstructed safely, so preserve them as manual.
 update public.customers
 set name_source = case
-  when name = phone_number then 'phone'
+  when regexp_replace(name, '[^0-9]', '', 'g')
+       = regexp_replace(phone_number, '[^0-9]', '', 'g') then 'phone'
   else 'manual'
 end
 where name_source = 'phone';
@@ -41,8 +42,16 @@ declare
   v_role text := coalesce(current_setting('role', true), '');
 begin
   if tg_op = 'INSERT' then
-    if new.name_source = 'phone' and new.name <> new.phone_number then
+    -- A name entered through the CRM is manual even on the first insert.
+    -- Only trusted Baileys service writes may create a WhatsApp-sourced name.
+    if new.name_source = 'manual' then
+      return new;
+    elsif new.name = new.phone_number then
+      new.name_source := 'phone';
+    elsif v_role = 'service_role' then
       new.name_source := 'whatsapp';
+    else
+      new.name_source := 'manual';
     end if;
     return new;
   end if;
@@ -109,20 +118,32 @@ begin
     raise exception 'connection_not_found_or_invalid' using errcode = '23503';
   end if;
 
-  with normalized_contacts as (
-    select distinct on (contact.phone_number)
+  with cleaned_contacts as (
+    select
       contact.phone_number,
-      left(trim(contact.display_name), 120) as display_name
+      btrim(
+        regexp_replace(
+          regexp_replace(contact.display_name, '[[:cntrl:]]', ' ', 'g'),
+          '[[:space:]]+', ' ', 'g'
+        )
+      ) as display_name
     from jsonb_to_recordset(p_contacts) as contact(
       phone_number text,
       display_name text
     )
+  ),
+  normalized_contacts as (
+    select distinct on (contact.phone_number)
+      contact.phone_number,
+      left(contact.display_name, 120) as display_name
+    from cleaned_contacts contact
     where contact.phone_number ~ '^\+[1-9][0-9]{7,14}$'
-      and nullif(trim(contact.display_name), '') is not null
-      and length(trim(contact.display_name)) <= 120
-      and regexp_replace(trim(contact.display_name), '\D', '', 'g')
+      and nullif(contact.display_name, '') is not null
+      and char_length(contact.display_name) <= 120
+      and contact.display_name !~ '^[0-9+ ().:-]+$'
+      and regexp_replace(contact.display_name, '\D', '', 'g')
           <> regexp_replace(contact.phone_number, '\D', '', 'g')
-    order by contact.phone_number
+    order by contact.phone_number, contact.display_name desc
   )
   update public.customers as customer
   set name = normalized_contacts.display_name,
