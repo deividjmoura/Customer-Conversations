@@ -97,7 +97,7 @@ Autenticação: `Authorization: Bearer <WHATSAPP_PAIRING_TOKEN>` em todas as rot
 
 | Rota | Descrição |
 | --- | --- |
-| `GET /health` | Métricas agregadas não sensíveis (sem telefone, sem conteúdo, sem código). |
+| `GET /health` | Métricas agregadas não sensíveis (sem telefone, sem conteúdo, sem código), incluindo `mediaQueueDepth`, `activeMediaDownloads`, `mediaQueued`, `mediaDownloaded`, `mediaDownloadFailed` e `mediaDownloadSkipped`. |
 | `GET /connections` | Sessões conhecidas neste processo com estado local. |
 | `GET /connections/<id>/status` | `connected`, `registered`, `ready`, `pairingPending`, `lastCloseCode`, `reconnectAttempts`. |
 | `POST /connections/<id>/pairing` | `{ "phone": "5547..." }` → `{ code, expiresInSeconds, connectionId, reused }`. |

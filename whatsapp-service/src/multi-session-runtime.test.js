@@ -782,3 +782,23 @@ test("ignora mídia acima do limite sem tentar baixá-la", async () => {
   assert.equal(downloadCalls, 0);
   assert.equal(supabase.mediaStatuses[0].status, "skipped");
 });
+
+test("expõe métricas agregadas da fila de mídia no health", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  runtime.mediaQueue.push({ metadata: { mimeType: "image/jpeg" } });
+  runtime.activeMediaDownloads = 1;
+  runtime.metrics.mediaQueued = 12;
+  runtime.metrics.mediaDownloaded = 8;
+  runtime.metrics.mediaDownloadFailed = 2;
+  runtime.metrics.mediaDownloadSkipped = 1;
+
+  const health = runtime.health();
+  assert.equal(health.mediaQueueDepth, 1);
+  assert.equal(health.activeMediaDownloads, 1);
+  assert.equal(health.mediaQueued, 12);
+  assert.equal(health.mediaDownloaded, 8);
+  assert.equal(health.mediaDownloadFailed, 2);
+  assert.equal(health.mediaDownloadSkipped, 1);
+  assert.equal(JSON.stringify(health).includes("image/jpeg"), false,
+    "health não deve expor metadados nem conteúdo de mídia");
+});
