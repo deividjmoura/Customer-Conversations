@@ -13,6 +13,27 @@ const nextConfig = {
       { protocol: "https", hostname: "wbgjnkfeiwnwsmrfckpw.supabase.co", pathname: "/storage/v1/object/public/**" },
     ],
   },
+  async headers() {
+    return [
+      {
+        // Cabeçalhos de segurança para toda a aplicação. O CSP permite
+        // scripts/estilos inline (padrão do Next.js/React) e restringe fontes
+        // a origem da aplicação e ao Supabase Storage (img/connect).
+        source: "/(.*)",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value:
+              "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+          },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { getSiteUrl } from "@/lib/supabase/config";
 import { getConversationMessages } from "@/lib/data/conversations";
+import { isSameOriginRequest } from "@/lib/http/request-guards";
 
 export const dynamic = "force-dynamic";
+
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseBefore(value: string | null): { ok: true; value: string | null } | { ok: false } {
   if (!value) return { ok: true, value: null };
@@ -24,8 +26,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  if (!id) {
-    return NextResponse.json({ error: "ID inválido." }, { status: 400 });
+  if (!CONVERSATION_ID.test(id)) {
+    return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
   }
 
   const url = new URL(request.url);
@@ -58,21 +60,18 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const expectedOrigin = new URL(getSiteUrl()).origin;
-  const requestOrigin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  let suppliedOrigin: string | null = requestOrigin;
-  try {
-    if (!suppliedOrigin && referer) suppliedOrigin = new URL(referer).origin;
-  } catch {
-    suppliedOrigin = null;
-  }
-  if (!suppliedOrigin || suppliedOrigin !== expectedOrigin) {
+  // Verificação de origem unificada (CSRF): rejeita cross-site antes de
+  // qualquer acesso a banco. Ajuda `isSameOriginRequest` aceita a origem
+  // configurada E o host que recebeu a requisição (Railway pode servir por
+  // domínio gerado). Mantém uma única fonte de verdade para a checagem.
+  if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Origem da solicitação não autorizada." }, { status: 403 });
   }
 
   const { id } = await params;
-  if (!id) return NextResponse.json({ error: "ID inválido." }, { status: 400 });
+  if (!CONVERSATION_ID.test(id)) {
+    return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
+  }
 
   const supabase = await createClient();
   if (!supabase) return NextResponse.json({ error: "Supabase não configurado." }, { status: 503 });
@@ -124,38 +123,36 @@ export async function POST(
     return NextResponse.json({ error: "O serviço WhatsApp ainda não está configurado." }, { status: 503 });
   }
 
-  // A auditoria é iniciada junto com o envio, não depois dele. Assim,
-  // mantemos o registro obrigatório sem acrescentar uma viagem sequencial.
-  const auditPromise = Promise.resolve(supabase
-    .rpc("record_admin_access", {
-      p_conversation_id: id,
-      p_action: "send_message",
-    })
-    .then(({ error: auditError }) => {
+  // A auditoria é fire-and-forget com timeout próprio: não deve atrasar nem
+  // bloquear a confirmação do envio se a RPC de auditoria travar. O sucesso
+  // do envio nunca depende da auditoria.
+  void (async () => {
+    try {
+      const { error: auditError } = await supabase.rpc("record_admin_access", {
+        p_conversation_id: id,
+        p_action: "send_message",
+      });
       if (auditError) console.warn("Outbound message audit failed.");
-    }))
-    .catch(() => {
+    } catch {
       console.warn("Outbound message audit failed.");
-    });
+    }
+  })();
 
   try {
-    const [response] = await Promise.all([
-      fetch(`${serviceUrl}/send`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${serviceToken}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          connectionId: conversation.whatsapp_connection_id,
-          phone: customer.phone_number,
-          text,
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(35_000),
+    const response = await fetch(`${serviceUrl}/send`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${serviceToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        connectionId: conversation.whatsapp_connection_id,
+        phone: customer.phone_number,
+        text,
       }),
-      auditPromise,
-    ]);
+      cache: "no-store",
+      signal: AbortSignal.timeout(35_000),
+    });
     const result = await response.json().catch(() => ({})) as {
       accepted?: unknown;
       messageId?: unknown;

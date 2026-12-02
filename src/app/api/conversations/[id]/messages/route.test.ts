@@ -21,8 +21,9 @@ vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://customer-co
 import { GET, POST } from "./route";
 
 const SITE = "https://customer-conversations.vercel.app";
+const CONV_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-function call(query: string, id = "conversation-1") {
+function call(query: string, id = CONV_ID) {
   return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`), {
     params: Promise.resolve({ id }),
   });
@@ -42,11 +43,11 @@ describe("GET /api/conversations/[id]/messages", () => {
 
   it("repassa cursor e limite para a consulta paginada", async () => {
     const before = "2026-01-02T10:00:00.000Z";
-    const beforeId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const beforeId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const response = await call(`?limit=25&before=${encodeURIComponent(before)}&beforeId=${beforeId}`);
 
     expect(response.status).toBe(200);
-    expect(getMessagesMock).toHaveBeenCalledWith("conversation-1", {
+    expect(getMessagesMock).toHaveBeenCalledWith(CONV_ID, {
       limit: 25,
       before,
       beforeId,
@@ -57,6 +58,12 @@ describe("GET /api/conversations/[id]/messages", () => {
     expect((await call("?limit=0")).status).toBe(400);
     expect((await call("?limit=abc")).status).toBe(400);
     expect((await call("?before=ontem")).status).toBe(400);
+    expect(getMessagesMock).not.toHaveBeenCalled();
+  });
+
+  it("rejeita identificador de conversa não-UUID", async () => {
+    expect((await call("", "conversation-1")).status).toBe(400);
+    expect((await call("", "../../etc")).status).toBe(400);
     expect(getMessagesMock).not.toHaveBeenCalled();
   });
 
@@ -109,7 +116,7 @@ describe("POST /api/conversations/[id]/messages", () => {
             eq: () => ({
               maybeSingle: async () => ({
                 data: {
-                  id: "conversation-1",
+                  id: CONV_ID,
                   customer_id: "customer-1",
                   whatsapp_connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
                 },
@@ -138,13 +145,24 @@ describe("POST /api/conversations/[id]/messages", () => {
   });
 
   it("rejects cross-site requests before accessing Supabase", async () => {
-    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
       method: "POST",
       headers: { origin: "https://attacker.example", "content-type": "application/json" },
       body: JSON.stringify({ text: "Olá" }),
     });
-    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
     expect(response.status).toBe(403);
+    expect(createClientMock).not.toHaveBeenCalled();
+  });
+
+  it("rejeita identificador de conversa não-UUID", async () => {
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    expect(response.status).toBe(400);
     expect(createClientMock).not.toHaveBeenCalled();
   });
 
@@ -152,12 +170,12 @@ describe("POST /api/conversations/[id]/messages", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ accepted: true, messageId: "outbound-1" }), { status: 200 }),
     );
-    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
       method: "POST",
       headers: { origin: SITE, "content-type": "application/json" },
       body: JSON.stringify({ text: "  Olá, tudo bem?  ", phone: "+5511999999999", connectionId: "attacker-controlled" }),
     });
-    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
     const payload = await response.json();
 
     expect(response.status).toBe(200);
@@ -175,7 +193,7 @@ describe("POST /api/conversations/[id]/messages", () => {
       }),
     );
     expect(supabaseMock.rpc).toHaveBeenCalledWith("record_admin_access", {
-      p_conversation_id: "conversation-1",
+      p_conversation_id: CONV_ID,
       p_action: "send_message",
     });
     fetchMock.mockRestore();
@@ -188,12 +206,12 @@ describe("POST /api/conversations/[id]/messages", () => {
         { status: 409 },
       ),
     );
-    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
       method: "POST",
       headers: { origin: SITE, "content-type": "application/json" },
       body: JSON.stringify({ text: "Olá" }),
     });
-    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
     const payload = await response.json();
 
     expect(response.status).toBe(409);
@@ -203,12 +221,12 @@ describe("POST /api/conversations/[id]/messages", () => {
 
   it("valida o conteúdo antes de chamar o serviço", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
       method: "POST",
       headers: { origin: SITE, "content-type": "application/json" },
       body: JSON.stringify({ text: "   " }),
     });
-    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
 
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();

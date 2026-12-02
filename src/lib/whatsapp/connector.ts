@@ -74,7 +74,10 @@ export class SupabaseIngestConnector implements WhatsAppConnector {
     });
 
     if (error) {
-      throw new Error(`Ingestão no Supabase falhou: ${error.message}`);
+      console.error("WhatsApp inbound ingest failed.", {
+        code: error.message?.slice(0, 80),
+      });
+      throw new Error("Ingestão no Supabase falhou.");
     }
 
     const result = (data ?? null) as IngestRpcResult | null;
