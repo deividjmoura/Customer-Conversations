@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
         : digits;
     accountType = body.accountType === "personal" ? "personal" : "business";
     if (
-      !/^\d{8,15}$/.test(phone) ||
+      !/^\d{10,15}$/.test(phone) ||
       !/^[1-9]/.test(phone) ||
       (!rawPhone.startsWith("+") && digits.length < 10)
     ) {
