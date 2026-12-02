@@ -194,6 +194,13 @@ async function main() {
     );
     check("service: ingest_baileys_message_v2 ingere mensagem", ing.rowCount >= 1, `returning id=${ing.rows[0]?.id}`);
 
+    // A customer first created from an inbound WhatsApp pushName must be
+    // classified as WhatsApp metadata, not as a manual CRM label.
+    await sc.query(
+      "select ingest_baileys_message_v2($1,'ext-a-new-customer','inbound','text','Olá','+554791333333','Nome recebido do WhatsApp','Nome recebido do WhatsApp',now(),null,null,null,'live')",
+      [F.connA],
+    );
+
     // Contact-name sync is strictly scoped to the connection's organization
     // and only updates customers already linked to that WhatsApp connection.
     const contactSync = await sc.query(
@@ -214,6 +221,15 @@ async function main() {
       "select name, name_source from customers where id = $1",
       [F.custA],
     );
+    const ingestedCustomer = await auditReader.query(
+      "select name, name_source from customers where organization_id = $1 and phone_number = '+554791333333'",
+      [F.orgA],
+    );
+    check(
+      "service: ingestão inicial do WhatsApp classifica nome como whatsapp",
+      ingestedCustomer.rows[0]?.name === "Nome recebido do WhatsApp" &&
+        ingestedCustomer.rows[0]?.name_source === "whatsapp",
+    );
     const untouchedCustomerB = await auditReader.query(
       "select name from customers where id = $1",
       [F.custB],
@@ -226,11 +242,25 @@ async function main() {
         untouchedCustomerB.rows[0]?.name === "Customer B",
     );
 
-    // A manual CRM label is never overwritten by later WhatsApp metadata.
-    await auditReader.query(
-      "update customers set name = 'Nome manual do CRM', name_source = 'manual' where id = $1",
+    // Names written by an authenticated CRM user become manual automatically.
+    const manualWriter = await authedClient(F.uidA);
+    const manualUpdate = await manualWriter.query(
+      "update customers set name = 'Nome manual do CRM' where id = $1 returning name_source",
       [F.custA],
     );
+    check(
+      "authenticated: edição de nome no CRM marca origem manual",
+      manualUpdate.rows[0]?.name_source === "manual",
+    );
+    const manualInsert = await manualWriter.query(
+      "insert into customers (organization_id, name, phone_number) values ($1,'Contato criado pelo CRM','+554791555555') returning name_source",
+      [F.orgA],
+    );
+    check(
+      "authenticated: novo contato criado no CRM começa como manual",
+      manualInsert.rows[0]?.name_source === "manual",
+    );
+    await manualWriter.end();
     const manualSync = await sc.query(
       "select sync_baileys_contact_names($1,$2::jsonb) as updated",
       [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Novo push name" }])],
