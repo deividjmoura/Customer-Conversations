@@ -133,23 +133,30 @@ export async function getConversationMessages(
     return { messages: [], hasMore: false, nextBefore: null, nextBeforeId: null, error: "Sem conexão com o Supabase." };
   }
 
-  // A auditoria é best-effort: uma falha nela não deve bloquear a leitura.
-  try {
-    const { error: auditError } = await supabase.rpc("record_admin_access", {
+  // Auditoria e leitura são independentes: executá-las em paralelo evita
+  // pagar duas viagens sequenciais ao banco em cada abertura/atualização.
+  const auditPromise = Promise.resolve(supabase
+    .rpc("record_admin_access", {
       p_conversation_id: conversationId,
       p_action: "view",
+    })
+    .then(({ error: auditError }) => {
+      if (auditError) console.warn("Conversation access audit failed.");
+    }))
+    .catch(() => {
+      console.warn("Conversation access audit failed.");
     });
-    if (auditError) console.warn("Conversation access audit failed.");
-  } catch {
-    console.warn("Conversation access audit failed.");
-  }
 
-  const { data, error } = await supabase.rpc("list_conversation_messages", {
-    p_conversation_id: conversationId,
-    p_limit: limit + 1,
-    p_before_sent_at: options.before ?? null,
-    p_before_id: options.beforeId ?? null,
-  });
+  const [, messagesResult] = await Promise.all([
+    auditPromise,
+    supabase.rpc("list_conversation_messages", {
+      p_conversation_id: conversationId,
+      p_limit: limit + 1,
+      p_before_sent_at: options.before ?? null,
+      p_before_id: options.beforeId ?? null,
+    }),
+  ]);
+  const { data, error } = messagesResult;
 
   if (error) {
     const message = error.message ?? "";
