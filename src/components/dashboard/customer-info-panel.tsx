@@ -15,6 +15,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
+import { Select } from "@/components/ui/inputs";
 import {
   AtIcon,
   CopyIcon,
@@ -236,31 +237,26 @@ export function CustomerInfoPanel({
 
           {mode === "supabase" && (
             <div className="mt-2.5 flex items-center gap-2">
-              <div className="relative min-w-0 flex-1">
-                <select
-                  aria-label="Etiqueta para adicionar"
+              <div className="min-w-0 flex-1">
+                <Select
+                  label="Etiqueta para adicionar"
                   value={selectedTag}
                   onChange={(event) => setSelectedTag(event.target.value)}
                   disabled={tagBusy || availableTags.length === 0}
-                  className="field h-8 appearance-none py-0 pl-2 pr-7 text-[12px]"
-                >
-                  <option value="">
-                    {availableTags.length === 0 ? "Todas aplicadas" : "Adicionar etiqueta…"}
-                  </option>
-                  {availableTags.map((tag) => (
-                    <option key={tag.id} value={tag.id}>
-                      {tag.name}
-                    </option>
-                  ))}
-                </select>
-                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint [&_svg]:h-3 [&_svg]:w-3">
-                  <TagIcon />
-                </span>
+                  disabledReason={availableTags.length === 0 ? "Todas as etiquetas já estão aplicadas" : undefined}
+                  placeholder={availableTags.length === 0 ? "Todas aplicadas" : "Adicionar etiqueta…"}
+                  options={availableTags.map((tag) => ({
+                    value: tag.id,
+                    label: tag.name,
+                  }))}
+                  className="w-full"
+                />
               </div>
               <Button
-                size="sm"
-                className="h-8 px-2.5"
+                variant="secondary"
+                size="md"
                 disabled={!selectedTag || tagBusy}
+                title={!selectedTag ? "Escolha uma etiqueta para aplicar" : undefined}
                 onClick={() => void mutateTags("attach", selectedTag)}
               >
                 Aplicar

@@ -23,7 +23,7 @@ export function TooltipHint({
       <span
         role="tooltip"
         className={cn(
-          "pointer-events-none absolute z-50 hidden whitespace-nowrap rounded-md bg-sidebar px-2 py-1 text-[11px] font-medium text-white shadow-pop",
+          "pointer-events-none absolute z-50 hidden whitespace-nowrap rounded-xs bg-sidebar px-2 py-1 text-[11px] font-medium text-sidebar-ink shadow-e2",
           "opacity-0 transition-opacity duration-150 group-hover/tooltip:opacity-100 group-focus-within/tooltip:opacity-100 sm:block",
           side === "top" && "bottom-full left-1/2 mb-1.5 -translate-x-1/2",
           side === "right" && "left-full top-1/2 ml-2 -translate-y-1/2",

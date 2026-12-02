@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { TONE_DOT, TONE_PILL, type Tone } from "@/lib/status";
+import { type Tone } from "@/lib/status";
+import { WifiOffIcon } from "./icons";
 import type { ReactNode } from "react";
 
 type BadgeVariant = "default" | "brand" | "success" | "warning" | "danger" | "neutral";
@@ -13,52 +14,87 @@ const LEGACY_TONE: Record<BadgeVariant, Tone> = {
   neutral: "neutral",
 };
 
+const TONE_CLASSES: Record<Tone, string> = {
+  neutral: "bg-neutral-tint text-neutral border-neutral-border",
+  accent: "bg-primary-tint text-primary border-primary-border",
+  success: "bg-ok-tint text-ok border-ok-border",
+  warning: "bg-warn-tint text-warn border-warn-border",
+  danger: "bg-danger-tint text-danger border-danger-border",
+  info: "bg-primary-tint text-primary border-primary-border",
+};
+
+const DOT_CLASSES: Record<Tone, string> = {
+  neutral: "bg-neutral",
+  accent: "bg-primary",
+  success: "bg-ok",
+  warning: "bg-warn",
+  danger: "bg-danger",
+  info: "bg-primary",
+};
+
 interface BadgeProps {
   children: ReactNode;
   variant?: BadgeVariant;
   tone?: Tone;
   dot?: boolean;
+  icon?: ReactNode;
   className?: string;
 }
 
-export function Badge({ children, variant = "default", tone, dot, className }: BadgeProps) {
+/**
+ * Chip / Selo padronizado (altura 24px, raio full, padding 0 10px, fonte 12/500).
+ */
+export function Badge({ children, variant = "default", tone, dot, icon, className }: BadgeProps) {
   const resolved = tone ?? LEGACY_TONE[variant];
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-2xs font-semibold ring-1 ring-inset",
-        TONE_PILL[resolved],
+        "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium",
+        TONE_CLASSES[resolved],
         className,
       )}
     >
-      {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[resolved])} />}
+      {icon ? (
+        <span className="shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>
+      ) : (
+        dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_CLASSES[resolved])} aria-hidden />
+      )}
       {children}
     </span>
   );
 }
 
-/** Selo de estado com ponto colorido — usado para conexão e conversa. */
+/** Selo de estado com ponto colorido (ou ícone contextual) e texto explícito. */
 export function StatusPill({
   tone,
   label,
+  icon,
   className,
   title,
 }: {
   tone: Tone;
   label: string;
+  icon?: ReactNode;
   className?: string;
   title?: string;
 }) {
+  const offline = label.toLowerCase().includes("indisponível");
   return (
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-2xs font-semibold ring-1 ring-inset",
-        TONE_PILL[tone],
+        "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium",
+        TONE_CLASSES[tone],
         className,
       )}
     >
-      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[tone])} />
+      {icon ? (
+        <span className="shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>
+      ) : offline ? (
+        <WifiOffIcon className="h-3.5 w-3.5 shrink-0" />
+      ) : (
+        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_CLASSES[tone])} aria-hidden />
+      )}
       {label}
     </span>
   );
