@@ -239,8 +239,12 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         let body = {};
         try {
           body = await readJson(request, 36 * 1024 * 1024);
-        } catch {
-          return sendJson(response, 413, { error: "Arquivo acima do limite permitido ou corpo inválido.", code: "request_too_large" });
+        } catch (error) {
+          const tooLarge = error?.message === "request_too_large";
+          return sendJson(response, tooLarge ? 413 : 400, {
+            error: tooLarge ? "Arquivo acima do limite permitido." : "Corpo da solicitação inválido.",
+            code: tooLarge ? "request_too_large" : "invalid_body",
+          });
         }
         return handleSendMedia(scoped.connectionId, body, response);
       }
