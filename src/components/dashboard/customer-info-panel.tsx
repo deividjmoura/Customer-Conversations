@@ -18,7 +18,6 @@ import { Button, IconButton } from "@/components/ui/button";
 import {
   AtIcon,
   CopyIcon,
-  InfoIcon,
   PhoneIcon,
   TagIcon,
   UsersIcon,
