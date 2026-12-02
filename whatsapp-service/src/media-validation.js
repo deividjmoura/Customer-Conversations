@@ -19,6 +19,7 @@ export const ALLOWED_MEDIA_TYPES = Object.freeze({
   "audio/mpeg": { extension: "mp3", kind: "audio" },
   "audio/mp4": { extension: "m4a", kind: "audio" },
   "audio/aac": { extension: "aac", kind: "audio" },
+  "audio/webm": { extension: "webm", kind: "audio" },
 });
 
 const starts = (buffer, bytes) =>
@@ -54,6 +55,7 @@ function hasValidSignature(buffer, mimeType) {
     case "audio/mpeg": return buffer.subarray(0, 3).toString("ascii") === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
     case "audio/mp4":
       return buffer.subarray(4, 8).toString("ascii") === "ftyp";
+    case "audio/webm": return starts(buffer, [0x1a, 0x45, 0xdf, 0xa3]);
     case "audio/aac":
       return buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0;
     default: return false;
