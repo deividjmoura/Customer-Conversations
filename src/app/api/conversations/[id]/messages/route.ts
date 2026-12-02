@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { getSiteUrl } from "@/lib/supabase/config";
 import { getConversationMessages } from "@/lib/data/conversations";
 
 export const dynamic = "force-dynamic";
@@ -58,7 +57,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const expectedOrigin = new URL(getSiteUrl()).origin;
+  // Validate against the host that actually received this request. A stale
+  // deployment URL must not disable same-origin sends after a domain change.
+  const expectedOrigin = request.nextUrl.origin;
   const requestOrigin = request.headers.get("origin");
   const referer = request.headers.get("referer");
   let suppliedOrigin: string | null = requestOrigin;

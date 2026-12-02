@@ -16,11 +16,11 @@ const { getMessagesMock, createClientMock, supabaseMock } = vi.hoisted(() => {
 
 vi.mock("@/lib/data/conversations", () => ({ getConversationMessages: getMessagesMock }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
-vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://customer-conversations.vercel.app" }));
+vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://legacy.example.com" }));
 
 import { GET, POST } from "./route";
 
-const SITE = "https://customer-conversations.vercel.app";
+const SITE = "https://app.example.com";
 
 function call(query: string, id = "conversation-1") {
   return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`), {
@@ -148,7 +148,7 @@ describe("POST /api/conversations/[id]/messages", () => {
     expect(createClientMock).not.toHaveBeenCalled();
   });
 
-  it("sends to the customer phone and connection loaded from the authorized conversation", async () => {
+  it("allows same-origin sends on the active host even when the configured legacy URL is stale", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ accepted: true, messageId: "outbound-1" }), { status: 200 }),
     );
