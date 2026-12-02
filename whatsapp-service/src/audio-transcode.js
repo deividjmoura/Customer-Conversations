@@ -29,7 +29,6 @@ export function transcodeWebmToOgg(buffer, { spawnProcess = spawn, timeoutMs = 3
 
     const chunks = [];
     let total = 0;
-    let stderr = "";
     let settled = false;
     const finish = (error, output) => {
       if (settled) return;
@@ -53,7 +52,6 @@ export function transcodeWebmToOgg(buffer, { spawnProcess = spawn, timeoutMs = 3
       chunks.push(Buffer.from(chunk));
     });
     child.stderr.on("data", (chunk) => {
-      if (stderr.length < 2048) stderr += chunk.toString("utf8").slice(0, 2048 - stderr.length);
     });
     child.on("error", () => finish(new Error("audio_transcoder_unavailable")));
     child.on("close", (code) => {
