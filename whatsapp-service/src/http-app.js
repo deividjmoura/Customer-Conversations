@@ -17,11 +17,11 @@ function sendJson(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 4096) {
   let body = "";
   for await (const chunk of request) {
     body += chunk;
-    if (body.length > 4096) throw new Error("request_too_large");
+    if (Buffer.byteLength(body, "utf8") > maxBytes) throw new Error("request_too_large");
   }
   return body ? JSON.parse(body) : {};
 }
@@ -154,6 +154,26 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  async function handleSendMedia(connectionId, body, response) {
+    if (requireEnabled(response)) return;
+    try {
+      const result = await runtime.sendMedia(connectionId, body?.phone, {
+        base64: body?.base64,
+        mimeType: body?.mimeType,
+        filename: body?.filename,
+        caption: body?.caption,
+        ptt: body?.ptt === true,
+      });
+      return sendJson(response, 200, {
+        accepted: true,
+        messageId: result.messageId,
+        mediaStored: result.mediaStored === true,
+      });
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "send-media" });
+    }
+  }
+
   async function handleSendLegacy(request, response) {
     if (requireEnabled(response)) return;
     let body = {};
@@ -214,6 +234,15 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         }
         return handleSend(scoped.connectionId, body, response);
       }
+      if (scoped.action === "send-media" && request.method === "POST") {
+        let body = {};
+        try {
+          body = await readJson(request, 36 * 1024 * 1024);
+        } catch {
+          return sendJson(response, 413, { error: "Arquivo acima do limite permitido ou corpo inválido.", code: "request_too_large" });
+        }
+        return handleSendMedia(scoped.connectionId, body, response);
+      }
       return sendJson(response, 405, { error: "method_not_allowed", code: "method_not_allowed" });
     }
 
@@ -240,7 +269,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
 export function createWhatsAppServer({ config, runtime, logger }) {
   const server = createServer(createWhatsAppApp({ config, runtime, logger }));
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 120_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
   return server;
