@@ -16,6 +16,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
+import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import { Button } from "@/components/ui/button";
 import { Field, Select, TextInput } from "@/components/ui/inputs";
@@ -43,17 +44,6 @@ interface PageState {
 }
 
 const PAGE_SIZE = 50;
-
-function mergeMessages(current: Message[], incoming: Message[]): Message[] {
-  const byId = new Map<string, Message>();
-  for (const message of current) byId.set(message.id, message);
-  for (const message of incoming) byId.set(message.id, message);
-  return [...byId.values()].sort((a, b) => {
-    const delta = Date.parse(a.sent_at) - Date.parse(b.sent_at);
-    if (delta !== 0) return delta;
-    return a.id.localeCompare(b.id);
-  });
-}
 
 export function DashboardShell({ data, initialConversationId }: DashboardShellProps) {
   const router = useRouter();
@@ -178,7 +168,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         const incoming = body.messages ?? [];
         setMessagesCache((previous) => ({
           ...previous,
-          [id]: older ? mergeMessages(previous[id] ?? [], incoming) : mergeMessages([], incoming),
+          [id]: mergeConversationMessages(previous[id] ?? [], incoming),
         }));
         setPageState((previous) => ({
           ...previous,
@@ -230,7 +220,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       const unsubscribe = subscribeConversationRealtime(supabase, id, (message) => {
         setMessagesCache((previous) => ({
           ...previous,
-          [id]: mergeMessages(previous[id] ?? [], [message]),
+          [id]: mergeConversationMessages(previous[id] ?? [], [message]),
         }));
         if (message.direction === "inbound") void markRead(id);
         scheduleRefresh();
