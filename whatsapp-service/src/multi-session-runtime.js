@@ -371,6 +371,38 @@ export function createMultiSessionRuntime({
     }
   }
 
+  async function sendText(body) {
+    const connectionId = body?.connectionId;
+    const phone = normalizePairingPhone(body?.phone);
+    const text = typeof body?.text === "string" ? body.text.replace(/\u0000/g, "").trim() : "";
+    if (!isSafeConnectionId(connectionId) || !/^\d{10,15}$/.test(phone) || !text || text.length > 4096) {
+      return { status: 400, body: { error: "Informe uma conexão, destinatário e mensagem válidos." } };
+    }
+
+    const session = getSession(connectionId);
+    if (!session || !session.socket?.user || !session.identityVerified) {
+      return { status: 409, body: { error: "A conta WhatsApp selecionada não está conectada e verificada." } };
+    }
+
+    try {
+      const result = await promiseWithTimeout(
+        session.socket.sendMessage(`${phone}@s.whatsapp.net`, { text }),
+        30_000,
+      );
+      const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
+      if (!messageId) {
+        return { status: 502, body: { error: "O WhatsApp não confirmou o identificador da mensagem enviada." } };
+      }
+      return { status: 200, body: { accepted: true, messageId } };
+    } catch {
+      console.warn("WhatsApp outbound message request failed or timed out.", { connectionId });
+      return {
+        status: 502,
+        body: { error: "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente." },
+      };
+    }
+  }
+
   async function handleRequest(request, response) {
     const path = new URL(request.url || "/", "http://localhost").pathname;
     if (request.method === "GET" && path === "/health") {
@@ -405,6 +437,11 @@ export function createMultiSessionRuntime({
 
     if (request.method === "POST" && path === "/pairing") {
       const result = await requestPairingCode(body || {});
+      return sendJson(response, result.status, result.body);
+    }
+
+    if (request.method === "POST" && path === "/send") {
+      const result = await sendText(body || {});
       return sendJson(response, result.status, result.body);
     }
 
