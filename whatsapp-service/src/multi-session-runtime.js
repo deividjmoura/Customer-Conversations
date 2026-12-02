@@ -1241,6 +1241,33 @@ export class MultiSessionRuntime {
     return { connectionId: session.connectionId, ...outcome };
   }
 
+  /**
+   * Busca a foto pública do perfil pelo socket da conexão proprietária.
+   * Nunca tenta outra sessão como fallback: isso evita cruzar identidades
+   * quando a organização possui vários números conectados.
+   */
+  async profilePicture(connectionId, phone) {
+    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+    if (!/^[1-9]\d{9,14}$/.test(normalizedPhone)) {
+      throw new PairingError("invalid_phone", "Telefone inválido para consulta de foto.", 400);
+    }
+    const session = this.getSession(connectionId);
+    const socket = session.socket;
+    if (!socket?.user) {
+      return { url: null, reason: "session_unavailable" };
+    }
+    try {
+      const url = await promiseWithTimeout(
+        socket.profilePictureUrl(`${normalizedPhone}@s.whatsapp.net`, "image"),
+        5_000,
+      );
+      return { url: typeof url === "string" && url.startsWith("https://") ? url : null };
+    } catch {
+      // Foto ausente, privacidade, timeout e desconexão são fallback normal.
+      return { url: null, reason: "unavailable" };
+    }
+  }
+
   getSession(connectionId) {
     if (!isConnectionId(connectionId)) {
       throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
