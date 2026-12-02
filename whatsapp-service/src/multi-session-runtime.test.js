@@ -101,20 +101,22 @@ async function createRuntime({
 } = {}) {
   const authDir = await mkdtemp(join(tmpdir(), "wa-runtime-"));
   const sockets = [];
+  const socketOptions = [];
   const supabase = createFakeSupabase({ connections, phones });
   const runtime = new MultiSessionRuntime({
     config: { authDir, connectionId, multiSession, enabled: true },
     supabase,
     logger: silentLogger,
     resolveVersion: async () => null,
-    makeSocket: () => {
+    makeSocket: (options) => {
       const socket = createFakeSocket();
       sockets.push(socket);
+      socketOptions.push(options);
       return socket;
     },
     downloadMedia,
   });
-  return { runtime, authDir, sockets, supabase };
+  return { runtime, authDir, sockets, socketOptions, supabase };
 }
 
 async function waitFor(predicate, timeoutMs = 2_000) {
@@ -130,6 +132,36 @@ async function writeCreds(authDir, { registered }) {
   await mkdir(authDir, { recursive: true });
   await writeFile(join(authDir, "creds.json"), JSON.stringify({ registered }), "utf8");
 }
+
+test("usa cache em memória para chaves Signal sem remover o store persistente", async () => {
+  const { runtime, authDir, socketOptions, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+
+  const pairing = runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  await sockets[0].emit("connection.update", { connection: "connecting" });
+  await pairing;
+
+  const auth = socketOptions[0]?.auth;
+  assert.ok(auth?.creds, "as credenciais continuam sendo fornecidas ao socket");
+  assert.equal(typeof auth?.keys?.get, "function");
+  assert.equal(typeof auth?.keys?.set, "function");
+
+  const key = new Uint8Array([1, 2, 3, 4]);
+  await auth.keys.set({ session: { "cache-test": key } });
+  const loaded = await auth.keys.get("session", ["cache-test"]);
+  assert.deepEqual(Array.from(loaded["cache-test"]), [1, 2, 3, 4]);
+
+  // O diretório da sessão permanece isolado e o socket usa o auth state
+  // daquela conexão, sem alterar a sessão principal.
+  assert.equal(
+    (await stat(join(authDir, "connections", SECOND_ID))).isDirectory(),
+    true,
+  );
+  assert.equal(runtime.sessions.has(LEGACY_ID), false);
+});
 
 test("não restaura sessão secundária sem credenciais válidas", async () => {
   const { runtime, authDir, sockets } = await createRuntime({
