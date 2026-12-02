@@ -12,7 +12,7 @@ const base = {
 test("usa o nome comercial verificado quando pushName não está disponível", () => {
   const event = normalizeBaileysMessage({
     ...base,
-    pushName: "",
+    pushName: "   ",
     verifiedBizName: "Empresa Verificada",
   });
   assert.equal(event.customer_name, "Empresa Verificada");
