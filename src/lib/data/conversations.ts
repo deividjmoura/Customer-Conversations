@@ -135,14 +135,14 @@ export async function getConversationMessages(
 
   // Auditoria e leitura são independentes: executá-las em paralelo evita
   // pagar duas viagens sequenciais ao banco em cada abertura/atualização.
-  const auditPromise = supabase
+  const auditPromise = Promise.resolve(supabase
     .rpc("record_admin_access", {
       p_conversation_id: conversationId,
       p_action: "view",
     })
     .then(({ error: auditError }) => {
       if (auditError) console.warn("Conversation access audit failed.");
-    })
+    }))
     .catch(() => {
       console.warn("Conversation access audit failed.");
     });
