@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { cn, getInitials } from "@/lib/utils";
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   LayoutGridIcon,
   LogoutIcon,
   MessageSquareIcon,
@@ -14,54 +13,94 @@ import {
 } from "@/components/ui/icons";
 import { TooltipHint } from "@/components/ui/tooltip";
 
-interface SidebarItemProps {
+/**
+ * Navegação lateral com dois modos:
+ *  - "rail": dock de ícones (desktop). Sem texto — rótulo vive em aria-label e
+ *    na tooltip (hover/foco). Efeito de magnificação progressiva no hover,
+ *    inspirado na Dock do iOS: o item sob o cursor cresce mais, os vizinhos
+ *    decrescem suavemente pela distância (gaussiana). Desligado para
+ *    prefers-reduced-motion e ponteiros grosseiros.
+ *  - "drawer": gaveta mobile com rótulos visíveis (não há hover em toque;
+ *    esconder o texto ali degradaria acessibilidade).
+ */
+
+interface NavEntry {
   icon: React.ReactNode;
   label: string;
   active?: boolean;
-  collapsed?: boolean;
   badge?: number;
   onClick?: () => void;
   href?: string;
 }
 
-const ITEM_CLASSES =
-  "group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors duration-150";
+const RAIL_ITEM_CLASSES =
+  "group relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color,transform,box-shadow] duration-200 ease-emphasized will-change-[transform]";
 
-function SidebarItem({ icon, label, active, collapsed, badge, onClick, href }: SidebarItemProps) {
+/** Amplitude e alcance da magnificação (discreto, nunca acima de ~1.28×). */
+const MAGNIFY_AMPLITUDE = 0.28;
+const MAGNIFY_REACH_PX = 88;
+const MAGNIFY_SIGMA = MAGNIFY_REACH_PX / 2.2;
+
+function magnify(distancePx: number): number {
+  if (!Number.isFinite(distancePx) || distancePx >= MAGNIFY_REACH_PX) return 1;
+  const falloff = Math.exp(-(distancePx * distancePx) / (2 * MAGNIFY_SIGMA * MAGNIFY_SIGMA));
+  return 1 + MAGNIFY_AMPLITUDE * falloff;
+}
+
+function DockIcon({
+  entry,
+  scale,
+  withTooltip,
+  className,
+}: {
+  entry: NavEntry;
+  scale: number;
+  withTooltip: boolean;
+  className?: string;
+}) {
+  const active = Boolean(entry.active);
+  const icon = (
+    <span
+      className="[&_svg]:h-[19px] [&_svg]:w-[19px]"
+      aria-hidden={withTooltip ? undefined : true}
+    >
+      {entry.icon}
+    </span>
+  );
+  const badge =
+    typeof entry.badge === "number" && entry.badge > 0 ? (
+      <span
+        className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-danger ring-2 ring-sidebar"
+        aria-label={`${entry.badge} alertas`}
+      />
+    ) : null;
+
   const inner = (
     <>
-      {active && (
-        <span className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-accent-ring" aria-hidden />
-      )}
-      <span className="[&_svg]:h-[18px] [&_svg]:w-[18px]">{icon}</span>
-      {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{label}</span>}
-      {!collapsed && typeof badge === "number" && badge > 0 && (
-        <span className="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-semibold text-white">
-          {badge}
-        </span>
-      )}
-      {collapsed && badge ? (
-        <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-danger" aria-hidden />
-      ) : null}
+      {icon}
+      {badge}
     </>
   );
 
   const classes = cn(
-    ITEM_CLASSES,
-    collapsed && "justify-center px-0",
+    RAIL_ITEM_CLASSES,
+    className,
     active
-      ? "bg-white/[0.08] text-white"
-      : "text-sidebar-muted hover:bg-white/[0.05] hover:text-white",
+      ? "bg-accent text-white shadow-card"
+      : "text-sidebar-muted hover:bg-white/[0.06] hover:text-white",
   );
 
-  if (href) {
+  if (entry.href) {
     return (
       <Link
-        href={href}
+        href={entry.href}
+        aria-label={entry.label}
         aria-current={active ? "page" : undefined}
-        aria-label={collapsed ? label : undefined}
-        title={collapsed ? label : undefined}
-        className={classes}
+        className={cn(
+          classes,
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+        )}
+        style={{ transform: `scale(${scale})` }}
       >
         {inner}
       </Link>
@@ -71,23 +110,138 @@ function SidebarItem({ icon, label, active, collapsed, badge, onClick, href }: S
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={entry.onClick}
+      aria-label={entry.label}
       aria-current={active ? "page" : undefined}
-      aria-label={collapsed ? label : undefined}
-      title={collapsed ? label : undefined}
-      className={classes}
+      className={cn(
+        classes,
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+      )}
+      style={{ transform: `scale(${scale})` }}
     >
       {inner}
     </button>
   );
 }
 
+function DockEntry({
+  entry,
+  scale,
+  withTooltip,
+}: {
+  entry: NavEntry;
+  scale: number;
+  withTooltip: boolean;
+}) {
+  const active = Boolean(entry.active);
+  const badge =
+    typeof entry.badge === "number" && entry.badge > 0 ? (
+      entry.badge > 99 ? "99+" : String(entry.badge)
+    ) : null;
+
+  if (!withTooltip) {
+    const rowClasses = cn(
+      "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors duration-150",
+      active
+        ? "bg-accent text-white shadow-card"
+        : "text-sidebar-ink/90 hover:bg-white/[0.05] hover:text-white",
+    );
+    const inner = (
+      <>
+        <span className="[&_svg]:h-[18px] [&_svg]:w-[18px]" aria-hidden>
+          {entry.icon}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+        {badge && (
+          <span className="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            {badge}
+          </span>
+        )}
+      </>
+    );
+    if (entry.href) {
+      return (
+        <Link href={entry.href} aria-current={active ? "page" : undefined} className={rowClasses}>
+          {inner}
+        </Link>
+      );
+    }
+    return (
+      <button type="button" onClick={entry.onClick} aria-current={active ? "page" : undefined} className={rowClasses}>
+        {inner}
+      </button>
+    );
+  }
+
+  return (
+    <TooltipHint label={entry.label} side="right">
+      <DockIcon entry={entry} scale={scale} withTooltip />
+    </TooltipHint>
+  );
+}
+
+function useDockMagnification(variant: "rail" | "drawer", count: number) {
+  const itemRefs = useRef<(HTMLElement | null)[]>([]);
+  const frameRef = useRef<number | null>(null);
+  const [scales, setScales] = useState<number[]>([]);
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    if (variant !== "rail") return;
+    const finePointer = window.matchMedia("(pointer: fine)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setEnabled(finePointer.matches && !reducedMotion.matches);
+    update();
+    finePointer.addEventListener("change", update);
+    reducedMotion.addEventListener("change", update);
+    return () => {
+      finePointer.removeEventListener("change", update);
+      reducedMotion.removeEventListener("change", update);
+    };
+  }, [variant]);
+
+  useEffect(() => {
+    return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    };
+  }, []);
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
+    if (!enabled || frameRef.current !== null) return;
+    const cursorY = event.clientY;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      const next: number[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const rect = itemRefs.current[index]?.getBoundingClientRect();
+        const distance = rect ? Math.abs(rect.top + rect.height / 2 - cursorY) : Infinity;
+        next.push(magnify(distance));
+      }
+      setScales(next);
+    });
+  };
+
+  const handlePointerLeave = () => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+    setScales([]);
+  };
+
+  const setItemRef = (index: number) => (node: HTMLElement | null) => {
+    itemRefs.current[index] = node;
+  };
+
+  return { handlePointerMove, handlePointerLeave, setItemRef, scaleAt: (index: number) => scales[index] ?? 1 };
+}
+
 interface AppSidebarProps {
   mode: "supabase" | "demo";
   isAdmin: boolean;
   userEmail: string | null;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
+  /** "rail": dock de ícones (desktop). "drawer": gaveta mobile com rótulos. */
+  variant?: "rail" | "drawer";
   onOpenConnections: () => void;
   onOpenTags: () => void;
   onOpenQuickReplies: () => void;
@@ -100,8 +254,7 @@ export function AppSidebar({
   mode,
   isAdmin,
   userEmail,
-  collapsed,
-  onToggleCollapse,
+  variant = "rail",
   onOpenConnections,
   onOpenTags,
   onOpenQuickReplies,
@@ -109,22 +262,41 @@ export function AppSidebar({
   connectionAlerts,
   className,
 }: AppSidebarProps) {
+  const rail = variant === "rail";
+
+  const entries: NavEntry[] = [
+    { icon: <LayoutGridIcon />, label: "Quadro", active: true, href: "/dashboard" },
+    ...(mode === "supabase" && isAdmin
+      ? [{ icon: <UnplugIcon />, label: "Conexões", badge: connectionAlerts, onClick: onOpenConnections }]
+      : []),
+    ...(mode === "supabase" ? [{ icon: <TagIcon />, label: "Etiquetas", onClick: onOpenTags }] : []),
+    ...(mode === "supabase"
+      ? [{ icon: <SparklesIcon />, label: "Respostas rápidas", onClick: onOpenQuickReplies }]
+      : []),
+  ];
+
+  const dock = useDockMagnification(variant, entries.length);
+
   return (
     <aside
       className={cn(
         "flex h-full shrink-0 flex-col bg-sidebar text-sidebar-ink",
-        collapsed ? "w-[4.5rem]" : "w-[15.5rem]",
-        "transition-[width] duration-200 ease-emphasized",
+        rail ? "w-[4.25rem] items-center" : "w-[15.5rem]",
         className,
       )}
       aria-label="Navegação principal"
     >
       {/* Marca */}
-      <div className={cn("flex items-center gap-2.5 px-3 pb-4 pt-5", collapsed && "justify-center px-0")}>
+      <div
+        className={cn(
+          "flex items-center gap-2.5 pb-4 pt-5",
+          rail ? "justify-center px-0" : "px-3",
+        )}
+      >
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-card">
           <MessageSquareIcon className="h-4.5 w-4.5" />
         </span>
-        {!collapsed && (
+        {!rail && (
           <div className="min-w-0">
             <p className="truncate text-[13px] font-semibold tracking-tight text-white">Customer</p>
             <p className="truncate text-[11px] text-sidebar-muted">Conversations</p>
@@ -132,49 +304,29 @@ export function AppSidebar({
         )}
       </div>
 
-      {!collapsed && (
-        <p className="px-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-sidebar-muted/80">
-          Operação
-        </p>
-      )}
-
-      <nav className={cn("space-y-0.5 px-2.5", collapsed && "px-2")} aria-label="Áreas de trabalho">
-        <SidebarItem
-          icon={<LayoutGridIcon />}
-          label="Quadro"
-          active
-          collapsed={collapsed}
-          href="/dashboard"
-        />
-        {mode === "supabase" && isAdmin && (
-          <SidebarItem
-            icon={<UnplugIcon />}
-            label="Conexões"
-            collapsed={collapsed}
-            badge={connectionAlerts}
-            onClick={onOpenConnections}
-          />
-        )}
-        {mode === "supabase" && (
-          <SidebarItem
-            icon={<TagIcon />}
-            label="Etiquetas"
-            collapsed={collapsed}
-            onClick={onOpenTags}
-          />
-        )}
-        {mode === "supabase" && (
-          <SidebarItem
-            icon={<SparklesIcon />}
-            label="Respostas rápidas"
-            collapsed={collapsed}
-            onClick={onOpenQuickReplies}
-          />
-        )}
+      <nav
+        aria-label="Áreas de trabalho"
+        className={cn("flex flex-col", rail ? "items-center gap-1.5 pt-1" : "gap-0.5 px-2.5")}
+        onPointerMove={rail ? dock.handlePointerMove : undefined}
+        onPointerLeave={rail ? dock.handlePointerLeave : undefined}
+      >
+        {entries.map((entry, index) => (
+          <span
+            key={entry.label}
+            ref={rail ? dock.setItemRef(index) : undefined}
+            className={cn(rail && "flex rounded-xl")}
+          >
+            <DockEntry
+              entry={entry}
+              scale={dock.scaleAt(index)}
+              withTooltip={rail}
+            />
+          </span>
+        ))}
       </nav>
 
-      <div className="mt-auto space-y-3 px-2.5 pb-4 pt-6">
-        {!collapsed && (
+      <div className={cn("mt-auto flex flex-col", rail ? "items-center gap-2 pb-4 pt-6" : "gap-3 px-2.5 pb-4 pt-6")}>
+        {!rail && (
           <div className="rounded-xl border border-sidebar-line/70 bg-sidebar-raised/60 p-2.5">
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-sidebar-muted">
               {mode === "demo" ? "Demonstração" : "Sessão"}
@@ -185,11 +337,22 @@ export function AppSidebar({
           </div>
         )}
 
-        <div className={cn("flex items-center gap-2", collapsed && "flex-col")}>
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">
+        <div className={cn("flex items-center", rail ? "flex-col gap-2" : "w-full gap-2")}>
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white"
+            title={
+              rail
+                ? mode === "demo"
+                  ? "Demonstração — dados fictícios"
+                  : isAdmin
+                    ? "Administrador"
+                    : "Membro"
+                : undefined
+            }
+          >
             {getInitials(userEmail?.split("@")[0] ?? "CC")}
           </span>
-          {!collapsed && (
+          {!rail && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-[12px] font-medium text-white">
                 {userEmail?.split("@")[0] ?? "Conta"}
@@ -199,37 +362,17 @@ export function AppSidebar({
               </p>
             </div>
           )}
-          <TooltipHint label="Sair da conta">
+          <TooltipHint label="Sair da conta" side={rail ? "right" : "top"}>
             <button
               type="button"
               onClick={onLogout}
               aria-label="Sair da conta"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
             >
               <LogoutIcon className="h-4 w-4" />
             </button>
           </TooltipHint>
         </div>
-
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
-          aria-expanded={!collapsed}
-          className={cn(
-            "hidden w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] font-medium text-sidebar-muted transition-colors hover:bg-white/5 hover:text-white lg:flex",
-            collapsed && "justify-center",
-          )}
-        >
-          {collapsed ? (
-            <ChevronRightIcon className="h-4 w-4" />
-          ) : (
-            <>
-              <ChevronLeftIcon className="h-4 w-4" />
-              Recolher
-            </>
-          )}
-        </button>
       </div>
     </aside>
   );

@@ -38,13 +38,19 @@ describe("DashboardShell", () => {
     // Sem envio no modo demonstração: motivo explícito no botão desabilitado.
     expect(html).toContain("O envio fica disponível quando uma conta WhatsApp estiver conectada");
     expect(html).toContain("respostas rápidas");
+    // O menu de três pontinhos saiu do cabeçalho da conversa: copiar telefone
+    // vive no painel de informações do cliente (ícone ao lado).
+    expect(html).not.toContain("Ações da conversa");
+    expect(html).not.toContain("Copiar telefone");
   });
 
   it("não renderiza controles administrativos no modo demonstração", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
+    // A ação de conectar saiu do cabeçalho e vive dentro da página Conexões.
     expect(html).not.toContain("Conectar");
     expect(html).not.toContain("Etiquetas");
-    expect(html).toContain("Dados fictícios");
+    // O dock de ícones rotula o modo demonstração no avatar da navegação.
+    expect(html).toContain("Demonstração — dados fictícios");
   });
 
   it("mostra o estado vazio quando nenhuma conversa está selecionada", () => {

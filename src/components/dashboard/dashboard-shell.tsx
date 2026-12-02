@@ -75,7 +75,6 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [error, setError] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Diálogos.
@@ -440,13 +439,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-canvas">
-      {/* Navegação fixa (desktop) */}
-      <AppSidebar
-        {...sidebarProps}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
-        className="hidden lg:flex"
-      />
+      {/* Navegação fixa (desktop): dock de ícones */}
+      <AppSidebar {...sidebarProps} variant="rail" className="hidden lg:flex" />
 
       {/* Navegação móvel */}
       {mobileNavOpen && (
@@ -457,12 +451,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             aria-hidden
           />
           <div className="relative flex h-full animate-slide-in-left">
-            <AppSidebar
-              {...sidebarProps}
-              collapsed={false}
-              onToggleCollapse={() => undefined}
-              className="w-[16rem] shadow-drawer"
-            />
+            <AppSidebar {...sidebarProps} variant="drawer" className="w-[16rem] shadow-drawer" />
           </div>
         </div>
       )}
@@ -475,12 +464,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           sellers={data.sellers}
           connectionPhones={connectionPhones}
           tags={tags}
-          isAdmin={data.isAdmin}
-          mode={data.mode}
-          connectionAlerts={connectionAlerts}
           onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenPairing={() => openPairing()}
-          onOpenConnections={() => setConnectionsOpen(true)}
           onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         />
 
@@ -582,6 +566,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         onPair={(connection) => {
           setConnectionsOpen(false);
           openPairing(connection);
+        }}
+        onNewConnection={() => {
+          setConnectionsOpen(false);
+          openPairing();
         }}
         onChanged={() => router.refresh()}
       />

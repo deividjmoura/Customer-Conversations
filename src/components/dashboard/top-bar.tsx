@@ -12,9 +12,7 @@ import {
   CheckIcon,
   FilterIcon,
   MenuIcon,
-  PlusIcon,
   SearchIcon,
-  UnplugIcon,
   XIcon,
 } from "@/components/ui/icons";
 import { TagChip } from "./tag-chips";
@@ -27,12 +25,7 @@ interface TopBarProps {
   /** Telefones das conexões com conversas (filtro multi-conta da produção). */
   connectionPhones: string[];
   tags: ConversationTag[];
-  isAdmin: boolean;
-  mode: "supabase" | "demo";
-  connectionAlerts: number;
   onOpenMobileNav: () => void;
-  onOpenPairing: () => void;
-  onOpenConnections: () => void;
   onClearFilters: () => void;
 }
 
@@ -57,12 +50,7 @@ export function TopBar({
   sellers,
   connectionPhones,
   tags,
-  isAdmin,
-  mode,
-  connectionAlerts,
   onOpenMobileNav,
-  onOpenPairing,
-  onOpenConnections,
   onClearFilters,
 }: TopBarProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -268,24 +256,6 @@ export function TopBar({
             </div>
           )}
         </div>
-
-        {mode === "supabase" && isAdmin && (
-          <>
-            <Button variant="secondary" size="sm" onClick={onOpenConnections} className="hidden h-9 sm:inline-flex">
-              <UnplugIcon className="h-4 w-4" />
-              <span className="hidden xl:inline">Conexões</span>
-              {connectionAlerts > 0 && (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">
-                  {connectionAlerts}
-                </span>
-              )}
-            </Button>
-            <Button size="sm" onClick={onOpenPairing} className="h-9">
-              <PlusIcon className="h-4 w-4" />
-              <span className="hidden sm:inline">Conectar</span>
-            </Button>
-          </>
-        )}
       </div>
 
       {/* Busca (mobile) */}
