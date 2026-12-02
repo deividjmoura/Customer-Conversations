@@ -100,23 +100,29 @@ export async function POST(
     return NextResponse.json({ error: "A mensagem deve conter entre 1 e 4096 caracteres." }, { status: 400 });
   }
 
-  const { data: conversation, error: conversationError } = await supabase
-    .from("conversations")
-    .select("id, customer_id, whatsapp_connection_id")
-    .eq("id", id)
-    .maybeSingle();
-  if (conversationError || !conversation) {
-    return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+  // Autorização de envio com escopo de organização (A2): o RPC valida, sob a
+  // org do usuário, que a conversa, o cliente e a conexão pertencem à mesma
+  // organização e libera apenas o connection_id e o telefone validados. Isso
+  // impede envio cross-tenant mesmo com UUID de outra organização.
+  const { data: sendScope, error: sendScopeError } = await supabase.rpc(
+    "send_outbound_message",
+    { p_conversation_id: id },
+  );
+  if (sendScopeError) {
+    const message = sendScopeError.message ?? "";
+    if (message.includes("conversation_not_found")) {
+      return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+    }
+    if (message.includes("customer_not_found")) {
+      return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
+    }
+    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
-
-  const { data: customer, error: customerError } = await supabase
-    .from("customers")
-    .select("phone_number")
-    .eq("id", conversation.customer_id)
-    .maybeSingle();
-  if (customerError || !customer || !/^\+[1-9]\d{9,14}$/.test(customer.phone_number)) {
-    return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
+  if (!sendScope || typeof sendScope.connection_id !== "string" || typeof sendScope.phone !== "string") {
+    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
+  const connectionId = sendScope.connection_id;
+  const phone = sendScope.phone;
 
   const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
   const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
@@ -147,8 +153,8 @@ export async function POST(
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        connectionId: conversation.whatsapp_connection_id,
-        phone: customer.phone_number,
+        connectionId,
+        phone,
         text,
       }),
       cache: "no-store",

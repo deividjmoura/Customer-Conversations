@@ -246,6 +246,20 @@ async function main() {
     await ac.end();
   }
 
+  // ===== A2: RPC de envio com escopo (send_outbound_message) =====
+  c = await authedClient(F.uidA);
+  {
+    const own = await c.query("select * from send_outbound_message($1)", [F.convA]);
+    const row = own.rows[0]?.send_outbound_message;
+    check("A: send_outbound_message libera conversa própria", row && row.connection_id === F.connA && typeof row.phone === "string", `connection_id=${row?.connection_id}`);
+    await expectError(
+      c.query("select * from send_outbound_message($1)", [F.convB]),
+      "A: send_outbound_message rejeita conversa de outro tenant",
+      "22023",
+    );
+  }
+  await c.end();
+
   // ===== current_org_id helper =====
   c = await authedClient(F.uidA);
   {

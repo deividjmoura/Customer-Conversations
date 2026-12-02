@@ -21,6 +21,10 @@ the `service_role` (privileged RPCs):
   `update_conversation_workflow`, `create_customer_note`, `delete_customer_note`,
   `update_customer_note` and `list_customer_notes` all fail closed when called
   against another tenant's conversation/note.
+- **A2 scoped send authorization** (`send_outbound_message`, migration 0028):
+  releases the validated `connection_id`/`phone` for a tenant's own
+  conversation and rejects another tenant's conversation with
+  `conversation_not_found`, preventing cross-tenant sends.
 - **Privileged Baileys RPCs** (`ingest_baileys_message_v2`,
   `set_baileys_connection_status`, `get_baileys_connection_identity`,
   `list_baileys_connections`) work for `service_role` and reject the
@@ -65,8 +69,8 @@ your local PostgreSQL uses different values.
 ## Result (2026-12-02)
 
 - PostgreSQL 19.0.0-beta.20 (embedded, local, disposable)
-- Migrations applied: 0001–0027 (all 27), plus auth/storage stubs
-- Audit: **35 passed, 0 failed**
+- Migrations applied: 0001–0028 (all 28), plus auth/storage stubs
+- Audit: **37 passed, 0 failed**
 
 No cross-tenant isolation failure was found. The audit confirmed that RLS
 policies, `SECURITY DEFINER`/`SECURITY INVOKER` choices, `search_path` settings,

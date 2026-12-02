@@ -140,7 +140,18 @@ describe("POST /api/conversations/[id]/messages", () => {
       }
       throw new Error(`Unexpected table: ${table}`);
     });
-    supabaseMock.rpc.mockResolvedValue({ error: null });
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_message") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            phone: "+5547996162733",
+          },
+        });
+      }
+      return Promise.resolve({ error: null });
+    });
     createClientMock.mockResolvedValue(supabaseMock);
   });
 
@@ -239,6 +250,15 @@ describe("POST /api/conversations/[id]/messages", () => {
     supabaseMock.rpc.mockImplementation((fn: string) => {
       if (fn === "record_admin_access") {
         return new Promise(() => {});
+      }
+      if (fn === "send_outbound_message") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            phone: "+5547996162733",
+          },
+        });
       }
       return Promise.resolve({ error: null });
     });
