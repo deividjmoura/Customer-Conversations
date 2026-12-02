@@ -15,13 +15,15 @@ import { TooltipHint } from "@/components/ui/tooltip";
 
 /**
  * Navegação lateral com dois modos:
- *  - "rail": dock de ícones (desktop). Sem texto — rótulo vive em aria-label e
- *    na tooltip (hover/foco). Efeito de magnificação progressiva no hover,
- *    inspirado na Dock do iOS: o item sob o cursor cresce mais, os vizinhos
+ *  - "rail": dock flutuante de ícones (desktop). Sem contêiner, sem painel e
+ *    sem coluna colorida — o aside é transparente e os ícones ficam isolados
+ *    sobre o canvas. Efeito de magnificação progressiva no hover, inspirado
+ *    na Dock do iOS/macOS: o item sob o cursor cresce mais e os vizinhos
  *    decrescem suavemente pela distância (gaussiana). Desligado para
- *    prefers-reduced-motion e ponteiros grosseiros.
- *  - "drawer": gaveta mobile com rótulos visíveis (não há hover em toque;
- *    esconder o texto ali degradaria acessibilidade).
+ *    prefers-reduced-motion e ponteiros grosseiros. Item ativo por indicador
+ *    discreto (ícone em accent + ponto abaixo), nunca quadrado preenchido.
+ *  - "drawer": gaveta mobile com rótulos visíveis (overlay de diálogo; toque
+ *    não tem hover, então esconder o texto ali degradaria acessibilidade).
  */
 
 interface NavEntry {
@@ -36,9 +38,9 @@ interface NavEntry {
 const RAIL_ITEM_CLASSES =
   "group relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color,transform,box-shadow] duration-200 ease-emphasized will-change-[transform]";
 
-/** Amplitude e alcance da magnificação (discreto, nunca acima de ~1.28×). */
-const MAGNIFY_AMPLITUDE = 0.28;
-const MAGNIFY_REACH_PX = 88;
+/** Amplitude e alcance da magnificação (natural, sem exagero). */
+const MAGNIFY_AMPLITUDE = 0.32;
+const MAGNIFY_REACH_PX = 96;
 const MAGNIFY_SIGMA = MAGNIFY_REACH_PX / 2.2;
 
 function magnify(distancePx: number): number {
@@ -70,7 +72,7 @@ function DockIcon({
   const badge =
     typeof entry.badge === "number" && entry.badge > 0 ? (
       <span
-        className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-danger ring-2 ring-sidebar"
+        className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-danger ring-2 ring-canvas"
         aria-label={`${entry.badge} alertas`}
       />
     ) : null;
@@ -79,6 +81,14 @@ function DockIcon({
     <>
       {icon}
       {badge}
+      {/* Indicador discreto do item ativo: ponto abaixo do ícone (estilo dock). */}
+      {active && (
+        <span
+          data-dock-indicator
+          aria-hidden
+          className="absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-accent"
+        />
+      )}
     </>
   );
 
@@ -86,8 +96,8 @@ function DockIcon({
     RAIL_ITEM_CLASSES,
     className,
     active
-      ? "bg-accent text-white shadow-card"
-      : "text-sidebar-muted hover:bg-white/[0.06] hover:text-white",
+      ? "text-accent"
+      : "text-ink-subtle hover:bg-ink/[0.05] hover:text-ink",
   );
 
   if (entry.href) {
@@ -98,7 +108,7 @@ function DockIcon({
         aria-current={active ? "page" : undefined}
         className={cn(
           classes,
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
         )}
         style={{ transform: `scale(${scale})` }}
       >
@@ -115,7 +125,7 @@ function DockIcon({
       aria-current={active ? "page" : undefined}
       className={cn(
         classes,
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
       )}
       style={{ transform: `scale(${scale})` }}
     >
@@ -280,8 +290,10 @@ export function AppSidebar({
   return (
     <aside
       className={cn(
-        "flex h-full shrink-0 flex-col bg-sidebar text-sidebar-ink",
-        rail ? "w-[4.25rem] items-center" : "w-[15.5rem]",
+        "flex h-full shrink-0 flex-col",
+        rail
+          ? "w-[4.25rem] items-center bg-transparent text-ink-subtle"
+          : "bg-sidebar text-sidebar-ink w-[15.5rem]",
         className,
       )}
       aria-label="Navegação principal"
@@ -306,7 +318,7 @@ export function AppSidebar({
 
       <nav
         aria-label="Áreas de trabalho"
-        className={cn("flex flex-col", rail ? "items-center gap-1.5 pt-1" : "gap-0.5 px-2.5")}
+        className={cn("flex flex-col", rail ? "items-center gap-3.5 pt-1" : "gap-0.5 px-2.5")}
         onPointerMove={rail ? dock.handlePointerMove : undefined}
         onPointerLeave={rail ? dock.handlePointerLeave : undefined}
       >
@@ -339,7 +351,10 @@ export function AppSidebar({
 
         <div className={cn("flex items-center", rail ? "flex-col gap-2" : "w-full gap-2")}>
           <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white"
+            className={cn(
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+              rail ? "bg-ink/5 text-ink-muted" : "bg-white/10 text-white",
+            )}
             title={
               rail
                 ? mode === "demo"
@@ -367,7 +382,12 @@ export function AppSidebar({
               type="button"
               onClick={onLogout}
               aria-label="Sair da conta"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring",
+                rail
+                  ? "text-ink-subtle hover:bg-ink/5 hover:text-ink"
+                  : "text-sidebar-muted hover:bg-white/10 hover:text-white",
+              )}
             >
               <LogoutIcon className="h-4 w-4" />
             </button>
