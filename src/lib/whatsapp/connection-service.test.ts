@@ -13,6 +13,7 @@ describe("normalizePhone", () => {
   it("adiciona +55 em números locais brasileiros", () => {
     expect(normalizePhone("4796162721")).toEqual({ ok: true, phone: "554796162721" });
     expect(normalizePhone("(47) 99616-2721")).toEqual({ ok: true, phone: "5547996162721" });
+    expect(normalizePhone("(047) 99616-2721")).toEqual({ ok: true, phone: "5547996162721" });
   });
 
   it("mantém números internacionais", () => {

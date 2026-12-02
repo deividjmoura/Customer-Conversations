@@ -473,6 +473,24 @@ test("rejeita pareamento de telefone diferente do cadastrado na conexão", async
   assert.equal(sockets.length, 0);
 });
 
+test("não apaga credenciais registradas quando o telefone informado não pertence à conexão", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const connectionAuthDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(connectionAuthDir, { registered: true });
+
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, MAIN_PHONE, { forceReset: true }),
+    (error) => error.code === "phone_mismatch" && error.status === 400,
+  );
+
+  const stored = JSON.parse(await readFile(join(connectionAuthDir, "creds.json"), "utf8"));
+  assert.equal(stored.registered, true);
+  assert.equal(sockets.length, 0);
+});
+
 test("nunca pede novo código para sessão já registrada", async () => {
   const { runtime, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
@@ -1300,6 +1318,113 @@ test("retorna null quando nenhuma fonte fornece uma versão utilizável", async 
   assert.equal(version, null);
 });
 
+test("aguarda handshake completo (qr) em socket real Baileys antes de pedir código de pareamento", async () => {
+  const authDir = await mkdtemp(join(tmpdir(), "wa-real-baileys-"));
+  const sockets = [];
+  const supabase = createFakeSupabase({ phones: { [SECOND_ID]: SECOND_PHONE } });
+
+  const runtime = new MultiSessionRuntime({
+    config: { authDir, connectionId: LEGACY_ID, multiSession: true, enabled: true },
+    supabase,
+    logger: silentLogger,
+    resolveVersion: async () => null,
+    makeSocket: (options) => {
+      const handlers = new Map();
+      const ws = { isOpen: false, isClosed: false, isClosing: false };
+      const socket = {
+        ws,
+        ended: false,
+        user: null,
+        pairingCallsWhileClosed: 0,
+        pairingRequests: [],
+        signalRepository: {},
+        ev: {
+          on(event, handler) {
+            handlers.set(event, handler);
+          },
+        },
+        async requestPairingCode(phone) {
+          // Espelha o comportamento real do Baileys v7: muta creds.me ANTES de enviar na rede
+          // e lança Connection Closed se ws.isOpen ainda for false.
+          options.auth.creds.me = { id: `${phone}@s.whatsapp.net`, name: "~" };
+          await handlers.get("creds.update")?.(options.auth.creds);
+          if (!ws.isOpen) {
+            socket.pairingCallsWhileClosed += 1;
+            throw new Error("Connection Closed");
+          }
+          socket.pairingRequests.push(phone);
+          return "REAL-7788";
+        },
+        end() {
+          socket.ended = true;
+          ws.isOpen = false;
+          ws.isClosed = true;
+        },
+        emit(event, payload) {
+          return handlers.get(event)?.(payload);
+        },
+      };
+      sockets.push(socket);
+      // Como no Baileys real (`process.nextTick`), emite `connecting` antes de `ws.isOpen`.
+      process.nextTick(() => {
+        void socket.emit("connection.update", { connection: "connecting" });
+      });
+      setTimeout(() => {
+        ws.isOpen = true;
+        void socket.emit("connection.update", { qr: "2@pair-device-ref" });
+      }, 60);
+      return socket;
+    },
+  });
+
+  const result = await runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  assert.equal(result.code, "REAL-7788");
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].pairingCallsWhileClosed, 0, "nunca deve pedir código antes do handshake Noise/QR");
+  assert.deepEqual(sockets[0].pairingRequests, [SECOND_PHONE]);
+});
+
+test("parear diretamente após disconnect em memória funciona sem exigir reconnect prévio", async () => {
+  const { runtime, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+
+  await runtime.disconnect(SECOND_ID);
+  assert.equal((await runtime.status(SECOND_ID)).explicitlyDisconnected, true);
+
+  const pairing = runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  await sockets[0].emit("connection.update", { connection: "connecting" });
+  const result = await pairing;
+
+  assert.equal(result.code, "ABCD-1234");
+  assert.equal((await runtime.status(SECOND_ID)).explicitlyDisconnected, false);
+});
+
+test("forceReset permite gerar novo código em sessão desconectada registrada, mas protege sessão ativa", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  // Com forceReset em sessão NÃO conectada: limpa credencial antiga e gera código em um único passo.
+  const pairing = runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: true });
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  await sockets[0].emit("connection.update", { connection: "connecting" });
+  const result = await pairing;
+  assert.equal(result.code, "ABCD-1234");
+
+  // Se a sessão estiver conectada e autenticada ao vivo, nunca derruba a conexão ativa.
+  const session = runtime.getSession(SECOND_ID);
+  session.registered = true;
+  sockets[0].user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: true }),
+    (error) => error.code === "session_already_registered" && error.status === 409,
+  );
+});
 
 test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolvendo LIDs", async () => {
   const { runtime, authDir, sockets, supabase } = await createRuntime({

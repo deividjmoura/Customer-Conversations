@@ -74,4 +74,28 @@ describe("ConnectionsContent", () => {
     expect(html).toContain("Use “Nova conexão”");
     expect(html).toContain("Nova conexão</button>");
   });
+
+  it("exibe Gerar código direto para número ainda não pareado sem exigir Reconectar", () => {
+    const base = data.connections[0]!;
+    const unpaired = {
+      ...base,
+      id: "conn-unpaired",
+      phone_number: "+5547991112233",
+      connection_status: "pending" as const,
+      service_connected: false,
+      service_registered: false,
+    };
+
+    const html = renderToString(
+      <ConnectionsContent
+        connections={[unpaired]}
+        serviceAvailable
+        onPair={noop}
+        onNewConnection={noop}
+        onChanged={noop}
+      />,
+    );
+    expect(html).toContain("Gerar código");
+    expect(html).not.toContain("Reconectar</button>");
+  });
 });

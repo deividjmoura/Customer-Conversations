@@ -30,8 +30,8 @@ function createFakeRuntime() {
     setPairingBehavior(behavior) {
       pairingBehavior = behavior;
     },
-    requestPairing(connectionId, phone) {
-      calls.pairing.push({ connectionId, phone });
+    requestPairing(connectionId, phone, options) {
+      calls.pairing.push(options ? { connectionId, phone, options } : { connectionId, phone });
       // Espelha o contrato real: dedup de solicitações simultâneas do
       // mesmo telefone pela sessão (pairingInFlight), cooldown/reuso e
       // mapeamento de erros ficam no runtime — a camada HTTP só transporta.
@@ -392,6 +392,23 @@ test("rota legada sem WHATSAPP_CONNECTION_ID configurado responde 400 claro", as
     const legacy = await call(server, "/pairing", { body: { phone: "5547996162721" } });
     assert.equal(legacy.status, 400);
     assert.equal(legacy.payload.code, "legacy_connection_missing");
+  } finally {
+    server.close();
+  }
+});
+
+test("repassa forceReset no pareamento para destravar repareamento direto", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/pairing`, {
+      body: { phone: "5547992209877", forceReset: true },
+    });
+    assert.equal(status, 200);
+    assert.equal(payload.code, "CODE-9877");
+    assert.deepEqual(runtime.calls.pairing, [
+      { connectionId: SECOND_ID, phone: "5547992209877", options: { forceReset: true } },
+    ]);
   } finally {
     server.close();
   }

@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
 
   const { defaultConnectionId } = getServiceConfig();
 
-  let body: { phone?: unknown; accountType?: unknown; connectionId?: unknown };
+  let body: { phone?: unknown; accountType?: unknown; connectionId?: unknown; forceReset?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -42,6 +42,7 @@ export async function POST(request: NextRequest) {
   }
   const phone = normalized.phone;
   const accountType = body.accountType === "personal" ? "personal" : "business";
+  const forceReset = body.forceReset === true;
 
   const requestedConnectionId =
     typeof body.connectionId === "string" && body.connectionId.trim() ? body.connectionId.trim() : null;
@@ -79,11 +80,52 @@ export async function POST(request: NextRequest) {
     connectionId = returned;
   }
 
-  const result = await callConnectionService(connectionId, "pairing", {
-    body: { phone },
-    timeoutMs: 40_000,
-    allowLegacyFallback: connectionId === defaultConnectionId,
+  const allowLegacyFallback = connectionId === defaultConnectionId;
+  const pairingBody = forceReset ? { phone, forceReset: true } : { phone };
+
+  let result = await callConnectionService(connectionId, "pairing", {
+    body: pairingBody,
+    timeoutMs: 45_000,
+    allowLegacyFallback,
   });
+
+  // Auto-recuperação em um único clique quando o operador solicita código com forceReset:
+  // resolve sessão anteriormente desconectada, credencial órfã não conectada ou socket aquecendo,
+  // eliminando etapas burocráticas manuais de reconectar/redefinir antes de parear.
+  if (!result.ok && forceReset && !result.unreachable) {
+    if (result.code === "connection_disabled") {
+      await callConnectionService(connectionId, "reconnect", {
+        body: {},
+        timeoutMs: 15_000,
+        allowLegacyFallback,
+      });
+      result = await callConnectionService(connectionId, "pairing", {
+        body: pairingBody,
+        timeoutMs: 45_000,
+        allowLegacyFallback,
+      });
+    } else if (result.code === "session_already_registered") {
+      const resetResult = await callConnectionService(connectionId, "reset", {
+        body: { confirm: false },
+        timeoutMs: 15_000,
+        allowLegacyFallback,
+      });
+      if (resetResult.ok) {
+        result = await callConnectionService(connectionId, "pairing", {
+          body: pairingBody,
+          timeoutMs: 45_000,
+          allowLegacyFallback,
+        });
+      }
+    } else if (result.code === "socket_not_ready" || result.code === "pairing_request_failed") {
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      result = await callConnectionService(connectionId, "pairing", {
+        body: pairingBody,
+        timeoutMs: 45_000,
+        allowLegacyFallback,
+      });
+    }
+  }
 
   if (!result.ok) {
     console.warn("WhatsApp pairing service rejected the request.", { code: result.code });
@@ -97,7 +139,7 @@ export async function POST(request: NextRequest) {
   if (typeof code !== "string" || !code) {
     return NextResponse.json(
       {
-        error: "O serviço não devolveu um código de pareamento. A conexão foi registrada; tente novamente com o mesmo número.",
+        error: "O serviço não devolveu um código de pareamento. Tente gerar novamente em alguns segundos.",
         code: "pairing_code_missing",
         connectionId,
       },

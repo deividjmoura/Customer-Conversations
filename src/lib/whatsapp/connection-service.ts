@@ -36,7 +36,11 @@ export function isConnectionId(value: unknown): value is string {
  */
 export function normalizePhone(rawPhone: string): { ok: true; phone: string } | { ok: false; error: string } {
   const raw = String(rawPhone || "").trim();
-  const digits = raw.replace(/\D/g, "");
+  const rawDigits = raw.replace(/\D/g, "");
+  // Aceita prefixo tronco nacional "0" antes do DDD (ex.: "047 99616-2721" -> "47996162721")
+  // apenas quando o usuário não informou "+" explícito de código internacional.
+  const digits =
+    !raw.startsWith("+") && /^0[1-9]\d{9,10}$/.test(rawDigits) ? rawDigits.slice(1) : rawDigits;
   const phone = raw.startsWith("+")
     ? digits
     : digits.length === 10 || digits.length === 11
@@ -49,7 +53,7 @@ export function normalizePhone(rawPhone: string): { ok: true; phone: string } | 
 }
 
 const SERVICE_UNAVAILABLE_MESSAGE =
-  "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão.";
+  "O serviço WhatsApp está temporariamente indisponível para gerar o código. Aguarde alguns instantes e tente novamente.";
 
 /**
  * Classificação sanitizada de falhas de rede do `fetch` (issue #27).

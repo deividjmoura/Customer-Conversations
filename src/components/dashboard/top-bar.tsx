@@ -9,6 +9,10 @@ import { Button, IconButton } from "@/components/ui/button";
 import { SearchInput, Select } from "@/components/ui/inputs";
 import { Popover } from "@/components/ui/popover";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import type {
+  BrowserNotificationPermission,
+  NotificationPreferences,
+} from "@/lib/notifications";
 import {
   CheckIcon,
   FilterIcon,
@@ -16,6 +20,7 @@ import {
   SearchIcon,
   XIcon,
 } from "@/components/ui/icons";
+import { NotificationCenter } from "./notification-center";
 import { TagChip } from "./tag-chips";
 
 interface TopBarProps {
@@ -27,6 +32,11 @@ interface TopBarProps {
   connectionPhones: string[];
   tags: ConversationTag[];
   mode?: "supabase" | "demo";
+  notificationPreferences: NotificationPreferences;
+  notificationPermission: BrowserNotificationPermission;
+  onNotificationPreferencesChange: (next: NotificationPreferences) => void;
+  onRequestNotificationPermission: () => Promise<BrowserNotificationPermission>;
+  onTestNotification: () => void;
   onOpenMobileNav: () => void;
   onClearFilters: () => void;
 }
@@ -53,6 +63,11 @@ export function TopBar({
   connectionPhones,
   tags,
   mode,
+  notificationPreferences,
+  notificationPermission,
+  onNotificationPreferencesChange,
+  onRequestNotificationPermission,
+  onTestNotification,
   onOpenMobileNav,
   onClearFilters,
 }: TopBarProps) {
@@ -129,6 +144,15 @@ export function TopBar({
         >
           <SearchIcon className="h-5 w-5" />
         </IconButton>
+
+        {/* Notificações estilo WhatsApp Web (ativar / desativar) */}
+        <NotificationCenter
+          preferences={notificationPreferences}
+          permission={notificationPermission}
+          onChange={onNotificationPreferencesChange}
+          onRequestPermission={onRequestNotificationPermission}
+          onTestNotification={onTestNotification}
+        />
 
         {/* Alternador de tema (Sistema / Claro / Escuro) */}
         <ThemeToggle />

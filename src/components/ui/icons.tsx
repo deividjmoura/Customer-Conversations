@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   AtSign,
   Bell,
+  BellOff,
   Bookmark,
   CalendarDays,
   Check,
@@ -63,6 +64,7 @@ import {
   User,
   Users,
   Video,
+  Volume2,
   Wifi,
   WifiOff,
   X,
@@ -161,6 +163,8 @@ export const UnplugIcon = createIcon(Unplug, "UnplugIcon");
 export const PlugIcon = createIcon(Unplug, "PlugIcon");
 export const LinkIcon = createIcon(Link2, "LinkIcon");
 export const BellIcon = createIcon(Bell, "BellIcon");
+export const BellOffIcon = createIcon(BellOff, "BellOffIcon");
+export const VolumeIcon = createIcon(Volume2, "VolumeIcon");
 
 /* Estrutura */
 export const TagIcon = createIcon(Tag, "TagIcon");
