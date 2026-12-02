@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
 import {
@@ -351,24 +351,39 @@ export function ConversationPanel({
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  const initializedConversationRef = useRef<string | null>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [hasNew, setHasNew] = useState(false);
 
-  useEffect(() => {
-    setAtBottom(true);
-    setHasNew(false);
-  }, [conversation.id]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (!element) return;
-    if (atBottom || lastMessageId === null) {
+    if (!element || loading) return;
+
+    // Na primeira renderização com o histórico pronto (ou ao trocar de chat),
+    // posiciona no fim antes da pintura. Não anima a leitura do histórico
+    // desde o topo e não tenta rolar o skeleton enquanto a requisição acontece.
+    if (initializedConversationRef.current !== conversation.id) {
+      initializedConversationRef.current = conversation.id;
+      lastMessageIdRef.current = lastMessageId;
+      element.scrollTop = element.scrollHeight;
+      setAtBottom(true);
+      setHasNew(false);
+      return;
+    }
+
+    // Inserir mensagens antigas no topo não deve mover a posição de leitura.
+    if (lastMessageId === lastMessageIdRef.current) return;
+    lastMessageIdRef.current = lastMessageId;
+
+    // Só acompanha mensagens novas quando o usuário já estava no fim.
+    if (atBottom) {
       element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+      setHasNew(false);
     } else {
       setHasNew(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessageId, conversation.id, loading]);
+  }, [lastMessageId, conversation.id, loading, atBottom]);
 
   const handleScroll = () => {
     const element = scrollRef.current;
