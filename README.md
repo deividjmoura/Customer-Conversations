@@ -1,0 +1,141 @@
+# Customer-Conversations
+
+Painel de atendimento WhatsApp integrado ao **Supabase**, com múltiplas
+conexões Baileys isoladas por telefone, histórico centralizado e envio de
+mensagens de texto pelo painel.
+
+O Supabase continua sendo a fonte de verdade para usuários, organizações,
+conexões, conversas e mensagens. O serviço Baileys mantém uma sessão e um
+diretório de credenciais independentes para cada telefone.
+
+## Stack
+
+- **Frontend:** Next.js 15, TypeScript, Tailwind CSS, componentes
+  reutilizáveis — hospedada no **Railway** (produção).
+- **Backend:** Supabase, PostgreSQL, Supabase Auth, Realtime,
+  Row Level Security (RLS).
+
+## O que o projeto entrega
+
+Uma interface **SaaS profissional** com três áreas:
+
+- **A. Lista de conversas** (lateral esquerda): nome do cliente,
+  telefone, avatar, última mensagem, horário, indicador de não
+  lidas, pesquisa e filtros (vendedor, data), ordenada por
+  recência.
+- **B. Visualizador de mensagens** (centro): histórico completo,
+  mensagens recebidas/enviadas, horários, separação por dia,
+  indicadores de lida/enviada e arquivos (imagem, áudio, vídeo,
+  documento). O painel permite enviar mensagens de texto pela conta WhatsApp associada à conversa.
+- **C. Informações do cliente** (lateral direita): nome, telefone,
+  vendedor, última interação, quantidade de mensagens, status e
+  **etiquetas** da conversa.
+- **Conexões**: cada número WhatsApp tem sessão própria; o administrador
+  pode parear, desconectar (sem excluir nada) e reconectar um número sem
+  afetar os outros.
+- **Etiquetas** e **respostas rápidas**: CRUD por organização; `/` no campo
+  de rascunho abre sugestões (inserir nunca envia).
+
+## Dois modos de funcionamento
+
+O projeto roda automaticamente em um dos dois modos:
+
+| Modo | Onde | Descrição |
+| --- | --- | --- |
+| **Demo** | variáveis Supabase ausentes | Dados **fictícios** rotulados como "Demonstração". Ideal para conhecer a interface. |
+| **Supabase** | variáveis presentes | Autenticação e dados **reais**, protegidos por RLS. |
+
+## Documentação
+
+- **[SETUP.md](./SETUP.md)** — guia completo passo a passo (do início
+  ao fim).
+- **[ENVIRONMENT.md](./ENVIRONMENT.md)** — variáveis de ambiente.
+- **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase,
+  migrations, auth, RLS.
+- **[docs/railway-operations.md](./docs/railway-operations.md)** — inventário da
+  produção no Railway, checklist de verificação e recomendação sobre o serviço
+  de referência `conversations`.
+- **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
+  — ordem de aplicação das migrações, deploy, verificação e rollback do
+  pareamento por número.
+- **[DEPLOY.md](./DEPLOY.md)** — histórico do primeiro deploy na Vercel (não é
+  o ambiente de produção).
+
+## Começando
+
+### Demonstração (sem configurar nada)
+
+```bash
+npm install
+npm run dev
+```
+
+Abra `http://localhost:3000`. Entrará no modo de demonstração com
+dados fictícios.
+
+### Modo real (com Supabase)
+
+Siga o **[SETUP.md](./SETUP.md)**. Em resumo:
+
+```bash
+cp .env.example .env.local   # preencha com os dados do Supabase
+npm run dev
+```
+
+E aplique as migrations no SQL Editor do Supabase (ordem numérica).
+
+## Comandos
+
+```bash
+npm run dev        # ambiente de desenvolvimento
+npm run build      # build de produção
+npm start          # roda o build de produção
+npm run typecheck  # checagem de tipos
+npm test           # testes (Vitest)
+```
+
+## Testes
+
+O projeto tem testes automatizados (Vitest) cobrindo o contrato da
+integração WhatsApp, os formatters, utilitários, a detecção de modo
+e os dados de demonstração.
+
+```bash
+npm test
+```
+
+## Banco de dados
+
+Estrutura em `supabase/migrations/`:
+
+| Migration | Descrição |
+| --- | --- |
+| `0001_init_schema.sql` | Tabelas (organizations, profiles, sellers, whatsapp_connections, customers, conversations, messages, audit), enums, índices e a view `conversation_summaries`. |
+| `0002_rls_policies.sql` | Row Level Security, funções de sessão e trigger de novo usuário. |
+| `0003_seed_demo.sql` | Dados **fictícios** de demonstração. |
+| `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
+| `0005_realtime.sql` | Publicação Realtime e índice. |
+| `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
+| `0016`–`0019` | Ciclo de vida por conexão, etiquetas, respostas rápidas, origem das mensagens e paginação do histórico. |
+
+Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
+
+## Integração WhatsApp
+
+O serviço Baileys independente está em `whatsapp-service/`. Ele mantém
+sessões isoladas por `whatsapp_connection_id`, persiste eventos inbound e
+outbound no Supabase e aceita solicitações autenticadas de envio do painel.
+O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
+
+## Segurança
+
+- Supabase Auth + controle administrativo.
+- Row Level Security em todas as tabelas (separação por organização).
+- Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
+- Acessos administrativos às conversas registrados em auditoria.
+
+## Escopo atual
+
+O foco é atendimento de conversas WhatsApp com múltiplos telefones e envio
+de texto. Kanban, agendamentos, respostas rápidas e envio de mídia do projeto
+de referência ainda não foram importados.

@@ -1,0 +1,133 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSupabaseRpc } from "./supabase.js";
+
+const CONFIG = {
+  supabaseUrl: "https://example.supabase.co",
+  serviceRoleKey: "service-role",
+  connectionId: "11111111-1111-4111-8111-111111111111",
+};
+
+const EVENT = {
+  external_message_id: "abc",
+  direction: "inbound",
+  message_type: "text",
+  content: "oi",
+  customer_phone: "5547990001111",
+  customer_name: "Cliente",
+  sender_name: "Cliente",
+  sent_at: "2026-01-01T10:00:00Z",
+  media_mime_type: null,
+  media_filename: null,
+  media_size_bytes: null,
+  source: "live",
+};
+
+function stubFetch(handler) {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const parsed = {
+      url: String(url),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : {},
+      init,
+    };
+    calls.push(parsed);
+    return handler(parsed);
+  };
+  return { calls, restore: () => { globalThis.fetch = original; } };
+}
+
+function jsonResponse(value, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => value,
+  };
+}
+
+test("usa a RPC v2 e envia a origem da mensagem", async () => {
+  const stub = stubFetch(() => jsonResponse({ message_id: "m1" }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.ingest(CONFIG.connectionId, { ...EVENT, source: "history" });
+    assert.equal(result.message_id, "m1");
+    assert.match(stub.calls[0].url, /ingest_baileys_message_v2$/);
+    assert.equal(stub.calls[0].body.p_source, "history");
+    assert.equal(stub.calls[0].body.p_connection_id, CONFIG.connectionId);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("faz fallback para a RPC v1 quando a migration ainda não foi aplicada", async () => {
+  const stub = stubFetch(({ url }) =>
+    /ingest_baileys_message_v2$/.test(url) ? jsonResponse({}, 404) : jsonResponse({ message_id: "m2" }),
+  );
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.ingest(CONFIG.connectionId, EVENT);
+    assert.equal(result.message_id, "m2");
+    assert.equal(stub.calls.length, 2);
+    assert.match(stub.calls[1].url, /ingest_baileys_message$/);
+    assert.equal("p_source" in stub.calls[1].body, false, "a v1 não aceita p_source");
+    assert.equal(Object.keys(stub.calls[1].body).length, 12);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("não engole outros erros do Supabase nem vaza corpo de erro", async () => {
+  const stub = stubFetch(() => jsonResponse({ message: "segredo" }, 500));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(
+      () => rpc.ingest(CONFIG.connectionId, EVENT),
+      (error) => error.status === 500 && !error.message.includes("segredo"),
+    );
+    assert.equal(stub.calls.length, 1, "erro 500 não deve cair para a v1");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("usa a chave de serviço nas chamadas ao inventário de conexões", async () => {
+  const stub = stubFetch(() =>
+    jsonResponse([
+      { id: "connection-a", phone_number: "+5547996162721", account_type: "business", connection_status: "connected" },
+      { id: "connection-b", phone_number: "+5547996162722", account_type: "personal", connection_status: "pending" },
+    ]),
+  );
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const rows = await rpc.listConnections();
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].id, "connection-a");
+    assert.match(stub.calls[0].url, /list_baileys_connections$/);
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    assert.deepEqual(stub.calls[0].body, {});
+  } finally {
+    stub.restore();
+  }
+});
+
+test("escopo obrigatório: ingestão e status sempre recebem o connection id explícito", async () => {
+  const stub = stubFetch(() => jsonResponse({}));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await rpc.ingest("203311c6-34d2-49d0-a2f7-b8cd9b22f632", EVENT);
+    await rpc.setStatus("203311c6-34d2-49d0-a2f7-b8cd9b22f632", "connected");
+
+    assert.equal(JSON.parse(stub.calls[0].init.body).p_connection_id, "203311c6-34d2-49d0-a2f7-b8cd9b22f632");
+    assert.equal(JSON.parse(stub.calls[1].init.body).p_connection_id, "203311c6-34d2-49d0-a2f7-b8cd9b22f632");
+    assert.equal(JSON.parse(stub.calls[1].init.body).p_status, "connected");
+    // A assinatura nova é (connectionId, status): nenhuma chamada pode herdar
+    // o connection id configurado quando um ID explícito é obrigatório.
+    assert.notEqual(
+      JSON.parse(stub.calls[0].init.body).p_connection_id,
+      CONFIG.connectionId,
+    );
+  } finally {
+    stub.restore();
+  }
+});

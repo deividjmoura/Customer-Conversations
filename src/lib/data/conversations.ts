@@ -1,0 +1,177 @@
+// =====================================================================
+// Provedor de dados (server-side).
+// Decide entre o modo "supabase" (dados reais + RLS) e o modo "demo"
+// (dados fictícios locais). A UI nunca sabe qual modo está ativo,
+// exceto pelo rótulo de demonstração quando aplicável.
+// =====================================================================
+
+import type {
+  ConversationSummary,
+  ConversationTag,
+  DashboardData,
+  Message,
+  MessagesPage,
+  QuickReply,
+} from "@/lib/types";
+import { getDataMode } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/server";
+import { getDemoDashboardData, getDemoMessages } from "./demo-data";
+import { getConnectionOverview } from "./connections";
+
+export const DEFAULT_MESSAGE_PAGE_SIZE = 50;
+const MAX_MESSAGE_PAGE_SIZE = 200;
+
+type TagLinkRow = { conversation_id: string; tag_id: string };
+
+export async function getDashboardData(): Promise<DashboardData | null> {
+  if (getDataMode() === "demo") {
+    return getDemoDashboardData();
+  }
+
+  const supabase = await createClient();
+  if (!supabase) return null;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const profileResult = await supabase
+    .from("profiles")
+    .select("role, organization_id")
+    .eq("id", user.id)
+    .single();
+
+  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult, linksResult, overview] =
+    await Promise.all([
+      supabase.from("conversation_summaries").select("*").order("last_message_at", { ascending: false }),
+      supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
+      supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
+      supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
+      supabase.from("conversation_tag_links").select("conversation_id, tag_id"),
+      getConnectionOverview({ withService: profileResult.data?.role === "admin" }),
+    ]);
+
+  if (conversationsResult.error) {
+    throw new Error(`Falha ao carregar conversas: ${conversationsResult.error.message}`);
+  }
+  if (sellersResult.error) {
+    console.error("Dashboard sellers query failed.");
+    throw new Error("Falha ao carregar vendedores.");
+  }
+  // Etiquetas e respostas rápidas são recursos adicionais: uma falha (por
+  // exemplo, migração ainda não aplicada) não deve derrubar o dashboard.
+  if (tagsResult.error) console.warn("Conversation tags query failed.");
+  if (quickRepliesResult.error) console.warn("Quick replies query failed.");
+  if (linksResult.error) console.warn("Conversation tag links query failed.");
+
+  const tagsByConversation = new Map<string, string[]>();
+  for (const link of (linksResult.data ?? []) as TagLinkRow[]) {
+    const current = tagsByConversation.get(link.conversation_id) ?? [];
+    current.push(link.tag_id);
+    tagsByConversation.set(link.conversation_id, current);
+  }
+
+  const conversations = ((conversationsResult.data ?? []) as ConversationSummary[]).map((item) => ({
+    ...item,
+    tag_ids: tagsByConversation.get(item.id) ?? [],
+  }));
+
+  return {
+    mode: "supabase",
+    conversations,
+    sellers: (sellersResult.data ?? []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      avatar_url: s.avatar_url,
+    })),
+    tags: (tagsResult.data ?? []) as ConversationTag[],
+    quickReplies: (quickRepliesResult.data ?? []) as QuickReply[],
+    connections: overview.connections,
+    serviceAvailable: overview.serviceAvailable,
+    organizationId: profileResult.data?.organization_id ?? null,
+    isAdmin: profileResult.data?.role === "admin",
+    userEmail: user.email ?? null,
+  };
+}
+
+function normalizePageSize(limit: number | undefined): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return DEFAULT_MESSAGE_PAGE_SIZE;
+  return Math.min(Math.max(Math.trunc(limit), 1), MAX_MESSAGE_PAGE_SIZE);
+}
+
+/**
+ * Última página do histórico de uma conversa (ordem cronológica crescente),
+ * com paginação por cursor estável (sent_at, id). Nunca inventa mensagens:
+ * se o WhatsApp não entregou o histórico, a página vem vazia.
+ */
+export async function getConversationMessages(
+  conversationId: string,
+  options: { limit?: number; before?: string | null; beforeId?: string | null } = {},
+): Promise<MessagesPage> {
+  const limit = normalizePageSize(options.limit);
+
+  if (getDataMode() === "demo") {
+    const all = getDemoMessages(conversationId);
+    const before = options.before ? Date.parse(options.before) : null;
+    const eligible =
+      before === null || Number.isNaN(before)
+        ? all
+        : all.filter((message) => Date.parse(message.sent_at) < before);
+    const page = eligible.slice(Math.max(0, eligible.length - limit));
+    return {
+      messages: page,
+      hasMore: eligible.length > page.length,
+      nextBefore: page[0]?.sent_at ?? null,
+      nextBeforeId: page[0]?.id ?? null,
+      error: null,
+    };
+  }
+
+  const supabase = await createClient();
+  if (!supabase) {
+    return { messages: [], hasMore: false, nextBefore: null, nextBeforeId: null, error: "Sem conexão com o Supabase." };
+  }
+
+  // A auditoria é best-effort: uma falha nela não deve bloquear a leitura.
+  try {
+    const { error: auditError } = await supabase.rpc("record_admin_access", {
+      p_conversation_id: conversationId,
+      p_action: "view",
+    });
+    if (auditError) console.warn("Conversation access audit failed.");
+  } catch {
+    console.warn("Conversation access audit failed.");
+  }
+
+  const { data, error } = await supabase.rpc("list_conversation_messages", {
+    p_conversation_id: conversationId,
+    p_limit: limit + 1,
+    p_before_sent_at: options.before ?? null,
+    p_before_id: options.beforeId ?? null,
+  });
+
+  if (error) {
+    const message = error.message ?? "";
+    if (message.includes("conversation_not_found")) {
+      return { messages: [], hasMore: false, nextBefore: null, nextBeforeId: null, error: "Conversa não encontrada." };
+    }
+    return { messages: [], hasMore: false, nextBefore: null, nextBeforeId: null, error: message };
+  }
+
+  const rows = (data ?? []) as Message[];
+  const hasMore = rows.length > limit;
+  const page = (hasMore ? rows.slice(0, limit) : rows).slice().sort((a, b) => {
+    const delta = Date.parse(a.sent_at) - Date.parse(b.sent_at);
+    if (delta !== 0) return delta;
+    return a.id.localeCompare(b.id);
+  });
+
+  return {
+    messages: page,
+    hasMore,
+    nextBefore: page[0]?.sent_at ?? null,
+    nextBeforeId: page[0]?.id ?? null,
+    error: null,
+  };
+}

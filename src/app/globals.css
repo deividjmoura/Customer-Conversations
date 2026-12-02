@@ -1,0 +1,171 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Customer Conversations — tokens do design system.
+ * Todas as cores são triplas RGB para suportar modificadores de opacidade.
+ */
+:root {
+  color-scheme: light;
+
+  /* Base */
+  --canvas: 246 245 242;
+  --surface: 255 255 255;
+  --raised: 251 250 248;
+  --line: 232 230 225;
+  --line-strong: 214 211 203;
+
+  /* Texto */
+  --ink: 22 33 29;
+  --ink-muted: 90 102 97;
+  --ink-subtle: 104 115 110;
+  --ink-faint: 143 152 147;
+  --ink-inverse: 255 255 255;
+
+  /* Acento */
+  --accent: 18 95 78;
+  --accent-strong: 12 72 59;
+  --accent-soft: 234 244 240;
+  --accent-ring: 183 216 205;
+  --accent-fg: 255 255 255;
+
+  /* Semânticos */
+  --success: 5 122 85;
+  --success-soft: 234 248 242;
+  --warning: 176 88 8;
+  --warning-soft: 255 248 231;
+  --danger: 180 35 24;
+  --danger-soft: 254 243 242;
+  --info: 23 92 211;
+  --info-soft: 239 246 255;
+
+  /* Sidebar (ink) */
+  --sidebar: 18 26 23;
+  --sidebar-raised: 28 38 34;
+  --sidebar-line: 47 60 55;
+  --sidebar-ink: 240 244 242;
+  --sidebar-muted: 154 168 162;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink antialiased;
+    font-feature-settings:
+      "cv02" 1,
+      "cv03" 1,
+      "cv04" 1,
+      "cv11" 1,
+      "ss01" 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgb(var(--accent) / 0.16);
+  }
+
+  /* Foco consistente e visível em toda a interface. */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--accent) / 0.55);
+    outline-offset: 2px;
+  }
+
+  /* Scrollbar discreta. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--line-strong));
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--ink-faint) / 0.8);
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Superfícies */
+  .panel {
+    @apply rounded-panel border border-line bg-surface shadow-card;
+  }
+
+  .surface-muted {
+    @apply bg-raised;
+  }
+
+  /* Rótulo de seção (eyebrow) */
+  .eyebrow {
+    @apply text-2xs font-semibold uppercase tracking-[0.08em] text-ink-subtle;
+  }
+
+  /* Divisor sutil */
+  .hairline {
+    @apply border-t border-line;
+  }
+
+  /* Chip genérico (etiquetas de filtro, metadados) */
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted;
+  }
+
+  .chip-active {
+    @apply border-accent/25 bg-accent-soft text-accent-strong;
+  }
+
+  /* Campo de formulário base */
+  .field {
+    @apply w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-subtle/80;
+    @apply transition-colors duration-150 hover:border-line-strong;
+    @apply focus:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent/15;
+    @apply disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-subtle;
+  }
+
+  /* Elevação suave no hover apenas onde há interação */
+  .lift {
+    @apply transition-all duration-200 ease-emphasized hover:-translate-y-px hover:shadow-raised;
+  }
+
+  /* Selo de contagem */
+  .count-badge {
+    @apply inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-2xs font-semibold leading-none text-accent-fg;
+  }
+
+  /* Linha de mensagem (bolha) */
+  .bubble {
+    @apply max-w-[min(34rem,78%)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed;
+  }
+
+  .bubble-inbound {
+    @apply rounded-bl-md border border-line bg-surface text-ink shadow-card;
+  }
+
+  .bubble-outbound {
+    @apply rounded-br-md bg-accent text-accent-fg shadow-card;
+  }
+}
