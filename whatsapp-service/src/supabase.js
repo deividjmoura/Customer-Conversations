@@ -204,7 +204,7 @@ export function createSupabaseRpc(config) {
       if (
         parts.length !== 2 ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[0]) ||
-        !/^[A-Za-z0-9_-]{1,96}\\.[a-z0-9]{1,8}$/.test(parts[1])
+        !/^[A-Za-z0-9_-]{1,96}\.[a-z0-9]{1,8}$/.test(parts[1])
       ) return false;
       const encodedPath = parts.map(encodeURIComponent).join("/");
       const response = await fetch(
