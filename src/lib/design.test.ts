@@ -66,7 +66,7 @@ describe("filterConversations", () => {
       connection_phone: "+5511988887777",
       seller_id: "seller-2",
       last_message_at: "2026-11-20T10:00:00Z",
-      tag_ids: ["tag-vip"],
+      tag_ids: ["tag-vip", "tag-priority"],
       last_message_type: "document",
       last_message_content: null,
     }),
@@ -96,6 +96,12 @@ describe("filterConversations", () => {
     expect(
       filterConversations(list, { ...DEFAULT_FILTERS, tagId: "tag-vip" }, NOW).map((c) => c.id),
     ).toEqual(["b"]);
+    expect(
+      filterConversations(list, { ...DEFAULT_FILTERS, tagId: "tag-priority" }, NOW).map((c) => c.id),
+    ).toEqual(["b"]);
+    expect(
+      filterConversations(list, { ...DEFAULT_FILTERS, tagId: "missing-tag" }, NOW),
+    ).toEqual([]);
     expect(
       filterConversations(list, { ...DEFAULT_FILTERS, date: "today" }, NOW).map((c) => c.id),
     ).toEqual(["a"]);

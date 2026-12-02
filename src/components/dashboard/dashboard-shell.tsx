@@ -74,6 +74,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [chatMinimized, setChatMinimized] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -294,6 +295,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     (id: string) => {
       setSelectedId(id);
       setInfoOpen(false);
+      setChatMinimized(false);
       setMobileNavOpen(false);
       void fetchMessages(id);
       void markRead(id);
@@ -429,6 +431,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     connectionAlerts,
   };
 
+  const handleTagsChanged = useCallback((conversationId: string, tagIds: string[]) => {
+    setConversations((previous) => previous.map((conversation) =>
+      conversation.id === conversationId ? { ...conversation, tag_ids: tagIds } : conversation,
+    ));
+    router.refresh();
+  }, [router]);
+
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-canvas">
       {/* Navegação fixa (desktop) */}
@@ -475,11 +484,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         />
 
-        <main className="flex min-h-0 flex-1">
+        <main className="relative z-0 flex min-h-0 flex-1">
           <div
             className={cn(
               "min-w-0 flex-1",
-              selectedId ? "hidden xl:block" : "block",
+              selectedId && !chatMinimized ? "hidden xl:block" : "block",
             )}
           >
             <ConversationBoard
@@ -492,7 +501,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             />
           </div>
 
-          {selectedConversation && (
+          {selectedConversation && !chatMinimized && (
             <div className="flex min-h-0 w-full flex-col border-line xl:w-[30rem] xl:border-l 2xl:w-[34rem]">
               <ConversationPanel
                 conversation={selectedConversation}
@@ -505,7 +514,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 error={error}
                 mode={data.mode}
                 infoOpen={infoOpen}
-                onBack={() => setSelectedId(null)}
+                onBack={() => { setSelectedId(null); setChatMinimized(false); }}
+                onMinimize={() => { setInfoOpen(false); setChatMinimized(true); }}
                 onToggleInfo={() => setInfoOpen((open) => !open)}
                 onLoadOlder={() => {
                   if (selectedId) void fetchMessages(selectedId, { older: true });
@@ -532,8 +542,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         </main>
       </div>
 
+      {selectedConversation && chatMinimized && (
+        <div className="fixed bottom-4 right-4 z-20 flex max-w-[min(92vw,24rem)] items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-drawer">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">Conversa minimizada</p>
+            <p className="truncate text-[13px] font-semibold text-ink">{selectedConversation.customer_name}</p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setChatMinimized(false)}>Reabrir</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setSelectedId(null); setChatMinimized(false); }}>Fechar</Button>
+        </div>
+      )}
+
       {/* Gaveta de informações do cliente */}
-      {selectedConversation && infoOpen && (
+      {selectedConversation && !chatMinimized && infoOpen && (
         <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Informações do cliente">
           <div
             className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
@@ -546,7 +567,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               messages={messages}
               mode={data.mode}
               tags={tags}
-              onTagsChanged={() => router.refresh()}
+              onTagsChanged={handleTagsChanged}
               onClose={() => setInfoOpen(false)}
             />
           </div>
