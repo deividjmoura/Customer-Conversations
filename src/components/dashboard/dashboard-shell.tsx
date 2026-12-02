@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
-import { CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_FILTERS,
@@ -36,7 +35,7 @@ import {
   type NotificationPreferences,
 } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
-import { Field, Select, TextInput } from "@/components/ui/inputs";
+import { Field, TextInput } from "@/components/ui/inputs";
 import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
 import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
@@ -97,8 +96,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [tagsOpen, setTagsOpen] = useState(false);
   const [quickRepliesOpen, setQuickRepliesOpen] = useState(false);
 
-  // Pareamento.
-  const [targetConnectionId, setTargetConnectionId] = useState<string>("");
+  // Pareamento direto (1 passo: digitar número -> gerar código -> inserir no celular).
+  const [pairedConnectionId, setPairedConnectionId] = useState<string>("");
+  const [pairingConnected, setPairingConnected] = useState(false);
   const [phone, setPhone] = useState("");
   const [accountType, setAccountType] = useState<"business" | "personal">("business");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
@@ -551,9 +551,77 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     router.refresh();
   }, [router]);
 
+  const refreshConnectionsLive = useCallback(async () => {
+    if (data.mode !== "supabase" || !data.isAdmin) return null;
+    try {
+      const response = await fetch("/api/whatsapp/connections", { cache: "no-store" });
+      if (!response.ok) return null;
+      const payload = (await response.json().catch(() => null)) as {
+        connections?: ConnectionOverview[];
+        serviceAvailable?: boolean;
+      } | null;
+      if (!payload || !Array.isArray(payload.connections)) return null;
+      setConnections(payload.connections);
+      if (typeof payload.serviceAvailable === "boolean") {
+        setServiceAvailable(payload.serviceAvailable);
+      }
+      return payload.connections;
+    } catch {
+      return null;
+    }
+  }, [data.mode, data.isAdmin]);
+
+  // Monitora automaticamente a conclusão do pareamento enquanto o código está aberto na tela.
+  useEffect(() => {
+    if (!pairingOpen || !pairedConnectionId || pairingConnected || data.mode !== "supabase") {
+      return;
+    }
+
+    const checkConnected = (list: ConnectionOverview[]) => {
+      const target = list.find((item) => item.id === pairedConnectionId);
+      if (target && (target.connection_status === "connected" || target.service_connected === true)) {
+        setPairingConnected(true);
+        setPairingExpiresAt(null);
+        setToast({
+          id: `paired-${target.id}`,
+          tone: "success",
+          message: `WhatsApp ${prettyPhone(target.phone_number)} conectado com sucesso.`,
+        });
+        router.refresh();
+        return true;
+      }
+      return false;
+    };
+
+    if (checkConnected(connections)) return;
+
+    const timer = window.setInterval(() => {
+      void refreshConnectionsLive().then((latest) => {
+        if (latest) checkConnected(latest);
+      });
+    }, 2500);
+
+    return () => window.clearInterval(timer);
+  }, [
+    pairingOpen,
+    pairedConnectionId,
+    pairingConnected,
+    connections,
+    data.mode,
+    refreshConnectionsLive,
+    router,
+  ]);
+
+  // Sincroniza estado ao vivo ao abrir o painel de conexões.
+  useEffect(() => {
+    if (!connectionsOpen) return;
+    void refreshConnectionsLive();
+  }, [connectionsOpen, refreshConnectionsLive]);
+
   const openPairing = useCallback((connection?: ConnectionOverview) => {
-    setTargetConnectionId(connection?.id ?? "");
-    setPhone(connection?.phone_number ?? "");
+    setPairedConnectionId("");
+    setPairingConnected(false);
+    setPhone(connection ? prettyPhone(connection.phone_number) : "");
     setAccountType(connection?.account_type ?? "business");
     setPairingCode(null);
     setPairingExpiresAt(null);
@@ -562,21 +630,32 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     setPairingOpen(true);
   }, []);
 
-  const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (pairingCode && pairingSecondsLeft > 0) return;
+  const requestPairingCode = async (overrideForceReset?: boolean) => {
     setPairingLoading(true);
     setPairingError(null);
+    setPairingConnected(false);
     setPairingCode(null);
     setPairingExpiresAt(null);
     try {
+      const typedDigits = phone.replace(/\D/g, "");
+      const normalizedDigits =
+        !phone.trim().startsWith("+") && (typedDigits.length === 10 || typedDigits.length === 11)
+          ? `55${typedDigits}`
+          : typedDigits;
+      const existing = connections.find(
+        (item) => item.phone_number.replace(/\D/g, "") === normalizedDigits,
+      );
+      const isAlreadyConnected =
+        existing?.connection_status === "connected" || existing?.service_connected === true;
+      const forceReset = overrideForceReset ?? !isAlreadyConnected;
+
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           phone,
           accountType,
-          ...(targetConnectionId ? { connectionId: targetConnectionId } : {}),
+          ...(forceReset ? { forceReset: true } : {}),
         }),
       });
       const result = (await response.json().catch(() => ({}))) as {
@@ -592,13 +671,20 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       const expires = typeof result.expiresInSeconds === "number" ? result.expiresInSeconds : 60;
       setPairingTtl(Math.max(1, expires));
       setPairingExpiresAt(Date.now() + Math.max(1, expires) * 1000);
-      if (result.connectionId) setTargetConnectionId(result.connectionId);
+      if (result.connectionId) setPairedConnectionId(result.connectionId);
+      void refreshConnectionsLive();
       router.refresh();
     } catch (err) {
       setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
     } finally {
       setPairingLoading(false);
     }
+  };
+
+  const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pairingLoading) return;
+    await requestPairingCode();
   };
 
   const copyCode = async () => {
@@ -1026,7 +1112,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           setConnectionsOpen(false);
           openPairing();
         }}
-        onChanged={() => router.refresh()}
+        onChanged={() => {
+          void refreshConnectionsLive();
+          router.refresh();
+        }}
       />
 
       <TagManager
@@ -1049,185 +1138,199 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         open={pairingOpen}
         onClose={() => setPairingOpen(false)}
         title="Conectar WhatsApp"
-        description="Cada número usa uma conexão e uma sessão próprias. Parear um número não afeta os outros."
+        description="Digite o número, gere o código e insira no celular para conectar."
         icon={<SmartphoneIcon />}
         size="md"
         footer={
           <>
             <span className="mr-auto max-w-xs text-aux text-ink-3">
-              Código temporário. Se falhar, repita com o mesmo número e a mesma conexão.
+              Cada telefone cria ou reutiliza sua sessão automaticamente, sem afetar outros números.
             </span>
             <Button variant="secondary" onClick={() => setPairingOpen(false)}>
-              Fechar
+              {pairingConnected ? "Concluir" : "Fechar"}
             </Button>
           </>
         }
       >
-        <form onSubmit={handlePairing} className="space-y-4">
-          {connections.length > 0 && (
-            <Field
-              label="Conexão"
-              htmlFor="pairing-connection"
-              hint="Selecione a conexão existente ou escolha “Outro número” para cadastrar pelo telefone."
-            >
-              <Select
-                id="pairing-connection"
-                label="Conexão"
-                value={targetConnectionId}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setTargetConnectionId(next);
-                  const connection = connections.find((item) => item.id === next);
-                  if (connection) {
-                    setPhone(connection.phone_number);
-                    setAccountType(connection.account_type);
-                  } else {
-                    setPhone("");
-                  }
-                  setPairingCode(null);
-                  setPairingExpiresAt(null);
-                  setPairingError(null);
-                }}
-                options={[
-                  { value: "", label: "Outro número (criar/reutilizar pelo telefone)" },
-                  ...connections.map((connection) => ({
-                    value: connection.id,
-                    label: `${prettyPhone(connection.phone_number)} · ${
-                      CONNECTION_STATUS_LABELS[connection.connection_status]
-                    }`,
-                  })),
-                ]}
-                className="w-full"
-              />
-            </Field>
-          )}
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Tipo de conta" htmlFor="whatsapp-account-type">
-              <Select
-                id="whatsapp-account-type"
-                label="Tipo de conta"
-                value={accountType}
-                disabled={Boolean(targetConnectionId)}
-                disabledReason="O tipo de conta já está vinculado a esta conexão"
-                onChange={(event) =>
-                  setAccountType(event.target.value === "personal" ? "personal" : "business")
-                }
-                options={[
-                  { value: "business", label: "WhatsApp Business" },
-                  { value: "personal", label: "WhatsApp pessoal" },
-                ]}
-                className="w-full"
-              />
-            </Field>
-
-            <Field
-              label="Número da conta"
-              htmlFor="whatsapp-phone"
-              hint={
-                targetConnectionId
-                  ? "Número cadastrado nesta conexão."
-                  : "Brasileiros sem DDI recebem +55."
-              }
-            >
-              <TextInput
-                id="whatsapp-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                maxLength={24}
-                readOnly={Boolean(targetConnectionId)}
-                value={phone}
-                onChange={(event) =>
-                  setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))
-                }
-                placeholder="+55 47 99616-2721"
-                className="tabular-nums read-only:bg-surface-2 read-only:text-ink-2"
-              />
-            </Field>
-          </div>
-
-          <Button
-            type="submit"
-            variant="primary"
-            className="w-full"
-            loading={pairingLoading}
-            disabled={
-              pairingLoading ||
-              (Boolean(pairingCode) && pairingSecondsLeft > 0) ||
-              phone.replace(/\D/g, "").length < 8 ||
-              phone.replace(/\D/g, "").length > 15
-            }
-          >
-            {pairingLoading
-              ? "Gerando código…"
-              : pairingCode && pairingSecondsLeft > 0
-                ? "Código válido — insira no aparelho"
-                : "Gerar código de pareamento"}
-          </Button>
-        </form>
-
-        {pairingError && (
-          <Alert tone="danger" className="mt-4" title="Não foi possível gerar o código">
-            {pairingError}
-          </Alert>
-        )}
-
-        {pairingCode && (
-          <div className="mt-4 overflow-hidden rounded-lg border border-primary-border bg-primary-tint">
-            <div className="flex items-start justify-between gap-3 px-4 pt-4">
-              <div>
-                <p className="text-body font-semibold text-primary">
-                  Código de pareamento
+        {pairingConnected ? (
+          <div className="rounded-lg border border-line bg-success-tint p-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-success">
+                <CheckIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-body font-semibold text-ink">
+                  WhatsApp conectado com sucesso!
                 </p>
-                <p className="mt-0.5 text-aux tabular-nums text-ink-2">
-                  {pairingSecondsLeft > 0
-                    ? `Expira em ${String(Math.floor(pairingSecondsLeft / 60)).padStart(2, "0")}:${String(
-                        pairingSecondsLeft % 60,
-                      ).padStart(2, "0")}`
-                    : "Expirado — gere um novo código"}
+                <p className="mt-1 text-aux leading-5 text-ink-2">
+                  O número <span className="font-semibold tabular-nums text-ink">{phone}</span> já está vinculado e sincronizando as conversas em tempo real.
                 </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setPairingOpen(false)}
+                  >
+                    Ir para conversas
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openPairing()}
+                  >
+                    Conectar outro número
+                  </Button>
+                </div>
               </div>
-              <Button
-                variant={codeCopied ? "primary" : "secondary"}
-                size="sm"
-                onClick={() => void copyCode()}
-              >
-                {codeCopied ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
-                {codeCopied ? "Copiado" : "Copiar"}
-              </Button>
             </div>
-
-            <p className="mt-3 select-all px-4 font-mono text-2xl font-semibold tracking-[0.14em] text-ink">
-              {pairingCode}
-            </p>
-
-            <div className="mt-3 h-1 w-full bg-surface-2">
-              <div
-                className="h-full bg-primary transition-[width] duration-1000 ease-linear"
-                style={{
-                  width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%`,
-                }}
-              />
-            </div>
-
-            <ol className="space-y-1.5 px-4 py-3.5 text-aux leading-5 text-ink-2">
-              <li className="flex gap-2">
-                <span className="font-semibold text-ink">1.</span> Abra o WhatsApp no aparelho deste número.
-              </li>
-              <li className="flex gap-2">
-                <span className="font-semibold text-ink">2.</span> Aparelhos conectados, depois Conectar um aparelho.
-              </li>
-              <li className="flex gap-2">
-                <span className="font-semibold text-ink">3.</span> Escolha “Conectar com número de telefone” e digite o código acima.
-              </li>
-            </ol>
           </div>
+        ) : (
+          <>
+            <form onSubmit={handlePairing} className="space-y-4">
+              <Field
+                label="Número do WhatsApp"
+                htmlFor="whatsapp-phone"
+                hint="Informe com DDD (ex.: 47 99616-2721). Números brasileiros recebem +55 automaticamente."
+              >
+                <TextInput
+                  id="whatsapp-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  autoFocus
+                  maxLength={24}
+                  value={phone}
+                  onChange={(event) => {
+                    const nextPhone = event.target.value.replace(/[^\d+\s().-]/g, "");
+                    setPhone(nextPhone);
+                    if (pairingCode) {
+                      setPairingCode(null);
+                      setPairingExpiresAt(null);
+                    }
+                    if (pairingError) setPairingError(null);
+                  }}
+                  placeholder="(47) 99616-2721"
+                  className="tabular-nums"
+                />
+              </Field>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-aux text-ink-2">Tipo da conta</span>
+                <div
+                  role="radiogroup"
+                  aria-label="Tipo de conta do WhatsApp"
+                  className="inline-flex rounded-control border border-line bg-surface-2 p-0.5"
+                >
+                  {(
+                    [
+                      { value: "business", label: "Business" },
+                      { value: "personal", label: "Pessoal" },
+                    ] as const
+                  ).map((item) => {
+                    const active = accountType === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setAccountType(item.value)}
+                        className={cn(
+                          "rounded-control px-3 py-1 text-aux font-medium transition-colors",
+                          active
+                            ? "bg-surface text-ink shadow-e1"
+                            : "text-ink-2 hover:text-ink",
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="w-full"
+                loading={pairingLoading}
+                disabled={
+                  pairingLoading ||
+                  phone.replace(/\D/g, "").length < 10 ||
+                  phone.replace(/\D/g, "").length > 15
+                }
+              >
+                {pairingLoading
+                  ? "Gerando código no WhatsApp…"
+                  : pairingCode && pairingSecondsLeft > 0
+                    ? "Gerar outro código"
+                    : "Gerar código de pareamento"}
+              </Button>
+            </form>
+
+            {pairingError && (
+              <Alert tone="danger" className="mt-4" title="Não foi possível gerar o código">
+                {pairingError}
+              </Alert>
+            )}
+
+            {pairingCode && (
+              <div className="mt-4 overflow-hidden rounded-lg border border-primary-border bg-primary-tint">
+                <div className="flex items-start justify-between gap-3 px-4 pt-4">
+                  <div>
+                    <p className="text-body font-semibold text-primary">
+                      Código pronto — digite no celular
+                    </p>
+                    <p className="mt-0.5 text-aux tabular-nums text-ink-2">
+                      {pairingSecondsLeft > 0
+                        ? `Aguardando confirmação no aparelho · expira em ${String(
+                            Math.floor(pairingSecondsLeft / 60),
+                          ).padStart(2, "0")}:${String(pairingSecondsLeft % 60).padStart(2, "0")}`
+                        : "Código expirado — clique em “Gerar código de pareamento” acima"}
+                    </p>
+                  </div>
+                  <Button
+                    variant={codeCopied ? "primary" : "secondary"}
+                    size="sm"
+                    onClick={() => void copyCode()}
+                  >
+                    {codeCopied ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
+                    {codeCopied ? "Copiado" : "Copiar"}
+                  </Button>
+                </div>
+
+                <p className="mt-3 select-all px-4 font-mono text-2xl font-semibold tracking-[0.14em] text-ink">
+                  {pairingCode}
+                </p>
+
+                <div className="mt-3 h-1 w-full bg-surface-2">
+                  <div
+                    className="h-full bg-primary transition-[width] duration-1000 ease-linear"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%`,
+                    }}
+                  />
+                </div>
+
+                <ol className="space-y-1.5 px-4 py-3.5 text-aux leading-5 text-ink-2">
+                  <li className="flex gap-2">
+                    <span className="font-semibold text-ink">1.</span> Abra o WhatsApp no celular deste número.
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="font-semibold text-ink">2.</span> Toque em Aparelhos conectados &rarr; Conectar aparelho.
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="font-semibold text-ink">3.</span> Toque em “Conectar com número de telefone” e insira o código acima.
+                  </li>
+                </ol>
+              </div>
+            )}
+          </>
         )}
 
         <p className="mt-4 flex items-center gap-2 text-caption text-ink-3">
           <PhoneIcon className="h-3.5 w-3.5 shrink-0" />
-          O código aparece apenas para administradores da organização e nunca é registrado em log.
+          Assim que você digitar o código no celular, a conexão fica ativa automaticamente.
         </p>
       </Dialog>
 

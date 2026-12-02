@@ -164,6 +164,10 @@ export function ConnectionsContent({
             const liveConnected = connection.service_connected === true;
             const isConnected = connection.connection_status === "connected";
             const serviceDown = connection.service_connected === null;
+            const neverPaired =
+              !isConnected &&
+              connection.connection_status === "pending" &&
+              connection.service_registered === false;
 
             return (
               <ListItem
@@ -215,7 +219,9 @@ export function ConnectionsContent({
                             ·
                           </span>
                           <span className="text-ink-3">
-                            Sessão desconectada — reconecte ou gere novo código
+                            {neverPaired
+                              ? "Gere o código e insira no celular para concluir"
+                              : "Sessão desconectada — reconecte ou gere novo código"}
                           </span>
                         </>
                       )}
@@ -234,35 +240,56 @@ export function ConnectionsContent({
                 {/* Direita: ações contextuais + menu ⋯ isolando a exclusão */}
                 <div className="flex shrink-0 flex-wrap items-center gap-2 max-[560px]:pl-[52px]">
                   {isConnected ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={disconnecting}
-                      disabled={Boolean(busy)}
-                      onClick={() => void runAction(connection, "disconnect")}
-                    >
-                      Desconectar
-                    </Button>
-                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={disconnecting}
+                        disabled={Boolean(busy)}
+                        onClick={() => void runAction(connection, "disconnect")}
+                      >
+                        Desconectar
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={Boolean(busy)}
+                        onClick={() => onPair(connection)}
+                      >
+                        Novo código
+                      </Button>
+                    </>
+                  ) : neverPaired ? (
                     <Button
                       size="sm"
                       variant="primary"
-                      loading={reconnecting}
-                      disabled={Boolean(busy) || (connection.auto_connect && liveConnected)}
-                      onClick={() => void runAction(connection, "reconnect")}
+                      disabled={Boolean(busy)}
+                      onClick={() => onPair(connection)}
                     >
-                      Reconectar
+                      Gerar código
                     </Button>
-                  )}
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={reconnecting}
+                        disabled={Boolean(busy) || (connection.auto_connect && liveConnected)}
+                        onClick={() => void runAction(connection, "reconnect")}
+                      >
+                        Reconectar
+                      </Button>
 
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={Boolean(busy)}
-                    onClick={() => onPair(connection)}
-                  >
-                    Novo código
-                  </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={Boolean(busy)}
+                        onClick={() => onPair(connection)}
+                      >
+                        Novo código
+                      </Button>
+                    </>
+                  )}
 
                   <ConnectionDeleteControl connection={connection} onDeleted={onChanged} />
                 </div>

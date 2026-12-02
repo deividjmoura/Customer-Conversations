@@ -64,8 +64,11 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     if (!normalized.ok) {
       return sendJson(response, 400, { error: normalized.error, code: "invalid_phone" });
     }
+    const forceReset = body?.forceReset === true;
     try {
-      const result = await runtime.requestPairing(connectionId, normalized.phone);
+      const result = forceReset
+        ? await runtime.requestPairing(connectionId, normalized.phone, { forceReset: true })
+        : await runtime.requestPairing(connectionId, normalized.phone);
       return sendJson(response, 200, result);
     } catch (error) {
       return failed(response, error, { connectionId, action: "pairing" });
@@ -240,8 +243,8 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
 export function createWhatsAppServer({ config, runtime, logger }) {
   const server = createServer(createWhatsAppApp({ config, runtime, logger }));
-  server.requestTimeout = 30_000;
-  server.headersTimeout = 10_000;
+  server.requestTimeout = 55_000;
+  server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
   return server;
 }

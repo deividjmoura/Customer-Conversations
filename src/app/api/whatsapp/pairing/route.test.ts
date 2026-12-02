@@ -207,4 +207,26 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(response.status).toBe(400);
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it("auto-recupera em 1 clique quando forceReset encontra connection_disabled ou sessão órfã", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "Desconectada", code: "connection_disabled" }, 409),
+      )
+      .mockResolvedValueOnce(jsonResponse({ accepted: true }, 202))
+      .mockResolvedValueOnce(jsonResponse({ code: "FAST-1234", expiresInSeconds: 60 }, 200));
+
+    const response = await POST(request({ phone: "47992209877", forceReset: true }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.code).toBe("FAST-1234");
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      `https://service.example/connections/${SECOND_ID}/pairing`,
+      `https://service.example/connections/${SECOND_ID}/reconnect`,
+      `https://service.example/connections/${SECOND_ID}/pairing`,
+    ]);
+    fetchMock.mockRestore();
+  });
 });
