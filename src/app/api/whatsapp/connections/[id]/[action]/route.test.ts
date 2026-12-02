@@ -9,7 +9,7 @@ import { POST } from "./route";
 
 const CONNECTION_ID = "203311c6-34d2-49d0-a2f7-b8cd9b22f632";
 const SITE = "https://customer-conversations.example";
-const supabase = { rpc: vi.fn() };
+const supabase = { rpc: vi.fn(), from: vi.fn() };
 
 function call(action: string, body: unknown = {}, id = CONNECTION_ID) {
   return POST(
@@ -39,6 +39,13 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     supabase.rpc.mockResolvedValue({
       data: { connection_id: CONNECTION_ID, connection_status: "disconnected", auto_connect: false },
       error: null,
+    });
+    supabase.from.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: { id: CONNECTION_ID }, error: null }),
+        }),
+      }),
     });
   });
 
@@ -88,6 +95,21 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
       p_connection_id: CONNECTION_ID,
     });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/connections/${CONNECTION_ID}/reconnect`);
+    fetchMock.mockRestore();
+  });
+
+  it("não permite resetar conexão que não pertence à organização do admin", async () => {
+    supabase.from.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: null, error: null }),
+        }),
+      }),
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const response = await call("reset", { confirm: true });
+    expect(response.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
 
