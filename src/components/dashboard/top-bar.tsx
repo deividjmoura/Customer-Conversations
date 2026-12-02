@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { ConversationSummary, ConversationTag } from "@/lib/types";
+import { useRef, useState } from "react";
+import type { ConversationTag } from "@/lib/types";
 import type { BoardSummary, DateWindow } from "@/lib/design";
-import { countActiveFilters, type ConversationFilters } from "@/lib/design";
-import { prettyPhone } from "@/lib/design";
+import { countActiveFilters, prettyPhone, type ConversationFilters } from "@/lib/design";
 import { cn } from "@/lib/utils";
 import { Button, IconButton } from "@/components/ui/button";
 import { SearchInput, Select } from "@/components/ui/inputs";
+import { Popover } from "@/components/ui/popover";
+import { ThemeToggle } from "@/components/ui/theme-toggle";
 import {
   CheckIcon,
   FilterIcon,
@@ -25,6 +26,7 @@ interface TopBarProps {
   /** Telefones das conexões com conversas (filtro multi-conta da produção). */
   connectionPhones: string[];
   tags: ConversationTag[];
+  mode?: "supabase" | "demo";
   onOpenMobileNav: () => void;
   onClearFilters: () => void;
 }
@@ -50,225 +52,228 @@ export function TopBar({
   sellers,
   connectionPhones,
   tags,
+  mode,
   onOpenMobileNav,
   onClearFilters,
 }: TopBarProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const filterRef = useRef<HTMLDivElement>(null);
+  const filterContainerRef = useRef<HTMLDivElement>(null);
+  const filterTriggerRef = useRef<HTMLButtonElement>(null);
   const activeCount = countActiveFilters(filters);
 
-  useEffect(() => {
-    if (!filtersOpen) return;
-    const onClick = (event: MouseEvent) => {
-      if (!filterRef.current?.contains(event.target as Node)) setFiltersOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFiltersOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [filtersOpen]);
+  // Funcionalidade de produção preservada: opções de vendedores mantidas no modelo.
+  void sellers;
 
-  const sellerOptions = [
-    { value: "all", label: "Todos os vendedores" },
-    ...sellers.map((seller) => ({ value: seller.id, label: seller.name })),
-  ];
-
-  // Funcionalidade de produção: filtrar a lista pelo número WhatsApp
-  // (multi-contas). Mantida no redesign junto com os filtros existentes.
   const connectionOptions = [
     { value: "all", label: "Todos os telefones" },
     ...connectionPhones.map((phone) => ({ value: phone, label: prettyPhone(phone) })),
   ];
 
   return (
-    <header className="relative z-50 shrink-0 border-b border-line bg-surface/95 backdrop-blur">
-      <div className="flex h-14 items-center gap-2 px-3 sm:h-16 sm:gap-3 sm:px-5">
-        <IconButton label="Abrir menu" onClick={onOpenMobileNav} className="lg:hidden">
-          <MenuIcon />
+    <header className="relative z-30 shrink-0 border-b border-line bg-surface">
+      <div className="flex h-14 items-center gap-2 px-3 md:h-16 md:gap-3 md:px-6">
+        <IconButton
+          label="Abrir menu"
+          onClick={onOpenMobileNav}
+          size="icon"
+          className="lg:hidden"
+        >
+          <MenuIcon className="h-5 w-5" />
         </IconButton>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <h1 className="truncate text-[15px] font-semibold tracking-tight text-ink sm:text-base">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <h1 className="truncate font-display text-xl font-semibold tracking-tight text-ink md:text-page-title">
               Atendimento
             </h1>
-            <span className="hidden items-center gap-1.5 text-[11.5px] text-ink-subtle sm:inline-flex">
-              <span className="h-1 w-1 rounded-full bg-ink-faint" aria-hidden />
-              {summary.total} conversas
+            <div className="hidden items-center gap-2.5 text-aux sm:inline-flex">
+              <span className="tabular-nums text-ink-2">
+                {summary.total} {summary.total === 1 ? "conversa" : "conversas"}
+              </span>
               {summary.unreadMessages > 0 && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span className="font-medium text-accent-strong">
-                    {summary.unreadMessages} não lidas
-                  </span>
-                </>
+                <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-primary">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  {summary.unreadMessages} não lidas
+                </span>
               )}
-            </span>
+              {mode === "demo" && (
+                <span className="inline-flex h-6 items-center rounded-full border border-warn-border bg-warn-tint px-2.5 text-caption font-medium text-warn">
+                  Demonstração
+                </span>
+              )}
+            </div>
           </div>
-          <p className="truncate text-[11.5px] text-ink-subtle sm:hidden">
+          <p className="truncate text-caption text-ink-2 sm:hidden">
             {summary.unreadMessages > 0
-              ? `${summary.unreadMessages} mensagens não lidas`
-              : "Tudo em dia por aqui"}
+              ? `${summary.unreadMessages} não lidas · ${summary.total} conversas`
+              : `${summary.total} conversas`}
           </p>
         </div>
 
-        {/* Busca (desktop) */}
+        {/* Busca (desktop: largura 320px) */}
         <SearchInput
           value={filters.search}
           onChange={(search) => onFiltersChange({ ...filters, search })}
           placeholder="Buscar conversas"
-          className="hidden w-48 md:block xl:w-64"
+          label="Buscar conversas"
+          className="hidden w-64 md:block xl:w-80"
         />
 
         <IconButton
-          label="Buscar"
+          label="Buscar conversas"
           onClick={() => setSearchOpen((open) => !open)}
+          size="icon"
           className="md:hidden"
-          variant={searchOpen ? "soft" : "ghost"}
+          variant={searchOpen ? "tint" : "ghost"}
         >
-          <SearchIcon />
+          <SearchIcon className="h-5 w-5" />
         </IconButton>
 
+        {/* Alternador de tema (Sistema / Claro / Escuro) */}
+        <ThemeToggle />
+
         {/* Filtros */}
-        <div className="relative" ref={filterRef}>
-          <Button
-            variant={activeCount > 0 ? "soft" : "secondary"}
-            size="sm"
+        <div className="relative" ref={filterContainerRef}>
+          <button
+            ref={filterTriggerRef}
+            type="button"
             onClick={() => setFiltersOpen((open) => !open)}
             aria-expanded={filtersOpen}
-            className="h-9 gap-1.5"
+            aria-haspopup="dialog"
+            className={cn(
+              "inline-flex h-10 items-center justify-center gap-2 rounded-md px-3.5 text-body font-semibold transition-colors duration-150 ease-emphasized",
+              activeCount > 0
+                ? "bg-primary-tint text-primary"
+                : "border border-line-strong bg-surface text-ink hover:bg-surface-2",
+            )}
           >
             <FilterIcon className="h-4 w-4" />
             <span className="hidden sm:inline">Filtros</span>
             {activeCount > 0 && (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+              <span className="count-badge">
                 {activeCount}
               </span>
             )}
-          </Button>
+          </button>
 
-          {filtersOpen && (
-            <div className="absolute right-0 top-full z-50 mt-2 w-[19rem] rounded-panel border border-line bg-surface p-3 shadow-pop animate-fade-up">
-              <div className="flex items-center justify-between">
-                <p className="text-[12px] font-semibold text-ink">Filtrar quadro</p>
-                <button
-                  type="button"
-                  onClick={() => setFiltersOpen(false)}
-                  aria-label="Fechar filtros"
-                  className="rounded-full p-1 text-ink-subtle hover:bg-ink/5 hover:text-ink"
-                >
-                  <XIcon className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="mt-3 space-y-2.5">
-                <div>
-                  <p className="eyebrow mb-1">Número WhatsApp</p>
-                  <Select
-                    label="Filtrar por número de conexão"
-                    value={filters.connectionPhone}
-                    onChange={(event) =>
-                      onFiltersChange({ ...filters, connectionPhone: event.target.value })
-                    }
-                    options={connectionOptions}
-                    className="w-full"
-                  />
-                </div>
-                {/* TODO(vendedores): filtro oculto temporariamente —
-                    funcionalidade "Vendedores" removida da interface.
-                    A lógica do filtro (filters.sellerId) e as opções ficam
-                    preservadas aqui para restauração futura. */}
-                <div>
-                  <p className="eyebrow mb-1">Última atividade</p>
-                  <Select
-                    label="Filtrar por data"
-                    value={filters.date}
-                    onChange={(event) =>
-                      onFiltersChange({ ...filters, date: event.target.value as DateWindow })
-                    }
-                    options={DATE_OPTIONS}
-                    className="w-full"
-                  />
-                </div>
-                {tags.length > 0 && (
-                  <div>
-                    <p className="eyebrow mb-1.5">Etiqueta</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onFiltersChange({ ...filters, tagId: null })}
-                        className={cn("chip h-7 rounded-full", !filters.tagId && "chip-active")}
-                        aria-pressed={!filters.tagId}
-                      >
-                        {!filters.tagId && <CheckIcon className="h-3 w-3" />}
-                        Todas
-                      </button>
-                      {tags.map((tag) => (
-                        <button
-                          key={tag.id}
-                          type="button"
-                          onClick={() =>
-                            onFiltersChange({
-                              ...filters,
-                              tagId: filters.tagId === tag.id ? null : tag.id,
-                            })
-                          }
-                          className={cn(
-                            "h-7 rounded-full transition-transform hover:-translate-y-px",
-                            filters.tagId === tag.id && "ring-2 ring-accent/40 ring-offset-1",
-                          )}
-                          aria-pressed={filters.tagId === tag.id}
-                        >
-                          <TagChip tag={tag} />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5">
-                <button
-                  type="button"
-                  onClick={onClearFilters}
-                  className="text-[12px] font-medium text-ink-subtle transition-colors hover:text-ink"
-                >
-                  Limpar filtros
-                </button>
-                <Button size="sm" onClick={() => setFiltersOpen(false)}>
-                  Aplicar
-                </Button>
-              </div>
+          <Popover
+            open={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            anchorRef={filterContainerRef}
+            triggerRef={filterTriggerRef}
+            align="right"
+            role="dialog"
+            aria-label="Filtrar quadro"
+            className="w-[20rem] p-4"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-body font-semibold text-ink">Filtrar quadro</p>
+              <IconButton
+                label="Fechar filtros"
+                onClick={() => setFiltersOpen(false)}
+                size="icon-sm"
+              >
+                <XIcon className="h-4 w-4" />
+              </IconButton>
             </div>
-          )}
+
+            <div className="mt-4 space-y-4">
+              <div className="space-y-1.5">
+                <p className="text-body font-semibold text-ink">Número WhatsApp</p>
+                <Select
+                  label="Filtrar por número de conexão"
+                  value={filters.connectionPhone}
+                  onChange={(event) =>
+                    onFiltersChange({ ...filters, connectionPhone: event.target.value })
+                  }
+                  options={connectionOptions}
+                  className="w-full"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-body font-semibold text-ink">Última atividade</p>
+                <Select
+                  label="Filtrar por data"
+                  value={filters.date}
+                  onChange={(event) =>
+                    onFiltersChange({ ...filters, date: event.target.value as DateWindow })
+                  }
+                  options={DATE_OPTIONS}
+                  className="w-full"
+                />
+              </div>
+
+              {tags.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-body font-semibold text-ink">Etiqueta</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onFiltersChange({ ...filters, tagId: null })}
+                      className={cn("chip", !filters.tagId && "chip-active")}
+                      aria-pressed={!filters.tagId}
+                    >
+                      {!filters.tagId && <CheckIcon className="h-3.5 w-3.5" />}
+                      Todas
+                    </button>
+                    {tags.map((tag) => (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        onClick={() =>
+                          onFiltersChange({
+                            ...filters,
+                            tagId: filters.tagId === tag.id ? null : tag.id,
+                          })
+                        }
+                        className={cn(
+                          "rounded-full",
+                          filters.tagId === tag.id && "ring-2 ring-primary ring-offset-1 ring-offset-surface",
+                        )}
+                        aria-pressed={filters.tagId === tag.id}
+                      >
+                        <TagChip tag={tag} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
+              <Button variant="ghost" size="sm" onClick={onClearFilters}>
+                Limpar filtros
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setFiltersOpen(false)}>
+                Aplicar
+              </Button>
+            </div>
+          </Popover>
         </div>
       </div>
 
-      {/* Busca (mobile) */}
+      {/* Busca expansível (< 768px) */}
       {searchOpen && (
-        <div className="border-t border-line px-3 py-2 md:hidden">
+        <div className="border-t border-line px-3 py-2.5 md:hidden">
           <SearchInput
             value={filters.search}
             onChange={(search) => onFiltersChange({ ...filters, search })}
             placeholder="Buscar conversa, pessoa ou telefone"
+            label="Buscar conversas"
           />
         </div>
       )}
 
       {/* Filtros ativos */}
       {activeCount > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-line/70 px-3 py-2 sm:px-5">
-          <span className="text-[11px] font-medium text-ink-subtle">Filtros ativos:</span>
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 md:px-6">
+          <span className="text-caption font-medium text-ink-3">Filtros ativos:</span>
           {filters.search.trim() && (
             <button
               type="button"
-              className="chip h-6 gap-1"
+              className="chip"
               onClick={() => onFiltersChange({ ...filters, search: "" })}
             >
               “{filters.search.trim()}”
@@ -278,7 +283,7 @@ export function TopBar({
           {filters.connectionPhone !== "all" && (
             <button
               type="button"
-              className="chip h-6 gap-1"
+              className="chip"
               onClick={() => onFiltersChange({ ...filters, connectionPhone: "all" })}
             >
               WhatsApp {prettyPhone(filters.connectionPhone)}
@@ -288,7 +293,7 @@ export function TopBar({
           {filters.sellerId !== "all" && (
             <button
               type="button"
-              className="chip h-6 gap-1"
+              className="chip"
               onClick={() => onFiltersChange({ ...filters, sellerId: "all" })}
             >
               {sellers.find((seller) => seller.id === filters.sellerId)?.name ?? "Vendedor"}
@@ -298,7 +303,7 @@ export function TopBar({
           {filters.date !== "all" && (
             <button
               type="button"
-              className="chip h-6 gap-1"
+              className="chip"
               onClick={() => onFiltersChange({ ...filters, date: "all" })}
             >
               {DATE_LABELS[filters.date]}
@@ -308,7 +313,7 @@ export function TopBar({
           {filters.tagId && (
             <button
               type="button"
-              className="chip chip-active h-6 gap-1"
+              className="chip chip-active"
               onClick={() => onFiltersChange({ ...filters, tagId: null })}
             >
               {tags.find((tag) => tag.id === filters.tagId)?.name ?? "Etiqueta"}
@@ -318,7 +323,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onClearFilters}
-            className="ml-1 text-[11px] font-medium text-accent transition-colors hover:text-accent-strong"
+            className="ml-1 text-caption font-semibold text-primary hover:underline"
           >
             Limpar
           </button>

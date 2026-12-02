@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   AtSign,
   Bell,
+  Bookmark,
   CalendarDays,
   Check,
   CheckCheck,
@@ -18,10 +19,15 @@ import {
   CircleDot,
   CircleSlash,
   Clock,
+  Columns2,
   Copy,
+  CornerDownLeft,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Filter,
+  Image as ImageGlyph,
   Inbox,
   Info,
   LayoutGrid,
@@ -31,47 +37,54 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Mic,
+  Minimize2,
+  Monitor,
+  Moon,
   MoreHorizontal,
   PanelRight,
+  Pause,
   Pencil,
   Phone,
+  Play,
   Plus,
   RefreshCw,
   Search,
   Send,
   Settings2,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Sun,
   Tag,
   Trash2,
   TriangleAlert,
+  Unplug,
   User,
   Users,
   Video,
   Wifi,
   WifiOff,
   X,
-  Image as ImageGlyph,
-  Mic,
-  Unplug,
-  CornerDownLeft,
-  SlidersHorizontal,
-  Bookmark,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 /**
- * Única fonte de ícones da aplicação (Lucide).
- *
- * Todos os ícones usam o mesmo traço (1,75), o mesmo grid de 24px e o mesmo
- * tratamento de pontas — evita mistura de bibliotecas e mantém consistência
- * óptica entre lista, conversa e diálogos.
+ * Única fonte de ícones da aplicação (SVG padronizado em grid 24x24,
+ * traço 1.75, pontas e junções arredondadas).
  */
 const STROKE = 1.75;
 
 function createIcon(Icon: LucideIcon, displayName: string) {
   const Component = ({ strokeWidth = STROKE, ...props }: ComponentProps<LucideIcon>) => (
-    <Icon strokeWidth={strokeWidth} aria-hidden="true" focusable="false" {...props} />
+    <Icon
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    />
   );
   Component.displayName = displayName;
   return Component;
@@ -89,6 +102,7 @@ export const ArrowLeftIcon = createIcon(ArrowLeft, "ArrowLeftIcon");
 export const ArrowRightIcon = createIcon(ArrowRight, "ArrowRightIcon");
 export const ArrowUpRightIcon = createIcon(ArrowUpRight, "ArrowUpRightIcon");
 export const MoreIcon = createIcon(MoreHorizontal, "MoreIcon");
+export const MoreHorizontalIcon = MoreIcon;
 export const MenuIcon = createIcon(Menu, "MenuIcon");
 export const XIcon = createIcon(X, "XIcon");
 export const PlusIcon = createIcon(Plus, "PlusIcon");
@@ -101,6 +115,15 @@ export const LogoutIcon = createIcon(LogOut, "LogoutIcon");
 export const SettingsIcon = createIcon(Settings2, "SettingsIcon");
 export const CornerDownLeftIcon = createIcon(CornerDownLeft, "CornerDownLeftIcon");
 export const BookmarkIcon = createIcon(Bookmark, "BookmarkIcon");
+export const SplitIcon = createIcon(Columns2, "SplitIcon");
+export const MinimizeIcon = createIcon(Minimize2, "MinimizeIcon");
+export const EyeIcon = createIcon(Eye, "EyeIcon");
+export const EyeOffIcon = createIcon(EyeOff, "EyeOffIcon");
+
+/* Tema */
+export const SunIcon = createIcon(Sun, "SunIcon");
+export const MoonIcon = createIcon(Moon, "MoonIcon");
+export const MonitorIcon = createIcon(Monitor, "MonitorIcon");
 
 /* Comunicação */
 export const MessageSquareIcon = createIcon(MessageSquare, "MessageSquareIcon");
@@ -118,6 +141,8 @@ export const VideoIcon = createIcon(Video, "VideoIcon");
 export const AudioIcon = createIcon(Mic, "AudioIcon");
 export const FileIcon = createIcon(FileText, "FileIcon");
 export const DownloadIcon = createIcon(Download, "DownloadIcon");
+export const PlayIcon = createIcon(Play, "PlayIcon");
+export const PauseIcon = createIcon(Pause, "PauseIcon");
 
 /* Estados */
 export const AlertIcon = createIcon(TriangleAlert, "AlertIcon");

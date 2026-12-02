@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickReply } from "@/lib/types";
 import {
   applyQuickReply,
@@ -9,8 +9,9 @@ import {
   type QuickReplyTrigger,
 } from "@/lib/quick-replies";
 import { cn } from "@/lib/utils";
-import { CornerDownLeftIcon, SendIcon, SparklesIcon } from "@/components/ui/icons";
+import { SendIcon } from "@/components/ui/icons";
 import { Spinner } from "@/components/ui/feedback";
+import { Kbd } from "@/components/ui/kbd";
 
 interface MessageComposerProps {
   quickReplies: QuickReply[];
@@ -21,19 +22,20 @@ interface MessageComposerProps {
    * resposta rápida NUNCA envia: apenas preenche o campo.
    */
   onSendMessage?: (text: string) => Promise<void>;
+  centered?: boolean;
 }
 
+const MAX_TEXTAREA_HEIGHT = 132; // ~6 linhas de 22px
+
 /**
- * Campo de rascunho com sugestões de respostas rápidas e envio opcional.
- *
- * O fluxo de envio é o mesmo da produção: POST autenticado na rota da conversa,
- * confirmação pelo serviço Baileys e persistência outbound. Selecionar uma
- * sugestão apenas preenche o campo (nunca envia).
+ * Compositor de mensagens (raio xl 28px, altura mín. 56px, crescimento de 1 a 6 linhas,
+ * botão enviar circular 40px e popover de respostas rápidas ao digitar /).
  */
 export function MessageComposer({
   quickReplies,
   disabledReason = "Envio não disponível nesta versão",
   onSendMessage,
+  centered = false,
 }: MessageComposerProps) {
   const [text, setText] = useState("");
   const [trigger, setTrigger] = useState<QuickReplyTrigger | null>(null);
@@ -43,6 +45,7 @@ export function MessageComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const canSend = Boolean(onSendMessage);
+  const hasText = Boolean(text.trim());
 
   const suggestions = useMemo(
     () => (trigger ? filterQuickReplies(quickReplies, trigger.query) : []),
@@ -51,6 +54,15 @@ export function MessageComposer({
 
   const popoverOpen = Boolean(trigger);
   const hasSuggestions = suggestions.length > 0;
+
+  // Auto-ajuste de 1 a 6 linhas sem alça de redimensionar manual.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(MAX_TEXTAREA_HEIGHT, Math.max(24, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+  }, [text]);
 
   const updateTrigger = useCallback((value: string, caret: number) => {
     setTrigger(detectQuickReplyTrigger(value, caret));
@@ -66,9 +78,6 @@ export function MessageComposer({
       window.requestAnimationFrame(() => {
         const element = textareaRef.current;
         if (!element) return;
-        // preventScroll: o foco programático não pode deslocar os ancestrais
-        // overflow-hidden do painel (o browser rola todos os ancestrais
-        // scrolláveis para expor o alvo, inclusive a raiz h-[100dvh]).
         element.focus({ preventScroll: true });
         element.setSelectionRange(result.caret, result.caret);
       });
@@ -76,7 +85,6 @@ export function MessageComposer({
     [text, trigger],
   );
 
-  /** Envio real (produção): POST autenticado; nunca envia resposta rápida sozinha. */
   const handleSend = async () => {
     const value = text.trim();
     if (!onSendMessage || !value || sending) return;
@@ -87,14 +95,14 @@ export function MessageComposer({
       setText("");
       setTrigger(null);
     } catch (error) {
-      // Mantém o rascunho: falha de confirmação não pode apagar o texto.
-      setSendError(error instanceof Error ? error.message : "Não foi possível confirmar o envio.");
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível confirmar o envio.",
+      );
     } finally {
       setSending(false);
     }
   };
 
-  /** Botão "/" do compositor: insere a barra e abre as sugestões. */
   const openSuggestions = () => {
     const separator = text.length > 0 && !/\s$/.test(text) ? " " : "";
     const next = `${text}${separator}/`;
@@ -113,7 +121,6 @@ export function MessageComposer({
     if (!popoverOpen) {
       if (event.key === "Escape") setTrigger(null);
       if (event.key === "Enter" && !event.shiftKey && canSend) {
-        // Mesmo contrato da produção: Enter envia, Shift+Enter quebra a linha.
         event.preventDefault();
         void handleSend();
       }
@@ -142,180 +149,157 @@ export function MessageComposer({
   };
 
   return (
-    <div className="relative shrink-0 border-t border-line bg-surface px-3 pb-3 pt-2.5 sm:px-4">
-      {popoverOpen && (
-        <div
-          role="listbox"
-          aria-label="Sugestões de respostas rápidas"
-          className="absolute bottom-full left-2 right-2 z-30 mb-2 overflow-hidden rounded-panel border border-line bg-surface shadow-pop animate-slide-up sm:left-4 sm:right-auto sm:w-[26rem]"
-        >
-          <div className="flex items-center gap-2 border-b border-line bg-raised px-3 py-2">
-            <SparklesIcon className="h-3.5 w-3.5 text-accent" />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
-              Respostas rápidas
-            </span>
-            {trigger?.query && (
-              <span className="ml-auto rounded-full bg-surface px-2 py-0.5 font-mono text-[10.5px] text-ink-subtle ring-1 ring-line">
-                /{trigger.query}
-              </span>
+    <div className="shrink-0 bg-bg px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+      <div className={cn("relative w-full", centered && "mx-auto max-w-[880px]")}>
+        {popoverOpen && (
+          <div
+            role="listbox"
+            aria-label="Sugestões de respostas rápidas"
+            className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-[560px] overflow-hidden rounded-lg border border-line bg-surface shadow-e2 animate-popover-in"
+          >
+            {hasSuggestions ? (
+              <div className="max-h-[212px] overflow-y-auto p-1.5">
+                {suggestions.map((reply, index) => {
+                  const active = index === activeIndex;
+                  return (
+                    <button
+                      key={reply.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        insertSuggestion(reply);
+                      }}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      className={cn(
+                        "flex h-10 w-full items-center gap-2.5 rounded-control px-3 text-left transition-colors duration-150",
+                        active ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2",
+                      )}
+                    >
+                      <Kbd className="shrink-0">/{reply.shortcut}</Kbd>
+                      <span className="min-w-0 flex-1 truncate text-body">
+                        {reply.content}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-4 py-5 text-center">
+                <p className="text-body font-medium text-ink-3">
+                  Nenhuma resposta encontrada.
+                </p>
+              </div>
             )}
           </div>
+        )}
 
-          {hasSuggestions ? (
-            <div className="max-h-64 overflow-y-auto p-1">
-              {suggestions.map((reply, index) => (
-                <button
-                  key={reply.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === activeIndex}
-                  onMouseDown={(event) => {
-                    // mantém o foco no textarea para preservar o cursor
-                    event.preventDefault();
-                    insertSuggestion(reply);
-                  }}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  className={cn(
-                    "flex w-full items-start gap-2.5 rounded-[0.6rem] px-2.5 py-2 text-left transition-colors",
-                    index === activeIndex ? "bg-accent-soft" : "hover:bg-raised",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold",
-                      index === activeIndex
-                        ? "bg-accent text-white"
-                        : "bg-raised text-ink-muted ring-1 ring-line",
-                    )}
-                  >
-                    /{reply.shortcut}
-                  </span>
-                  <span className="line-clamp-2 min-w-0 text-[12.5px] leading-[1.45] text-ink-muted">
-                    {reply.content}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="px-4 py-6 text-center">
-              <p className="text-[13px] font-medium text-ink">Nenhuma resposta encontrada</p>
-              <p className="mt-1 text-xs text-ink-subtle">
-                Ajuste o atalho digitado ou cadastre uma nova resposta rápida.
-              </p>
-            </div>
+        <div
+          className={cn(
+            "flex min-h-[56px] items-end gap-2.5 rounded-xl border border-line-strong bg-surface px-3 py-2",
+            "transition-[border-color,box-shadow] duration-150 ease-emphasized",
+            "focus-within:border-primary focus-within:shadow-[0_0_0_5px_var(--focus-ring)]",
           )}
-
-          <div className="flex items-center gap-3 border-t border-line bg-raised px-3 py-1.5 text-[10.5px] text-ink-subtle">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-line bg-surface px-1 font-sans">↑</kbd>
-              <kbd className="rounded border border-line bg-surface px-1 font-sans">↓</kbd>
-              navegar
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-line bg-surface px-1 font-sans">↵</kbd>
-              inserir
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-line bg-surface px-1 font-sans">esc</kbd>
-              fechar
-            </span>
-          </div>
-        </div>
-      )}
-
-      <div
-        className={cn(
-          "flex items-end gap-2 rounded-panel border border-line bg-raised/70 px-2.5 py-2",
-          "transition-[border-color,box-shadow] duration-150",
-          "focus-within:border-accent/40 focus-within:bg-surface focus-within:ring-2 focus-within:ring-accent/12",
-        )}
-      >
-        <button
-          type="button"
-          onClick={openSuggestions}
-          title="Inserir resposta rápida (/)"
-          aria-label="Inserir resposta rápida"
-          className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-surface hover:text-accent"
         >
-          <span className="font-mono text-sm font-semibold">/</span>
-        </button>
-
-        <textarea
-          ref={textareaRef}
-          value={text}
-          rows={1}
-          maxLength={4096}
-          placeholder={canSend ? "Escreva uma mensagem… use / para respostas rápidas" : "Escreva um rascunho… use / para respostas rápidas"}
-          aria-label={canSend ? "Mensagem" : "Rascunho de mensagem"}
-          onChange={(event) => {
-            const { value, selectionStart } = event.target;
-            setText(value);
-            updateTrigger(value, selectionStart);
-          }}
-          onKeyDown={handleKeyDown}
-          onBlur={() => setTrigger(null)}
-          className="max-h-36 min-h-[26px] flex-1 resize-y bg-transparent py-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
-        />
-
-        {canSend ? (
           <button
             type="button"
-            onClick={() => void handleSend()}
-            disabled={sending || !text.trim()}
-            title="Enviar mensagem"
-            aria-label="Enviar mensagem"
-            className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:bg-ink/5 disabled:text-ink-faint"
+            onClick={openSuggestions}
+            title="Respostas rápidas (/)"
+            aria-label="Inserir resposta rápida"
+            className="mb-1 inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-xs border border-line bg-surface-2 px-2 font-mono text-aux font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-primary"
           >
-            {sending ? <Spinner className="h-4 w-4" /> : <SendIcon className="h-4 w-4" />}
+            /
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled
-            title={disabledReason}
-            aria-label={disabledReason}
-            className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ink/5 text-ink-faint"
-          >
-            <SendIcon className="h-4 w-4" />
-          </button>
+
+          <textarea
+            ref={textareaRef}
+            value={text}
+            rows={1}
+            maxLength={4096}
+            placeholder={
+              canSend
+                ? "Escreva uma mensagem... use / para respostas rápidas"
+                : "Escreva um rascunho... use / para respostas rápidas"
+            }
+            aria-label={canSend ? "Mensagem" : "Rascunho de mensagem"}
+            onChange={(event) => {
+              const { value, selectionStart } = event.target;
+              setText(value);
+              updateTrigger(value, selectionStart);
+            }}
+            onKeyDown={handleKeyDown}
+            onBlur={() => setTrigger(null)}
+            className="max-h-[132px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-bubble leading-[22px] text-ink outline-none placeholder:text-ink-3"
+          />
+
+          {canSend ? (
+            <button
+              type="button"
+              onClick={() => void handleSend()}
+              disabled={sending || !hasText}
+              title={hasText ? "Enviar mensagem" : "Digite uma mensagem para enviar"}
+              aria-label="Enviar mensagem"
+              className={cn(
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-emphasized",
+                hasText && !sending
+                  ? "bg-primary text-on-primary hover:bg-primary-hover active:bg-primary-press"
+                  : "cursor-not-allowed bg-surface-2 text-ink-3",
+              )}
+            >
+              {sending ? <Spinner className="h-4 w-4" /> : <SendIcon className="h-4 w-4" />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title={disabledReason}
+              aria-label={disabledReason}
+              className="flex h-10 w-10 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-surface-2 text-ink-3"
+            >
+              <SendIcon className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {sendError && (
+          <p role="alert" className="mt-1.5 px-2 text-aux font-medium text-danger">
+            {sendError}
+          </p>
         )}
-      </div>
 
-      {sendError && (
-        <p role="alert" className="mt-1.5 px-1 text-[11.5px] font-medium text-danger">
-          {sendError}
+        <p className="mt-2 hidden flex-wrap items-center gap-1.5 px-2 text-caption text-ink-3 md:flex">
+          {canSend ? (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Enter</Kbd> envia
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Shift+Enter</Kbd> quebra a linha
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>/</Kbd> respostas rápidas
+              </span>
+            </>
+          ) : (
+            <>
+              <span>Rascunho local</span>
+              <span aria-hidden="true">·</span>
+              <span>{disabledReason}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Shift+Enter</Kbd> quebra a linha
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>/</Kbd> respostas rápidas
+              </span>
+            </>
+          )}
         </p>
-      )}
-
-      <p className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-ink-subtle">
-        {canSend ? (
-          <>
-            <span>Enter envia</span>
-            <span aria-hidden>·</span>
-            <span>Shift+Enter quebra a linha</span>
-            <span aria-hidden>·</span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1 py-0.5 text-[10px] text-ink-subtle">
-                /
-              </kbd>
-              respostas rápidas
-            </span>
-          </>
-        ) : (
-          <>
-            <span>Rascunho local</span>
-            <span aria-hidden>·</span>
-            <span>{disabledReason}</span>
-            <span aria-hidden>·</span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1 py-0.5 text-[10px] text-ink-subtle">
-                <CornerDownLeftIcon className="h-2.5 w-2.5" />
-              </kbd>
-              nova linha
-            </span>
-          </>
-        )}
-      </p>
+      </div>
     </div>
   );
 }

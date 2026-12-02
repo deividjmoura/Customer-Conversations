@@ -1,6 +1,8 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { AlertIcon, CircleCheckIcon, InfoIcon, LoaderIcon, XIcon } from "./icons";
-import type { ReactNode } from "react";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -14,7 +16,7 @@ export function Spinner({ className }: { className?: string }) {
 export function Skeleton({ className }: { className?: string }) {
   return (
     <div
-      className={cn("animate-pulse-soft rounded-card bg-ink/[0.06]", className)}
+      className={cn("animate-pulse-soft rounded-md bg-surface-2", className)}
       aria-hidden="true"
     />
   );
@@ -48,22 +50,17 @@ export function EmptyState({
       {icon && (
         <div
           className={cn(
-            "flex items-center justify-center rounded-full bg-raised text-ink-subtle ring-1 ring-line",
-            compact ? "h-9 w-9 [&_svg]:h-4 [&_svg]:w-4" : "h-12 w-12 [&_svg]:h-5 [&_svg]:w-5",
+            "flex items-center justify-center text-ink-3",
+            compact ? "[&_svg]:h-6 [&_svg]:w-6" : "[&_svg]:h-8 [&_svg]:w-8",
           )}
         >
           {icon}
         </div>
       )}
       <div className="space-y-1">
-        <p className={cn("font-semibold text-ink", compact ? "text-[13px]" : "text-sm")}>{title}</p>
+        <p className="text-body font-semibold text-ink">{title}</p>
         {description && (
-          <p
-            className={cn(
-              "mx-auto max-w-xs text-ink-subtle",
-              compact ? "text-xs leading-5" : "text-[13px] leading-6",
-            )}
-          >
+          <p className="mx-auto max-w-xs text-aux leading-5 text-ink-3">
             {description}
           </p>
         )}
@@ -73,24 +70,24 @@ export function EmptyState({
   );
 }
 
-type AlertTone = "success" | "warning" | "danger" | "info";
+export type AlertTone = "success" | "warning" | "danger" | "info";
 
 const ALERT_STYLES: Record<AlertTone, { box: string; icon: ReactNode }> = {
   success: {
-    box: "bg-success-soft text-success ring-success/15",
-    icon: <CircleCheckIcon className="h-4 w-4" />,
+    box: "border-ok-border bg-ok-tint text-ok",
+    icon: <CircleCheckIcon className="h-5 w-5" />,
   },
   warning: {
-    box: "bg-warning-soft text-warning ring-warning/15",
-    icon: <AlertIcon className="h-4 w-4" />,
+    box: "border-warn-border bg-warn-tint text-warn",
+    icon: <AlertIcon className="h-5 w-5" />,
   },
   danger: {
-    box: "bg-danger-soft text-danger ring-danger/15",
-    icon: <AlertIcon className="h-4 w-4" />,
+    box: "border-danger-border bg-danger-tint text-danger",
+    icon: <AlertIcon className="h-5 w-5" />,
   },
   info: {
-    box: "bg-info-soft text-info ring-info/15",
-    icon: <InfoIcon className="h-4 w-4" />,
+    box: "border-primary-border bg-primary-tint text-primary",
+    icon: <InfoIcon className="h-5 w-5" />,
   },
 };
 
@@ -102,20 +99,24 @@ interface AlertProps {
   className?: string;
 }
 
+/**
+ * Banner contextual com ícone 20px, título 14/600 e corpo 13px.
+ */
 export function Alert({ tone = "info", children, title, onDismiss, className }: AlertProps) {
   const style = ALERT_STYLES[tone];
   return (
     <div
       role={tone === "danger" ? "alert" : "status"}
+      aria-live={tone === "danger" ? "assertive" : "polite"}
       className={cn(
-        "flex items-start gap-2.5 rounded-card px-3 py-2.5 text-[13px] leading-5 ring-1 ring-inset",
+        "flex items-start gap-3 rounded-md border px-4 py-3 text-aux leading-5",
         style.box,
         className,
       )}
     >
-      <span className="mt-px shrink-0">{style.icon}</span>
+      <span className="mt-0.5 shrink-0">{style.icon}</span>
       <div className="min-w-0 flex-1 space-y-0.5">
-        {title && <p className="font-semibold">{title}</p>}
+        {title && <p className="text-body font-semibold">{title}</p>}
         <div className="[&_a]:underline">{children}</div>
       </div>
       {onDismiss && (
@@ -123,11 +124,71 @@ export function Alert({ tone = "info", children, title, onDismiss, className }: 
           type="button"
           onClick={onDismiss}
           aria-label="Fechar aviso"
-          className="rounded-full p-1 transition-colors hover:bg-black/5"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-current transition-opacity hover:opacity-75"
         >
-          <XIcon className="h-3.5 w-3.5" />
+          <XIcon className="h-4 w-4" />
         </button>
       )}
+    </div>
+  );
+}
+
+/** Alias semântico de Banner. */
+export const Banner = Alert;
+
+export interface ToastData {
+  id: string;
+  message: string;
+  tone?: "default" | "success" | "danger";
+}
+
+export function Toast({
+  toast,
+  onDismiss,
+}: {
+  toast: ToastData | null;
+  onDismiss: () => void;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!toast) {
+      setVisible(false);
+      return;
+    }
+    setVisible(true);
+    const timer = window.setTimeout(() => {
+      onDismiss();
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast, onDismiss]);
+
+  if (!toast || !visible) return null;
+
+  const isError = toast.tone === "danger";
+
+  return (
+    <div
+      role={isError ? "alert" : "status"}
+      aria-live={isError ? "assertive" : "polite"}
+      className={cn(
+        "fixed bottom-4 left-1/2 z-50 flex max-w-[min(92vw,24rem)] -translate-x-1/2 items-center gap-2.5 rounded-md border px-4 py-3 text-body shadow-e2 animate-popover-in md:left-auto md:right-4 md:translate-x-0",
+        isError
+          ? "border-danger-border bg-danger-tint text-danger"
+          : "border-line bg-surface text-ink",
+      )}
+    >
+      {toast.tone === "success" && <CircleCheckIcon className="h-4 w-4 shrink-0 text-ok" />}
+      {isError && <AlertIcon className="h-4 w-4 shrink-0 text-danger" />}
+      <span className="min-w-0 flex-1 font-medium">{toast.message}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Fechar notificação"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-surface-2 hover:text-ink"
+      >
+        <XIcon className="h-3.5 w-3.5" />
+      </button>
     </div>
   );
 }

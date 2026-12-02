@@ -1,10 +1,11 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Tokens visuais do produto.
+ * Tokens visuais do sistema "Lagom Fjord".
  *
- * As cores são triplas RGB em variáveis CSS (ver `globals.css`), o que permite
- * `bg-accent/12` e mantém um único ponto de mudança para toda a interface.
+ * Todas as cores apontam exclusivamente para variáveis CSS declaradas em
+ * `src/app/globals.css`, atendendo aos temas Claro, Escuro e Sistema sem
+ * necessidade de variantes `dark:` nos componentes.
  */
 const config: Config = {
   content: [
@@ -15,20 +16,34 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        bg: "var(--bg)",
         canvas: "rgb(var(--canvas) / <alpha-value>)",
-        surface: "rgb(var(--surface) / <alpha-value>)",
+        surface: {
+          DEFAULT: "var(--surface)",
+          2: "var(--surface-2)",
+        },
         raised: "rgb(var(--raised) / <alpha-value>)",
-        ink: {
-          DEFAULT: "rgb(var(--ink) / <alpha-value>)",
-          muted: "rgb(var(--ink-muted) / <alpha-value>)",
-          subtle: "rgb(var(--ink-subtle) / <alpha-value>)",
-          faint: "rgb(var(--ink-faint) / <alpha-value>)",
-          inverse: "rgb(var(--ink-inverse) / <alpha-value>)",
-        },
         line: {
-          DEFAULT: "rgb(var(--line) / <alpha-value>)",
-          strong: "rgb(var(--line-strong) / <alpha-value>)",
+          DEFAULT: "var(--line)",
+          strong: "var(--line-strong)",
         },
+        ink: {
+          DEFAULT: "rgb(var(--ink-rgb) / <alpha-value>)",
+          2: "var(--ink-2)",
+          3: "var(--ink-3)",
+          muted: "var(--ink-2)",
+          subtle: "rgb(var(--rail-icon-rgb) / <alpha-value>)",
+          faint: "var(--ink-3)",
+          inverse: "var(--on-primary)",
+        },
+        primary: {
+          DEFAULT: "var(--primary)",
+          hover: "var(--primary-hover)",
+          press: "var(--primary-press)",
+          tint: "var(--primary-tint)",
+          border: "var(--primary-border)",
+        },
+        "on-primary": "var(--on-primary)",
         accent: {
           DEFAULT: "rgb(var(--accent) / <alpha-value>)",
           strong: "rgb(var(--accent-strong) / <alpha-value>)",
@@ -36,19 +51,45 @@ const config: Config = {
           ring: "rgb(var(--accent-ring) / <alpha-value>)",
           fg: "rgb(var(--accent-fg) / <alpha-value>)",
         },
-        // Mantido para não quebrar imports antigos; aponta para o acento atual.
-        brand: {
-          50: "rgb(var(--accent-soft) / <alpha-value>)",
-          100: "rgb(var(--accent-soft) / <alpha-value>)",
-          200: "rgb(var(--accent-ring) / <alpha-value>)",
-          300: "rgb(var(--accent-ring) / <alpha-value>)",
-          400: "rgb(var(--accent) / <alpha-value>)",
-          500: "rgb(var(--accent) / <alpha-value>)",
-          600: "rgb(var(--accent) / <alpha-value>)",
-          700: "rgb(var(--accent-strong) / <alpha-value>)",
-          800: "rgb(var(--accent-strong) / <alpha-value>)",
-          900: "rgb(var(--accent-strong) / <alpha-value>)",
-          950: "rgb(var(--accent-strong) / <alpha-value>)",
+        bubble: {
+          out: "var(--bubble-out)",
+          in: "var(--bubble-in)",
+          "out-ink": "var(--bubble-out-ink)",
+          "out-meta": "var(--bubble-out-meta)",
+          "out-surface": "var(--bubble-out-surface)",
+          "out-line": "var(--bubble-out-line)",
+        },
+        ok: {
+          DEFAULT: "rgb(var(--ok-rgb) / <alpha-value>)",
+          tint: "var(--ok-tint)",
+          border: "var(--ok-border)",
+        },
+        warn: {
+          DEFAULT: "rgb(var(--warn-rgb) / <alpha-value>)",
+          tint: "var(--warn-tint)",
+          border: "var(--warn-border)",
+        },
+        danger: {
+          DEFAULT: "rgb(var(--danger-rgb) / <alpha-value>)",
+          tint: "var(--danger-tint)",
+          soft: "rgb(var(--danger-soft) / <alpha-value>)",
+          border: "var(--danger-border)",
+          on: "var(--on-danger)",
+        },
+        violet: {
+          DEFAULT: "var(--violet)",
+          tint: "var(--violet-tint)",
+          border: "var(--violet-border)",
+          50: "var(--violet-tint)",
+          100: "var(--violet-tint)",
+          200: "var(--violet-border)",
+          600: "var(--violet)",
+          700: "var(--violet)",
+        },
+        neutral: {
+          DEFAULT: "var(--neutral)",
+          tint: "var(--neutral-tint)",
+          border: "var(--neutral-border)",
         },
         success: {
           DEFAULT: "rgb(var(--success) / <alpha-value>)",
@@ -58,21 +99,13 @@ const config: Config = {
           DEFAULT: "rgb(var(--warning) / <alpha-value>)",
           soft: "rgb(var(--warning-soft) / <alpha-value>)",
         },
-        danger: {
-          DEFAULT: "rgb(var(--danger) / <alpha-value>)",
-          soft: "rgb(var(--danger-soft) / <alpha-value>)",
-        },
         info: {
           DEFAULT: "rgb(var(--info) / <alpha-value>)",
           soft: "rgb(var(--info-soft) / <alpha-value>)",
         },
-        // Paleta exclusiva das etiquetas (mantém o nome "violet" esperado pela API).
-        violet: {
-          50: "#F3EFFA",
-          100: "#EBE4F6",
-          200: "#DED2EF",
-          600: "#6A4F9B",
-          700: "#5B4188",
+        overlay: {
+          DEFAULT: "var(--overlay)",
+          soft: "var(--overlay-soft)",
         },
         sidebar: {
           DEFAULT: "rgb(var(--sidebar) / <alpha-value>)",
@@ -83,60 +116,100 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
-        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+        display: [
+          "var(--font-display)",
+          "var(--font-sans)",
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "sans-serif",
+        ],
+        sans: [
+          "var(--font-sans)",
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "Segoe UI",
+          "Roboto",
+          "Helvetica Neue",
+          "Arial",
+          "sans-serif",
+        ],
+        mono: [
+          "ui-monospace",
+          "SF Mono",
+          "Menlo",
+          "Consolas",
+          "monospace",
+        ],
       },
       fontSize: {
-        "2xs": ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.01em" }],
-        "3xl": ["1.75rem", { lineHeight: "2.125rem", letterSpacing: "-0.02em" }],
+        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
+        caption: ["0.75rem", { lineHeight: "1rem" }],
+        aux: ["0.8125rem", { lineHeight: "1.125rem" }],
+        body: ["0.875rem", { lineHeight: "1.25rem" }],
+        bubble: ["0.9375rem", { lineHeight: "1.375rem" }],
+        "modal-title": ["1.25rem", { lineHeight: "1.625rem" }],
+        "page-title": ["1.5rem", { lineHeight: "1.875rem" }],
       },
       borderRadius: {
-        control: "0.625rem",
-        card: "0.875rem",
-        panel: "1.125rem",
+        xs: "var(--r-xs)",
+        control: "var(--r-sm)",
+        md: "var(--r-md)",
+        lg: "var(--r-lg)",
+        xl: "var(--r-xl)",
+        full: "var(--r-full)",
+        card: "var(--r-md)",
+        panel: "var(--r-lg)",
+        bubble: "18px",
+        tail: "6px",
       },
       boxShadow: {
-        card: "0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.05)",
-        raised: "0 1px 2px rgb(15 23 42 / 0.05), 0 8px 20px -12px rgb(15 23 42 / 0.18)",
-        pop: "0 12px 40px -16px rgb(15 23 42 / 0.28), 0 2px 8px rgb(15 23 42 / 0.06)",
-        drawer: "-24px 0 60px -32px rgb(15 23 42 / 0.35)",
+        e1: "var(--e1)",
+        e2: "var(--e2)",
+        e3: "var(--e3)",
+        card: "var(--e1)",
+        raised: "var(--e2)",
+        pop: "var(--e2)",
+        drawer: "var(--e3)",
       },
       transitionTimingFunction: {
         emphasized: "cubic-bezier(0.2, 0.8, 0.2, 1)",
       },
       keyframes: {
-        "fade-in": {
-          "0%": { opacity: "0" },
-          "100%": { opacity: "1" },
+        "dialog-in": {
+          "0%": { opacity: "0", transform: "scale(0.98)" },
+          "100%": { opacity: "1", transform: "scale(1)" },
         },
-        "fade-up": {
-          "0%": { opacity: "0", transform: "translateY(6px)" },
+        "sheet-up": {
+          "0%": { opacity: "0", transform: "translateY(20px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        "popover-in": {
+          "0%": { opacity: "0", transform: "translateY(-2px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
         },
         "slide-left": {
           "0%": { opacity: "0", transform: "translateX(16px)" },
           "100%": { opacity: "1", transform: "translateX(0)" },
         },
-        "slide-up": {
-          "0%": { opacity: "0", transform: "translateY(12px) scale(0.99)" },
-          "100%": { opacity: "1", transform: "translateY(0) scale(1)" },
-        },
-        "slide-in-left": {
-          "0%": { opacity: "0", transform: "translateX(-16px)" },
-          "100%": { opacity: "1", transform: "translateX(0)" },
-        },
         "pulse-soft": {
           "0%, 100%": { opacity: "1" },
           "50%": { opacity: "0.45" },
         },
+        "dock-ping": {
+          "0%": { transform: "scale(1)" },
+          "50%": { transform: "scale(1.28)" },
+          "100%": { transform: "scale(1)" },
+        },
       },
       animation: {
-        "fade-in": "fade-in 0.18s ease-out both",
-        "fade-up": "fade-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both",
-        "slide-left": "slide-left 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both",
-        "slide-in-left": "slide-in-left 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both",
-        "slide-up": "slide-up 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both",
-        "pulse-soft": "pulse-soft 1.8s ease-in-out infinite",
+        "dialog-in": "dialog-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both",
+        "sheet-up": "sheet-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both",
+        "popover-in": "popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both",
+        "slide-left": "slide-left 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both",
+        "pulse-soft": "pulse-soft 1.4s ease-in-out infinite",
+        "dock-ping": "dock-ping 320ms cubic-bezier(0.2, 0.8, 0.2, 1) 1",
       },
     },
   },

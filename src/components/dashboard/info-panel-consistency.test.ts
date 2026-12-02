@@ -4,12 +4,11 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 /**
- * Contrato de estabilidade de layout do painel de informações do cliente
- * (campos de gestão): o mesmo componente é montado no estado vazio (coluna
- * fixa) e com um chat aberto (gaveta). Larguras diferentes entre os dois
- * contêineres causam reflow visível ao abrir/minimizar um chat, e a ausência
- * de scrollbar-gutter estável desloca os campos horizontalmente quando a
- * barra de rolagem aparece/desaparece. Este teste trava os dois requisitos.
+ * Contrato de estabilidade de layout do painel de informações do contato:
+ * - largura canônica unificada de 360px tanto na coluna que empurra o conteúdo
+ *   no desktop (>= 1200px) quanto na gaveta (768-1199px e modo dividido);
+ * - scrollbar-gutter estável no corpo rolável;
+ * - gaveta animada apenas por transform/opacity (animate-slide-left / animate-sheet-up).
  */
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -17,11 +16,9 @@ const shell = readFileSync(path.join(dir, "dashboard-shell.tsx"), "utf8");
 const infoPanel = readFileSync(path.join(dir, "customer-info-panel.tsx"), "utf8");
 
 describe("Estabilidade de layout do painel de informações", () => {
-  it("usa a MESMA largura no estado vazio e na gaveta do chat (sem reflow de 8px)", () => {
-    // Largura canônica: 21.5rem (336→344px unificados).
-    const occurrences = shell.split("w-[21.5rem]").length - 1;
-    expect(occurrences).toBeGreaterThanOrEqual(2);
-    // A largura antiga (21rem) não pode permanecer em nenhum contêiner.
+  it("usa a mesma largura canônica de 360px na coluna desktop e na gaveta", () => {
+    const occurrences = shell.split("360px").length - 1;
+    expect(occurrences).toBeGreaterThanOrEqual(3);
     expect(shell).not.toContain("w-[21rem]");
   });
 
@@ -29,10 +26,7 @@ describe("Estabilidade de layout do painel de informações", () => {
     expect(infoPanel).toContain("[scrollbar-gutter:stable]");
   });
 
-  it("não anima largura/posição na gaveta (apenas transform/opacity)", () => {
-    // A gaveta usa animate-slide-left (transform-only) — nenhuma transição
-    // de width/height pode existir no contêiner da gaveta (recorte limitado
-    // ao bloco da gaveta: do marcador até o próximo painel do shell).
+  it("não anima largura/posição na gaveta sobreposta (apenas transform/opacity)", () => {
     const start = shell.indexOf("customer-info-drawer");
     const end = shell.indexOf("<ConnectionsPanel", start);
     const drawer = shell.slice(start, end === -1 ? undefined : end);

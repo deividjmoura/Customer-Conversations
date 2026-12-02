@@ -1,9 +1,31 @@
 "use client";
 
-import type { ConversationTag } from "@/lib/types";
-import { tagColorClass } from "@/lib/tags";
+import type { ConversationTag, TagColor } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { XIcon } from "@/components/ui/icons";
+import { CheckIcon, XIcon } from "@/components/ui/icons";
+
+/**
+ * Mapeamento de etiquetas para a paleta Lagom Fjord (fundo tint, texto na cor
+ * cheia e borda 1px com 25% de opacidade). "Sucesso" (emerald) inclui ícone de
+ * check para distinguir de "Verde" (brand) sem depender exclusivamente de cor.
+ */
+export const LAGOM_TAG_STYLES: Record<TagColor, string> = {
+  slate: "bg-neutral-tint text-neutral border-neutral-border",
+  brand: "bg-primary-tint text-primary border-primary-border",
+  emerald: "bg-ok-tint text-ok border-ok-border",
+  amber: "bg-warn-tint text-warn border-warn-border",
+  rose: "bg-danger-tint text-danger border-danger-border",
+  violet: "bg-violet-tint text-violet border-violet-border",
+};
+
+export const LAGOM_TAG_DOT: Record<TagColor, string> = {
+  slate: "bg-neutral",
+  brand: "bg-primary",
+  emerald: "bg-ok",
+  amber: "bg-warn",
+  rose: "bg-danger",
+  violet: "bg-violet",
+};
 
 export function TagChip({
   tag,
@@ -13,15 +35,19 @@ export function TagChip({
   size = "sm",
   disabled,
 }: {
-  tag: ConversationTag;
+  tag: Pick<ConversationTag, "name" | "color"> & { id?: string };
   onRemove?: () => void;
   onClick?: () => void;
   className?: string;
   size?: "sm" | "md";
   disabled?: boolean;
 }) {
+  const colorStyle = LAGOM_TAG_STYLES[tag.color] ?? LAGOM_TAG_STYLES.slate;
+  const isSuccess = tag.color === "emerald";
+
   const content = (
     <>
+      {isSuccess && <CheckIcon className="h-3 w-3 shrink-0" />}
       <span className="max-w-[9rem] truncate">{tag.name}</span>
       {onRemove && (
         <span
@@ -41,7 +67,7 @@ export function TagChip({
           }}
           aria-label={`Remover etiqueta ${tag.name}`}
           title={`Remover ${tag.name}`}
-          className="-mr-1 flex h-4 w-4 items-center justify-center rounded-full text-current/60 transition-colors hover:bg-black/10 hover:text-current"
+          className="-mr-1 flex h-4 w-4 items-center justify-center rounded-full opacity-70 transition-opacity hover:opacity-100"
         >
           <XIcon className="h-3 w-3" />
         </span>
@@ -50,11 +76,10 @@ export function TagChip({
   );
 
   const classes = cn(
-    "inline-flex items-center gap-1 rounded-full font-medium ring-1 ring-inset",
-    size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs",
-    tagColorClass(tag.color),
-    onClick && "transition-transform duration-150 hover:-translate-y-px",
-    disabled && "pointer-events-none opacity-60",
+    "inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-caption font-medium",
+    size === "md" && "h-7 px-3",
+    colorStyle,
+    disabled && "pointer-events-none opacity-55",
     className,
   );
 
@@ -91,13 +116,13 @@ export function TagChips({
   const hidden = selected.length - visible.length;
 
   return (
-    <span className={cn("flex flex-wrap items-center gap-1", className)}>
+    <span className={cn("inline-flex flex-wrap items-center gap-1", className)}>
       {visible.map((tag) => (
         <TagChip key={tag.id} tag={tag} size={size} />
       ))}
       {hidden > 0 && (
         <span
-          className="text-[11px] font-medium text-ink-subtle"
+          className="inline-flex h-6 items-center rounded-full border border-line bg-surface-2 px-2 text-caption font-medium tabular-nums text-ink-2"
           title={selected
             .slice(visible.length)
             .map((tag) => tag.name)

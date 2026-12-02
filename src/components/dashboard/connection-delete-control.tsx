@@ -2,17 +2,27 @@
 
 import { useState } from "react";
 import type { ConnectionOverview } from "@/lib/types";
+import { prettyPhone } from "@/lib/design";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/overlay";
+import { Dialog } from "@/components/ui/overlay";
 import { TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
+import { DropdownMenu } from "@/components/ui/menu";
+import { TrashIcon } from "@/components/ui/icons";
 
 interface ConnectionDeleteControlProps {
   connection: ConnectionOverview;
   onDeleted: () => void;
 }
 
-export function ConnectionDeleteControl({ connection, onDeleted }: ConnectionDeleteControlProps) {
+/**
+ * Isola a ação destrutiva de exclusão de conexão dentro do menu "⋯" com
+ * confirmação em segunda etapa (foco inicial em "Cancelar", não fecha por clique fora).
+ */
+export function ConnectionDeleteControl({
+  connection,
+  onDeleted,
+}: ConnectionDeleteControlProps) {
   const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,7 +45,7 @@ export function ConnectionDeleteControl({ connection, onDeleted }: ConnectionDel
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expectedPhone: confirmation.trim() }),
       });
-      const body = await response.json().catch(() => ({})) as { error?: string };
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) throw new Error(body.error || "Não foi possível excluir o cadastro.");
       setOpen(false);
       setConfirmation("");
@@ -49,41 +59,72 @@ export function ConnectionDeleteControl({ connection, onDeleted }: ConnectionDel
 
   return (
     <>
-      <Button size="sm" variant="danger" className="h-8" onClick={() => { setOpen(true); setError(null); }}>
-        Excluir cadastro
-      </Button>
-      <Modal
+      <DropdownMenu
+        label={`Mais ações para ${prettyPhone(connection.phone_number)}`}
+        items={[
+          {
+            label: "Excluir conexão",
+            icon: <TrashIcon />,
+            tone: "danger",
+            onSelect: () => {
+              setOpen(true);
+              setError(null);
+            },
+          },
+        ]}
+      />
+
+      <Dialog
         open={open}
         onClose={close}
-        title="Excluir cadastro do número"
-        description="Esta operação remove somente um cadastro sem sessão e sem conversas. O histórico e as credenciais existentes são preservados."
-        size="sm"
+        disableOverlayClose
+        icon={<TrashIcon />}
+        iconTone="danger"
+        title="Excluir conexão"
+        description="Esta operação remove somente um cadastro sem sessão ativa e sem conversas vinculadas. O histórico e as credenciais existentes permanecem protegidos."
+        size="confirm"
         footer={
           <>
-            <Button variant="ghost" size="sm" onClick={close} disabled={busy}>Cancelar</Button>
             <Button
-              variant="danger"
-              size="sm"
+              data-dialog-cancel="true"
+              variant="secondary"
+              onClick={close}
+              disabled={busy}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="danger-solid"
+              loading={busy}
               onClick={() => void remove()}
               disabled={busy || confirmation.trim() !== connection.phone_number}
             >
-              {busy ? "Verificando…" : "Excluir cadastro"}
+              {busy ? "Verificando…" : "Excluir conexão"}
             </Button>
           </>
         }
       >
-        <p className="text-[12px] leading-5 text-ink-muted">Para evitar excluir o número errado, digite exatamente:</p>
-        <p className="mt-1 font-mono text-[13px] font-semibold text-ink">{connection.phone_number}</p>
+        <p className="text-aux leading-5 text-ink-2">
+          Para confirmar o número exato, digite{" "}
+          <span className="whitespace-nowrap font-mono font-semibold text-ink">
+            {connection.phone_number}
+          </span>
+          :
+        </p>
         <TextInput
           value={confirmation}
           onChange={(event) => setConfirmation(event.target.value)}
-          placeholder="+5547999999999"
+          placeholder={connection.phone_number}
           autoComplete="off"
-          className="mt-3 font-mono"
+          className="mt-3 font-mono tabular-nums"
           aria-label="Confirme o telefone exato"
         />
-        {error && <Alert tone="danger" className="mt-3">{error}</Alert>}
-      </Modal>
+        {error && (
+          <Alert tone="danger" className="mt-3">
+            {error}
+          </Alert>
+        )}
+      </Dialog>
     </>
   );
 }

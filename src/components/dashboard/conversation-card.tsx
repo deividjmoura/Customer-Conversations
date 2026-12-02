@@ -1,148 +1,130 @@
 "use client";
 
-import type { ConversationSummary, ConversationTag } from "@/lib/types";
-import { CONNECTION_STATUS_LABELS, MESSAGE_TYPE_LABELS } from "@/lib/types";
+import type { ConversationSummary, ConversationTag, MessageType } from "@/lib/types";
+import { ACCOUNT_TYPE_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatCardTime } from "@/lib/format";
-import { phoneTail, previewTextOf } from "@/lib/design";
-import { connectionTone } from "@/lib/status";
-import { TONE_DOT } from "@/lib/status";
+import { phoneTail, prettyPhone, previewTextOf } from "@/lib/design";
+import { formatRelative } from "@/lib/format";
 import { Avatar } from "@/components/ui/avatar";
-import {
-  AudioIcon,
-  FileIcon,
-  ImageIcon,
-  VideoIcon,
-} from "@/components/ui/icons";
+import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
 import { TagChips } from "./tag-chips";
 
 interface ConversationCardProps {
   conversation: ConversationSummary;
   tags: ConversationTag[];
   selected: boolean;
-  onSelect: (id: string) => void;
+  onSelect: () => void;
 }
 
-function PreviewIcon({ type }: { type: ConversationSummary["last_message_type"] }) {
-  const className = "h-3.5 w-3.5 shrink-0 text-ink-faint";
-  switch (type) {
-    case "image":
-      return <ImageIcon className={className} />;
-    case "audio":
-      return <AudioIcon className={className} />;
-    case "video":
-      return <VideoIcon className={className} />;
-    case "document":
-      return <FileIcon className={className} />;
-    default:
-      return null;
-  }
+function TypeGlyph({ type }: { type: MessageType | null }) {
+  if (!type || type === "text") return null;
+  const cls = "inline h-3.5 w-3.5 shrink-0 text-ink-3";
+  if (type === "image") return <ImageIcon className={cls} />;
+  if (type === "audio") return <AudioIcon className={cls} />;
+  if (type === "video") return <VideoIcon className={cls} />;
+  return <FileIcon className={cls} />;
 }
 
-/**
- * Cartão compacto do quadro: nome e última mensagem conduzem a leitura;
- * o resto (etiquetas, número responsável, não lidas) fica em segundo plano.
- */
-export function ConversationCard({ conversation, tags, selected, onSelect }: ConversationCardProps) {
+export function ConversationCard({
+  conversation,
+  tags,
+  selected,
+  onSelect,
+}: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
-  const isMedia = Boolean(conversation.last_message_type && conversation.last_message_type !== "text");
-  const mediaLabel = conversation.last_message_type
-    ? MESSAGE_TYPE_LABELS[conversation.last_message_type]
-    : null;
+  const preview = previewTextOf(conversation);
+  const fullDestination = `${ACCOUNT_TYPE_LABELS[conversation.connection_type]} · ${prettyPhone(
+    conversation.connection_phone,
+  )}`;
+  const tail = phoneTail(conversation.connection_phone);
 
   return (
     <button
       type="button"
-      onClick={() => onSelect(conversation.id)}
+      onClick={onSelect}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "group relative w-full rounded-card border px-3 py-2.5 text-left",
-        "transition-[border-color,background-color,box-shadow] duration-150 ease-emphasized",
+        "group relative grid w-full min-w-0 grid-rows-[auto_2.5rem_1.5rem] gap-2 overflow-hidden rounded-md border px-3.5 py-3 text-left",
+        "transition-[border-color,box-shadow,background-color] duration-150 ease-emphasized",
         selected
-          ? "border-accent/35 bg-accent-soft/45 shadow-card"
-          : "border-line/70 bg-surface hover:border-line-strong hover:bg-raised/70",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas",
+          ? "border-primary bg-primary-tint"
+          : "border-line bg-surface hover:border-line-strong hover:shadow-e1",
       )}
     >
-      {selected && (
-        <span className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-accent" aria-hidden />
-      )}
-
-      <div className="flex gap-2.5">
+      {/* Linha 1: Avatar 36px + nome em destaque + horário relativo + contador não lidas */}
+      <div className="flex min-w-0 items-center gap-2.5">
         <Avatar
           name={conversation.customer_name}
           src={conversation.customer_avatar}
           size="sm"
-          statusDot={conversation.connection_status === "connected" ? "online" : "offline"}
-          className="mt-0.5"
+          statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-[13px] leading-5",
-                unread ? "font-semibold text-ink" : "font-medium text-ink",
-              )}
-            >
-              {conversation.customer_name}
-            </span>
-            <span className="shrink-0 text-[11px] tabular-nums text-ink-subtle">
-              {formatCardTime(conversation.last_message_at)}
-            </span>
-          </div>
+        <span className="min-w-0 flex-1 truncate text-body font-semibold tracking-tight text-ink">
+          {conversation.customer_name}
+        </span>
 
-          <p
+        <div className="flex shrink-0 items-center gap-1.5">
+          <time
+            dateTime={conversation.last_message_at ?? undefined}
             className={cn(
-              "mt-0.5 flex items-start gap-1 text-[12.5px] leading-[1.45]",
-              unread ? "text-ink-muted" : "text-ink-subtle",
+              "text-caption tabular-nums",
+              unread ? "font-semibold text-primary" : "text-ink-3",
             )}
           >
-            {isMedia && <PreviewIcon type={conversation.last_message_type} />}
-            <span className="line-clamp-2 min-w-0">
-              {isMedia && mediaLabel ? `${mediaLabel} · ` : ""}
-              {previewTextOf(conversation)}
-            </span>
-          </p>
-
-          <div className="mt-1.5 flex items-center gap-1.5">
+            {formatRelative(conversation.last_message_at)}
+          </time>
+          {unread && (
             <span
-              className="inline-flex min-w-0 items-center gap-1 rounded-md bg-raised px-1.5 py-0.5 text-[10.5px] font-medium text-ink-subtle ring-1 ring-inset ring-line/70"
-              title={`Número responsável ${conversation.connection_phone} · ${
-                CONNECTION_STATUS_LABELS[conversation.connection_status]
-              }`}
+              className="count-badge"
+              aria-label={`${conversation.unread_count} não lidas`}
             >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  TONE_DOT[connectionTone(conversation.connection_status)],
-                )}
-              />
-              {phoneTail(conversation.connection_phone)}
+              {conversation.unread_count > 99 ? "99+" : conversation.unread_count}
             </span>
-
-            <TagChips tags={tags} tagIds={conversation.tag_ids} max={1} className="min-w-0" />
-
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {conversation.connection_status === "error" && (
-                <span
-                  className="rounded-full bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger"
-                  title="A conexão deste número precisa de atenção"
-                >
-                  Erro
-                </span>
-              )}
-              {unread && (
-                <span
-                  className="count-badge h-[18px] min-w-[18px] px-1 text-[10.5px]"
-                  aria-label={`${conversation.unread_count} mensagens não lidas`}
-                >
-                  {conversation.unread_count > 99 ? "99+" : conversation.unread_count}
-                </span>
-              )}
-            </span>
-          </div>
+          )}
         </div>
+      </div>
+
+      {/* Linha 2 (altura fixa 2.5rem): prévia em até 2 linhas */}
+      <p
+        className={cn(
+          "line-clamp-2 min-w-0 overflow-hidden break-words text-aux leading-5",
+          unread ? "font-medium text-ink" : "text-ink-2",
+        )}
+      >
+        {conversation.last_message_type && conversation.last_message_type !== "text" && (
+          <span className="mr-1 inline-flex translate-y-[2px]">
+            <TypeGlyph type={conversation.last_message_type} />
+          </span>
+        )}
+        {preview}
+      </p>
+
+      {/* Linha 3 (altura fixa 1.5rem): etiquetas à esquerda + número abreviado à direita */}
+      <div className="flex min-w-0 items-center justify-between gap-2 overflow-hidden">
+        <TagChips
+          tags={tags}
+          tagIds={conversation.tag_ids}
+          max={2}
+          className="min-w-0 flex-1 flex-nowrap overflow-hidden"
+        />
+        <span
+          className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium tabular-nums text-ink-3"
+          title={fullDestination}
+        >
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              conversation.connection_status === "connected"
+                ? "bg-ok"
+                : conversation.connection_status === "error"
+                  ? "bg-danger"
+                  : "bg-neutral",
+            )}
+            aria-hidden="true"
+          />
+          {`···${tail}`}
+        </span>
       </div>
     </button>
   );
