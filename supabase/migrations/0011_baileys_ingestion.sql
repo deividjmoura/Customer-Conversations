@@ -31,7 +31,7 @@ declare
   v_conversation_id uuid;
   v_message_id uuid;
 begin
-  if coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role' then
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
 
@@ -87,7 +87,7 @@ begin
   )
   values (
     v_org_id, v_conversation_id, p_external_message_id, 'inbound',
-    p_message_type, nullif(left(coalesce(p_content, ''), 65536), ''),
+    p_message_type::public.message_type, nullif(left(coalesce(p_content, ''), 65536), ''),
     nullif(left(coalesce(p_media_mime_type, ''), 160), ''),
     nullif(left(coalesce(p_media_filename, ''), 255), ''),
     case when p_media_size_bytes between 0 and 104857600
@@ -136,7 +136,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  if coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role' then
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
   if p_connection_id is null or p_status is null
@@ -170,7 +170,7 @@ as $fn$
 declare
   v_phone_number text;
 begin
-  if coalesce(current_setting('request.jwt.claim.role', true), '') <> 'service_role' then
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
   if p_connection_id is null then
