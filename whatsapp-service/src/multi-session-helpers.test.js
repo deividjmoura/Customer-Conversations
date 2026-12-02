@@ -121,6 +121,10 @@ test("parseConnectionPath expõe apenas ações conhecidas por conexão", () => 
     connectionId: SECOND_ID,
     action: "pairing",
   });
+  assert.deepEqual(parseConnectionPath(`/connections/${SECOND_ID}/avatar`), {
+    connectionId: SECOND_ID,
+    action: "avatar",
+  });
   assert.deepEqual(parseConnectionPath(`/connections/${SECOND_ID}`), {
     connectionId: SECOND_ID,
     action: null,
