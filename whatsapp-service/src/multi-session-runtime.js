@@ -1247,8 +1247,8 @@ export class MultiSessionRuntime {
    * quando a organização possui vários números conectados.
    */
   async profilePicture(connectionId, phone) {
-    const normalizedPhone = String(phone ?? "").replace(/\\D/g, "");
-    if (!/^[1-9]\\d{9,14}$/.test(normalizedPhone)) {
+    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+    if (!/^[1-9]\d{9,14}$/.test(normalizedPhone)) {
       throw new PairingError("invalid_phone", "Telefone inválido para consulta de foto.", 400);
     }
     const session = this.getSession(connectionId);
@@ -1261,7 +1261,7 @@ export class MultiSessionRuntime {
         socket.profilePictureUrl(`${normalizedPhone}@s.whatsapp.net`, "image"),
         5_000,
       );
-      return { url: typeof url === "string" && /^https:\\/\\//i.test(url) ? url : null };
+      return { url: typeof url === "string" && /^https:\/\/\//i.test(url) ? url : null };
     } catch {
       // Foto ausente, privacidade, timeout e desconexão são fallback normal.
       return { url: null, reason: "unavailable" };
