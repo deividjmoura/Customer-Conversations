@@ -61,8 +61,9 @@ Etiquetas usam a paleta `violet` com pares suaves fixos — nunca cor aleatória
 - Raios: `rounded-control` 10px (botões, inputs, chips) · `rounded-card` 14px (cartões,
   popovers) · `rounded-panel` 18px (painéis, modais).
 - Alturas de controle: `sm` 32px · `md` 36px · `lg` 40px. Área mínima de toque em ícones: 36px.
-- Larguras estruturais: sidebar (dock de ícones) 68px · coluna do Kanban 304px ·
-  painel de conversa 480–560px · painel do cliente 352px.
+- Larguras estruturais: sidebar (dock de ícones) 68px · coluna do Kanban 248–304px
+  (encolhe até 15.5rem no desktop antes de rolar horizontalmente; mínimo fixo 19rem
+  no tablet) · painel de conversa 480–560px · painel do cliente 352px.
 
 ## 5. Elevação
 
@@ -131,8 +132,9 @@ Regras: todo formulário usa `Field` (label + hint + erro no campo); toda ação
 | 768–1023px | sem sidebar fixa (drawer), lista **ou** conversa |
 | <768px | uma coluna, seletor de faixa, navegação lista ↔ conversa com voltar |
 
-Sem rolagem horizontal na página; o scroll horizontal existe apenas dentro das faixas do quadro,
-onde é intencional.
+Sem rolagem horizontal na página; quando as 4 colunas + painéis laterais não cabem no viewport,
+o quadro rola horizontalmente dentro da própria faixa (com espaço reservado para a scrollbar —
+nunca sobre o conteúdo).
 
 ## 11. Acessibilidade e movimento
 
@@ -141,8 +143,8 @@ onde é intencional.
   transparente sobre o canvas, sem painel, cartão, vidro ou borda vertical; espaçamento generoso.
   `aria-label` e tooltip no hover/foco; magnificação progressiva por distância (gaussiana, teto
   ~1.32×) apenas com ponteiro fino e fora de `prefers-reduced-motion: reduce`; hover em forma
-  circular e sutil (`ink/4`); item ativo por ícone em `accent` com brilho suave no glifo +
-  ponto indicador com halo (`shadow-dock-dot`) abaixo — discreto, nunca quadrado preenchido. A gaveta
+  circular e sutil (`ink/4`); item ativo apenas pela cor do glifo (`accent` + brilho suave) e
+  `aria-current` — sem indicador circular ou caixa preenchida. A gaveta
   mobile mantém rótulos visíveis e o painel escuro — é um overlay de diálogo, não o rail; toque
   não tem hover, então esconder o texto ali degradaria acessibilidade.
 - Landmarks (`nav`, `main`, `aside`), `aria-current` na navegação, `aria-pressed` no seletor de

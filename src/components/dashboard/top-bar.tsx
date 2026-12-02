@@ -180,18 +180,10 @@ export function TopBar({
                     className="w-full"
                   />
                 </div>
-                <div>
-                  <p className="eyebrow mb-1">Vendedor</p>
-                  <Select
-                    label="Filtrar por vendedor"
-                    value={filters.sellerId}
-                    onChange={(event) =>
-                      onFiltersChange({ ...filters, sellerId: event.target.value })
-                    }
-                    options={sellerOptions}
-                    className="w-full"
-                  />
-                </div>
+                {/* TODO(vendedores): filtro oculto temporariamente —
+                    funcionalidade "Vendedores" removida da interface.
+                    A lógica do filtro (filters.sellerId) e as opções ficam
+                    preservadas aqui para restauração futura. */}
                 <div>
                   <p className="eyebrow mb-1">Última atividade</p>
                   <Select

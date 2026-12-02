@@ -168,12 +168,12 @@ export function ConversationBoard({
       </div>
 
       {/* Colunas (tablet e desktop) */}
-      <div className="hidden min-h-0 flex-1 overflow-x-auto lg:flex">
+      <div className="hidden min-h-0 flex-1 overflow-x-auto pb-2 lg:flex">
         {groups.map(({ lane, conversations }, index) => (
           <div
             key={lane.id}
             className={cn(
-              "flex h-full w-[19rem] shrink-0 flex-col xl:w-auto xl:min-w-[19rem] xl:flex-1",
+              "flex h-full w-[19rem] shrink-0 flex-col xl:w-auto xl:min-w-[15.5rem] xl:flex-1",
               index > 0 && "border-l border-line/70",
             )}
           >
@@ -185,7 +185,7 @@ export function ConversationBoard({
                 tone={lane.tone}
               />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
               <LaneList group={{ lane, conversations }} tags={tags} selectedId={selectedId} onSelect={onSelect} />
             </div>
           </div>
@@ -201,7 +201,7 @@ export function ConversationBoard({
           count={activeGroup?.conversations.length ?? 0}
           tone={activeGroup?.lane.tone ?? "accent"}
         />
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           {activeGroup && (
             <LaneList
               compact

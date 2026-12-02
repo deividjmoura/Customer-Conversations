@@ -75,12 +75,13 @@ describe("AppSidebar — dock de ícones (rail)", () => {
     expect(asideTag).not.toContain("border-r");
   });
 
-  it("dock flutuante: item ativo por indicador discreto, sem quadrado preenchido", () => {
+  it("dock flutuante: item ativo apenas por cor e aria-current, sem indicador circular", () => {
     const html = renderToString(<AppSidebar {...baseProps} variant="rail" />);
     expect(html).toContain('aria-current="page"');
-    expect(html).toContain("data-dock-indicator");
+    // O ponto indicador abaixo do ícone foi removido (tarefa de ajustes visuais).
+    expect(html).not.toContain("data-dock-indicator");
     // O ativo recebe apenas cor + brilho suave no glifo — nenhum fundo de caixa
-    // (o único bg-accent permitido é o próprio ponto indicador de 6px).
+    // (o ativo não pode virar um quadrado/pill preenchido).
     const activeAnchor = html.slice(html.indexOf('aria-current="page"'), html.indexOf("</a>", html.indexOf('aria-current="page"')));
     expect(activeAnchor).toContain("text-accent");
     expect(activeAnchor).toContain("drop-shadow-[0_0_7px_rgb(var(--accent)/0.35)]");

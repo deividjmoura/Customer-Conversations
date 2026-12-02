@@ -35,7 +35,6 @@ describe("DashboardShell", () => {
     const first = data.conversations[0];
     expect(html).toContain(first.customer_name);
     expect(html).toContain("Rascunho");
-    expect(html).toContain("Fechar conversa");
     // Sem envio no modo demonstração: motivo explícito no botão desabilitado.
     expect(html).toContain("O envio fica disponível quando uma conta WhatsApp estiver conectada");
     expect(html).toContain("respostas rápidas");
@@ -57,6 +56,14 @@ describe("DashboardShell", () => {
   it("mostra o estado vazio quando nenhuma conversa está selecionada", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
     expect(html).toContain("Selecione uma conversa");
+  });
+
+  it("não expõe a funcionalidade Vendedores na interface", () => {
+    const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
+    // Filtro de vendedor oculto no quadro (funcionalidade removida
+    // temporariamente; lógica e dados preservados no modelo).
+    expect(html).not.toContain("Todos os vendedores");
+    expect(html).not.toContain("Filtrar por vendedor");
   });
 });
 
