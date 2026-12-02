@@ -265,8 +265,17 @@ export function createMultiSessionRuntime({
         await ingestMessages(session, messages, "history");
       });
       socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
-        if (requestId || !["notify", "append"].includes(type)) return;
-        await ingestMessages(session, messages, "live");
+        const batch = Array.isArray(messages) ? messages : [];
+        if (requestId) {
+          // Phone-requested resends are placeholders, but a real message sent
+          // by this account must still reach the database. The SQL ingestion
+          // RPC deduplicates stable Baileys message IDs.
+          const ownMessages = batch.filter(message => message?.key?.fromMe === true);
+          if (ownMessages.length) await ingestMessages(session, ownMessages, "live-outbound");
+          return;
+        }
+        if (!["notify", "append"].includes(type)) return;
+        await ingestMessages(session, batch, "live");
       });
     } catch (error) {
       session.connecting = false;
