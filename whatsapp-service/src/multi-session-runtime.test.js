@@ -1062,6 +1062,32 @@ test("baixa mídia em segundo plano e a envia ao armazenamento privado", async (
   assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/jpeg");
 });
 
+test("baixa documentos recebidos para o mesmo bucket privado", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    downloadMedia: async () => Readable.from([Buffer.from("%PDF-1.7 document")]),
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "DOCUMENT-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      documentMessage: {
+        mimetype: "application/pdf",
+        fileLength: 17,
+        fileName: "contrato.pdf",
+      },
+    },
+  };
+
+  await runtime.ingest(session, [message], "live");
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
+  assert.equal(supabase.mediaUploads[0].connectionId, SECOND_ID);
+  assert.equal(supabase.mediaUploads[0].externalMessageId, "DOCUMENT-001");
+  assert.equal(supabase.mediaUploads[0].metadata.mimeType, "application/pdf");
+  assert.equal(supabase.mediaUploads[0].metadata.filename, "contrato.pdf");
+});
+
 test("ignora mídia acima do limite sem tentar baixá-la", async () => {
   let downloadCalls = 0;
   const { runtime, supabase } = await createRuntime({
