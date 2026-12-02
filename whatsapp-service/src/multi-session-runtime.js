@@ -359,7 +359,15 @@ export class WhatsAppSession {
           keys: makeCacheableSignalKeyStore(state.keys, this.logger),
         },
         logger: this.logger,
-        browser: Browsers.ubuntu("Desktop"),
+        // O WhatsApp exige uma identidade de navegador reconhecível durante
+        // o fluxo de vinculação por código. "Ubuntu/Desktop" funciona para
+        // sessões já autenticadas, mas não é uma identidade de navegador
+        // suficientemente específica para o handshake de pairing code.
+        // Novas sessões usam Chrome desktop; sessões registradas preservam
+        // a identidade anterior para manter o comportamento de histórico.
+        browser: state.creds?.registered
+          ? Browsers.ubuntu("Desktop")
+          : Browsers.macOS("Google Chrome"),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
         syncFullHistory: true,
