@@ -1048,6 +1048,8 @@ export class MultiSessionRuntime {
     this.downloadMedia = downloadMedia;
     this.mediaQueue = [];
     this.activeMediaDownloads = 0;
+    // Cache por conexão/telefone para evitar consultar a foto em toda mensagem.
+    this.customerProfileCache = new Map();
     this.sessions = new Map();
     this.stopping = false;
     this.versionPromise = null;
@@ -1306,6 +1308,11 @@ export class MultiSessionRuntime {
         const event = events[index];
         const media = mediaCandidates.get(event.external_message_id);
         if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
+        if (event.direction === "inbound") {
+          // Enriquecimento é assíncrono e isolado: falha na foto/nome nunca
+          // bloqueia a persistência nem o recebimento de mensagens.
+          void this.syncCustomerProfile(session, event);
+        }
       } else {
         this.metrics.ingestionFailed += 1;
         this.logger.warn(`Inbound ${source} message persistence failed.`);
@@ -1322,6 +1329,47 @@ export class MultiSessionRuntime {
         eligible: events.length,
         succeeded: outcomes.filter((item) => item.status === "fulfilled").length,
         failed: outcomes.filter((item) => item.status === "rejected").length,
+      });
+    }
+  }
+
+  async syncCustomerProfile(session, event) {
+    if (typeof this.supabase?.syncCustomerProfile !== "function") return;
+    const socket = session.socket;
+    if (typeof socket?.profilePictureUrl !== "function") return;
+
+    const phoneDigits = String(event.customer_phone ?? "").replace(/\\D/g, "");
+    if (!/^[1-9]\\d{7,14}$/.test(phoneDigits)) return;
+    const cacheKey = `${session.connectionId}:${phoneDigits}`;
+    const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
+    if (cachedUntil > Date.now()) return;
+    // Evita rajadas de consultas para a mesma pessoa, inclusive quando não há
+    // foto pública. Em falha, a tentativa pode ser repetida após cinco minutos.
+    this.customerProfileCache.set(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
+
+    try {
+      const jid = `${phoneDigits}@s.whatsapp.net`;
+      const pictureUrl = await promiseWithTimeout(socket.profilePictureUrl(jid, "image"), 8_000);
+      if (socket !== session.socket) return;
+      let avatarUrl = null;
+      if (typeof pictureUrl === "string" && pictureUrl) {
+        const parsed = new URL(pictureUrl);
+        if (
+          parsed.protocol === "https:" &&
+          (parsed.hostname === "whatsapp.net" || parsed.hostname.endsWith(".whatsapp.net"))
+        ) {
+          avatarUrl = parsed.toString();
+        }
+      }
+      await this.supabase.syncCustomerProfile(session.connectionId, {
+        phone: event.customer_phone,
+        name: event.customer_name,
+        avatarUrl,
+      });
+    } catch {
+      this.customerProfileCache.set(cacheKey, Date.now() + 5 * 60 * 1000);
+      this.logger.debug?.("WhatsApp customer profile enrichment skipped.", {
+        connectionId: session.connectionId,
       });
     }
   }
