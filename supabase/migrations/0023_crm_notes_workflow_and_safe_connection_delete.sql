@@ -150,13 +150,16 @@ returns jsonb
 language plpgsql security definer
 set search_path = pg_catalog, public, private, auth, pg_temp
 as $$
-declare v_org_id uuid; v_role text; v_row public.whatsapp_connections%rowtype;
+declare v_row public.whatsapp_connections%rowtype;
 begin
-  if auth.uid() is null then raise exception 'not_authenticated' using errcode='42501'; end if;
-  select p.organization_id,p.role into v_org_id,v_role from public.profiles p where p.id=auth.uid();
-  if v_org_id is null or v_role is distinct from 'admin' then raise exception 'admin_required' using errcode='42501'; end if;
+  -- This RPC is service_role-only. The trusted Baileys service calls it only
+  -- after checking its in-memory socket and persisted auth directory; browser
+  -- and authenticated clients must never be able to bypass that verification.
+  if p_connection_id is null or p_expected_phone is null or btrim(p_expected_phone) = '' then
+    raise exception 'invalid_connection_details' using errcode='22023';
+  end if;
   select wc.* into v_row from public.whatsapp_connections wc
-    where wc.id=p_connection_id and wc.organization_id=v_org_id for update;
+    where wc.id=p_connection_id for update;
   if not found then raise exception 'connection_not_found' using errcode='P0002'; end if;
   if v_row.phone_number is distinct from p_expected_phone then raise exception 'phone_confirmation_mismatch' using errcode='22023'; end if;
   if v_row.connection_status='connected' then raise exception 'connection_active' using errcode='55000'; end if;
@@ -167,6 +170,6 @@ begin
   return jsonb_build_object('connection_id',p_connection_id,'deleted',true);
 end;
 $$;
-revoke all on function public.delete_unpaired_whatsapp_connection(uuid,text) from public,anon;
-grant execute on function public.delete_unpaired_whatsapp_connection(uuid,text) to authenticated;
+revoke all on function public.delete_unpaired_whatsapp_connection(uuid,text) from public,anon,authenticated;
+grant execute on function public.delete_unpaired_whatsapp_connection(uuid,text) to service_role;
 notify pgrst,'reload schema';
