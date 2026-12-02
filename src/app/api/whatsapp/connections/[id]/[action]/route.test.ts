@@ -113,6 +113,21 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     fetchMock.mockRestore();
   });
 
+  it("falha fechado se não conseguir verificar a propriedade antes do reset", async () => {
+    supabase.from.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: null, error: { message: "database unavailable" } }),
+        }),
+      }),
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const response = await call("reset", { confirm: true });
+    expect(response.status).toBe(500);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
   it("exige confirmação do serviço para redefinir sessão", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ error: "Envie confirm:true", code: "reset_confirmation_required" }, 409),
