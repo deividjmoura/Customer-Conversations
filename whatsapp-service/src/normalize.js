@@ -11,28 +11,6 @@ function timestampToIso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-export function normalizeBaileysContactName(contact) {
-  if (!contact || typeof contact !== "object") return null;
-
-  // "name" is the saved contact label when WhatsApp supplies it.
-  // "verifiedName" and "notify" are fallbacks; notify is the remote
-  // user's public WhatsApp display name, not the local phonebook label.
-  for (const value of [contact.name, contact.verifiedName, contact.notify]) {
-    if (typeof value !== "string") continue;
-    const name = value
-      .replace(/[\u0000-\u001F\u007F]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 120);
-    if (!name) continue;
-    // Never promote a phone number or a formatted phone number to a name.
-    if (/^[+\d\s().:-]+$/.test(name)) continue;
-    return name;
-  }
-
-  return null;
-}
-
 function extractPayload(message) {
   let node = message?.message;
   if (!node || typeof node !== "object") return null;
@@ -122,7 +100,6 @@ export function normalizeBaileysMessage(message) {
   const content = typeof payload.content === "string"
     ? payload.content.replace(/\u0000/g, "").slice(0, MAX_CONTENT_LENGTH)
     : null;
-  const pushName = normalizeBaileysContactName({ name: message.pushName });
 
   return {
     external_message_id: key.id.slice(0, 200),
@@ -130,8 +107,20 @@ export function normalizeBaileysMessage(message) {
     message_type: payload.type,
     content,
     customer_phone: `+${phoneDigits}`,
-    customer_name: key.fromMe === true ? null : pushName,
-    sender_name: key.fromMe === true ? null : pushName,
+    customer_name: key.fromMe === true
+      ? null
+      : (typeof message.pushName === "string" && message.pushName.trim()
+          ? message.pushName.trim()
+          : typeof message.verifiedBizName === "string"
+            ? message.verifiedBizName.trim()
+            : "").slice(0, 120) || null,
+    sender_name: key.fromMe === true
+      ? null
+      : (typeof message.pushName === "string" && message.pushName.trim()
+          ? message.pushName.trim()
+          : typeof message.verifiedBizName === "string"
+            ? message.verifiedBizName.trim()
+            : "").slice(0, 120) || null,
     sent_at: sentAt,
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
