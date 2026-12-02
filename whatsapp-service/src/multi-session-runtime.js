@@ -382,6 +382,13 @@ export class WhatsAppSession {
   }
 
   attach(socket, state, saveCreds) {
+    socket.ev.on("contacts.upsert", (contacts) => {
+      void this.runtime.syncContactProfiles(this, contacts);
+    });
+    socket.ev.on("contacts.update", (contacts) => {
+      void this.runtime.syncContactProfiles(this, contacts);
+    });
+
     socket.ev.on("creds.update", async () => {
       this.registered = Boolean(state.creds.registered);
       try {
@@ -1333,7 +1340,34 @@ export class MultiSessionRuntime {
     }
   }
 
-  async syncCustomerProfile(session, event) {
+  async syncContactProfiles(session, contacts) {
+    if (!Array.isArray(contacts) || contacts.length === 0) return;
+    const profiles = [];
+    const mapping = session.socket?.signalRepository?.lidMapping;
+    for (const contact of contacts.slice(0, 50)) {
+      let jid = typeof contact?.id === "string" ? contact.id : "";
+      if (jid.endsWith("@lid") && mapping?.getPNForLID) {
+        try {
+          jid = await mapping.getPNForLID(jid);
+        } catch {
+          continue;
+        }
+      }
+      if (!jid.endsWith("@s.whatsapp.net")) continue;
+      const digits = jid.split("@")[0].split(":")[0].replace(/\\D/g, "");
+      if (!/^[1-9]\\d{7,14}$/.test(digits)) continue;
+      const name = [contact.name, contact.verifiedName, contact.notify]
+        .find((value) => typeof value === "string" && value.trim()) ?? null;
+      profiles.push({ customer_phone: `+${digits}`, customer_name: name, direction: "inbound" });
+    }
+    await settleInBatches(
+      profiles,
+      (profile) => this.syncCustomerProfile(session, profile, true),
+      3,
+    );
+  }
+
+  async syncCustomerProfile(session, event, force = false) {
     if (typeof this.supabase?.syncCustomerProfile !== "function") return;
     const socket = session.socket;
     if (typeof socket?.profilePictureUrl !== "function") return;
@@ -1342,7 +1376,7 @@ export class MultiSessionRuntime {
     if (!/^[1-9]\\d{7,14}$/.test(phoneDigits)) return;
     const cacheKey = `${session.connectionId}:${phoneDigits}`;
     const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
-    if (cachedUntil > Date.now()) return;
+    if (!force && cachedUntil > Date.now()) return;
     // Evita rajadas de consultas para a mesma pessoa, inclusive quando não há
     // foto pública. Em falha, a tentativa pode ser repetida após cinco minutos.
     this.customerProfileCache.set(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
