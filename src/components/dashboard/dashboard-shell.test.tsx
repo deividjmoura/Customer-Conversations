@@ -49,11 +49,12 @@ describe("DashboardShell", () => {
       expect(html).toContain(lane);
     }
 
-    // Os cartões do quadro expõem o atalho de informações no avatar e
-    // mantêm nome/telefone visíveis na apresentação compacta.
+    // Os cartões mantêm o atalho de informações e o nome do contato,
+    // sem repetir o telefone abaixo da prévia da última mensagem.
     const first = data.conversations[0];
     expect(html).toContain("Abrir informações de " + first.customer_name);
-    expect(html).toContain(prettyPhone(first.customer_phone));
+    expect(html).toContain(first.customer_name);
+    expect(html).not.toContain(prettyPhone(first.customer_phone));
   });
 
   it("não renderiza controles administrativos no modo demonstração", () => {

@@ -122,7 +122,9 @@ export function normalizeBaileysMessage(message) {
   const content = typeof payload.content === "string"
     ? payload.content.replace(/\u0000/g, "").slice(0, MAX_CONTENT_LENGTH)
     : null;
-  const pushName = normalizeBaileysContactName({ name: message.pushName });
+  const pushName =
+    normalizeBaileysContactName({ name: message.pushName }) ??
+    normalizeBaileysContactName({ name: message.verifiedBizName });
 
   return {
     external_message_id: key.id.slice(0, 200),

@@ -1289,6 +1289,7 @@ export class MultiSessionRuntime {
     this.downloadMedia = downloadMedia;
     this.mediaQueue = [];
     this.activeMediaDownloads = 0;
+    this.customerProfileCache = new Map();
     this.sessions = new Map();
     this.stopping = false;
     this.versionPromise = null;
@@ -1541,6 +1542,16 @@ export class MultiSessionRuntime {
     }
 
     this.metrics.contactNamesUpdated += updatedTotal;
+    // Fotos são enriquecimento opcional e assíncrono. Limita o lote para
+    // evitar uma rajada de consultas ao WhatsApp em sincronizações grandes.
+    void settleInBatches(
+      entries.slice(0, 50),
+      (entry) => this.syncCustomerProfile(session, {
+        customer_phone: entry.phone_number,
+        customer_name: entry.display_name,
+      }, true),
+      3,
+    );
     return updatedTotal;
   }
 
@@ -1603,6 +1614,10 @@ export class MultiSessionRuntime {
         const event = events[index];
         const media = mediaCandidates.get(event.external_message_id);
         if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
+        if (event.direction === "inbound") {
+          // Foto/nome nunca podem bloquear a persistência da mensagem.
+          void this.syncCustomerProfile(session, event);
+        }
       } else {
         this.metrics.ingestionFailed += 1;
         this.logger.warn(`Inbound ${source} message persistence failed.`);
@@ -1619,6 +1634,73 @@ export class MultiSessionRuntime {
         eligible: events.length,
         succeeded: outcomes.filter((item) => item.status === "fulfilled").length,
         failed: outcomes.filter((item) => item.status === "rejected").length,
+      });
+    }
+  }
+
+  rememberCustomerProfile(cacheKey, expiresAt) {
+    this.customerProfileCache.delete(cacheKey);
+    this.customerProfileCache.set(cacheKey, expiresAt);
+    while (this.customerProfileCache.size > 1_000) {
+      const oldestKey = this.customerProfileCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.customerProfileCache.delete(oldestKey);
+    }
+  }
+
+  async syncCustomerProfile(session, event, force = false) {
+    if (typeof this.supabase?.syncCustomerProfile !== "function") return;
+    const socket = session.socket;
+    if (!socket) return;
+
+    const phoneDigits = String(event.customer_phone ?? "").replace(/\D/g, "");
+    if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return;
+    const cacheKey = `${session.connectionId}:${phoneDigits}`;
+    const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
+    if (!force && cachedUntil > Date.now()) {
+      this.rememberCustomerProfile(cacheKey, cachedUntil);
+      return;
+    }
+    this.rememberCustomerProfile(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
+
+    try {
+      const jid = `${phoneDigits}@s.whatsapp.net`;
+      let avatarUrl = null;
+      if (typeof socket.profilePictureUrl === "function") {
+        try {
+          const pictureUrl = await promiseWithTimeout(socket.profilePictureUrl(jid, "image"), 8_000);
+          if (typeof pictureUrl === "string" && pictureUrl) {
+            const parsed = new URL(pictureUrl);
+            if (
+              parsed.protocol === "https:" &&
+              (parsed.hostname === "whatsapp.net" || parsed.hostname.endsWith(".whatsapp.net"))
+            ) {
+              avatarUrl = parsed.toString();
+            }
+          }
+        } catch {
+          // Foto privada/ausente ou falha de rede não impede atualizar o nome.
+        }
+      }
+      if (socket !== session.socket) {
+        // A sessão foi substituída durante o lookup. Não mantenha cache longo
+        // para uma resposta pertencente ao socket antigo.
+        this.customerProfileCache.delete(cacheKey);
+        return;
+      }
+      const synced = await this.supabase.syncCustomerProfile(session.connectionId, {
+        phone: event.customer_phone,
+        name: event.customer_name,
+        avatarUrl,
+      });
+      this.rememberCustomerProfile(
+        cacheKey,
+        Date.now() + (synced === false ? 5 * 60 * 1000 : 6 * 60 * 60 * 1000),
+      );
+    } catch {
+      this.rememberCustomerProfile(cacheKey, Date.now() + 5 * 60 * 1000);
+      this.logger.debug?.("WhatsApp customer profile enrichment skipped.", {
+        connectionId: session.connectionId,
       });
     }
   }

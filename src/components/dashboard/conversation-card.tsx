@@ -59,7 +59,7 @@ export function ConversationCard({
         <Avatar
           name={conversation.customer_name}
           src={conversation.customer_avatar}
-          size="md"
+          size="lg"
           statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
       </button>
@@ -103,10 +103,7 @@ export function ConversationCard({
             )}
           </span>
 
-          <span className="flex min-w-0 items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-[10px] leading-4 tabular-nums text-ink-3">
-              {prettyPhone(conversation.customer_phone)}
-            </span>
+          <span className="flex min-w-0 items-center justify-end">
             <span
               className="inline-flex shrink-0 items-center gap-1 text-[10px] leading-4 font-medium tabular-nums text-ink-3"
               title={fullDestination}

@@ -1185,6 +1185,91 @@ test("pareamento preserva o motivo técnico original em logs sanitizados (issue 
 });
 
 
+test("sincroniza foto de perfil pela sessão proprietária e respeita cache", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  const calls = [];
+  runtime.supabase.syncCustomerProfile = async (connectionId, profile) => {
+    calls.push({ connectionId, profile });
+    return true;
+  };
+  const socket = {
+    async profilePictureUrl(jid, type) {
+      assert.equal(jid, `${MAIN_PHONE}@s.whatsapp.net`);
+      assert.equal(type, "image");
+      return "https://pps.whatsapp.net/v/t61/profile.jpg";
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket };
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: `+${MAIN_PHONE}`,
+    customer_name: "Cliente WhatsApp",
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    connectionId: LEGACY_ID,
+    profile: {
+      phone: `+${MAIN_PHONE}`,
+      name: "Cliente WhatsApp",
+      avatarUrl: "https://pps.whatsapp.net/v/t61/profile.jpg",
+    },
+  });
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: `+${MAIN_PHONE}`,
+    customer_name: "Cliente WhatsApp",
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("descarta resultado de foto quando o socket da conexão foi substituído", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  let resolvePicture;
+  const oldSocket = {
+    profilePictureUrl() {
+      return new Promise((resolve) => {
+        resolvePicture = resolve;
+      });
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket: oldSocket };
+  let persisted = 0;
+  runtime.supabase.syncCustomerProfile = async () => {
+    persisted += 1;
+    return true;
+  };
+
+  const pending = runtime.syncCustomerProfile(session, {
+    customer_phone: `+${MAIN_PHONE}`,
+    customer_name: "Cliente",
+  });
+  await waitFor(() => typeof resolvePicture === "function");
+  session.socket = { async profilePictureUrl() { return null; } };
+  resolvePicture("https://pps.whatsapp.net/old-session.jpg");
+  await pending;
+
+  assert.equal(persisted, 0);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:${MAIN_PHONE}`), false);
+});
+
+test("limita o cache de perfis e remove primeiro as entradas menos recentes", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  runtime.supabase.syncCustomerProfile = async () => true;
+  const session = {
+    connectionId: LEGACY_ID,
+    socket: { async profilePictureUrl() { return null; } },
+  };
+
+  for (let index = 0; index <= 1_000; index += 1) {
+    await runtime.syncCustomerProfile(session, {
+      customer_phone: `+${1_000_000_000 + index}`,
+      customer_name: null,
+    }, true);
+  }
+
+  assert.equal(runtime.customerProfileCache.size, 1_000);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:1000000000`), false);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:1000001000`), true);
+});
+
 test("prefere a revisão do WhatsApp Web ao helper de versão do repositório", async () => {
   let liveOptions = null;
   let fallbackCalls = 0;
