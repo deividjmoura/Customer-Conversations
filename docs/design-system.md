@@ -39,7 +39,7 @@ são declaradas com `<alpha-value>`).
 | `warning` | `#b05808` | aguardando, atenção |
 | `danger` | `#b42318` | erro, ação destrutiva |
 | `info` | `#175cd3` | informação neutra |
-| `sidebar` | `#121a17` | navegação lateral (dark rail) |
+| `sidebar` | `#121a17` | gaveta mobile, tooltips e overlays escuros (o rail desktop é transparente) |
 
 Cada cor de estado possui uma variante `-soft` para fundos (ex.: `bg-warning-soft text-warning`).
 Etiquetas usam a paleta `violet` com pares suaves fixos — nunca cor aleatória por render.
@@ -79,7 +79,7 @@ Etiquetas usam a paleta `violet` com pares suaves fixos — nunca cor aleatória
 | hover | `bg-raised`/`bg-accent-soft`, borda `line-strong`; nunca muda layout |
 | focus-visible | anel `2px` em `accent-ring` + offset 2px (`:focus-visible` global) |
 | selecionado | fundo `accent-soft`, borda esquerda/realce `accent` |
-| ativo (nav) | pill `accent` com ícone em branco (`aria-current="page"`) |
+| ativo (nav) | ícone em `accent` + ponto indicador discreto abaixo (`aria-current="page"`); nunca quadrado preenchido |
 | disabled | `opacity-50`, `cursor-not-allowed`, sem hover |
 | loading | `Spinner` + `aria-busy`; skeleton com `animate-pulse` suave |
 | erro | `Alert tone="danger"` com mensagem objetiva do serviço (nunca genérica) |
@@ -137,10 +137,14 @@ onde é intencional.
 ## 11. Acessibilidade e movimento
 
 - Navegação completa por teclado; foco sempre visível.
-- **Dock de navegação (rail)**: itens só-ícone com `aria-label` e tooltip no hover/foco; efeito de
-  magnificação progressiva por distância (gaussiana, teto ~1.28×) apenas com ponteiro fino e fora
-  de `prefers-reduced-motion: reduce`. A gaveta mobile mantém rótulos visíveis — toque não tem
-  hover, então esconder o texto ali degradaria acessibilidade.
+- **Dock flutuante de navegação (rail)**: itens só-ícone **sem contêiner** — o aside é
+  transparente sobre o canvas, sem painel, cartão, vidro ou borda vertical; espaçamento generoso.
+  `aria-label` e tooltip no hover/foco; magnificação progressiva por distância (gaussiana, teto
+  ~1.32×) apenas com ponteiro fino e fora de `prefers-reduced-motion: reduce`; hover em forma
+  circular e sutil (`ink/4`); item ativo por ícone em `accent` com brilho suave no glifo +
+  ponto indicador com halo (`shadow-dock-dot`) abaixo — discreto, nunca quadrado preenchido. A gaveta
+  mobile mantém rótulos visíveis e o painel escuro — é um overlay de diálogo, não o rail; toque
+  não tem hover, então esconder o texto ali degradaria acessibilidade.
 - Landmarks (`nav`, `main`, `aside`), `aria-current` na navegação, `aria-pressed` no seletor de
   faixas, `aria-live` em feedbacks, `aria-busy` em carregamentos.
 - Contraste mínimo AA para texto informativo (metadados em `ink-subtle`, não em `ink-faint`).
