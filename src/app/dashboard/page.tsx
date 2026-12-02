@@ -13,7 +13,8 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const initialConversationId = data.conversations[0]?.id ?? null;
+  // O dashboard deve iniciar sem conversa aberta; a seleção é sempre explícita do usuário.
+  const initialConversationId = null;
 
   return (
     <DashboardShell

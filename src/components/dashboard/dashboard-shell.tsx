@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
+import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import { Button } from "@/components/ui/button";
 import { Field, Select, TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
@@ -107,16 +108,22 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         ),
       );
       try {
-        await fetch(`/api/conversations/${id}/read`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        });
+        const unreadCount = await markConversationRead(id);
+        // Usa o valor confirmado pelo servidor.
+        setConversations((previous) =>
+          previous.map((conversation) =>
+            conversation.id === id
+              ? { ...conversation, unread_count: unreadCount }
+              : conversation,
+          ),
+        );
       } catch {
-        // Leitura é idempotente; o próximo refresh reconcilia o contador.
+        // Não manter o zero otimista quando a API falhar ou responder com
+        // erro HTTP: o servidor reconcilia o estado persistido.
+        router.refresh();
       }
     },
-    [data.mode],
+    [data.mode, router],
   );
 
   // Refs mantêm `fetchMessages` estável: sem isso, cada mensagem recebida
