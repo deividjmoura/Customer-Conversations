@@ -100,6 +100,8 @@ const config: Config = {
         raised: "0 1px 2px rgb(15 23 42 / 0.05), 0 8px 20px -12px rgb(15 23 42 / 0.18)",
         pop: "0 12px 40px -16px rgb(15 23 42 / 0.28), 0 2px 8px rgb(15 23 42 / 0.06)",
         drawer: "-24px 0 60px -32px rgb(15 23 42 / 0.35)",
+        // Halo discreto do indicador de página ativa no dock flutuante.
+        "dock-dot": "0 0 0 3px rgb(var(--accent) / 0.14)",
       },
       transitionTimingFunction: {
         emphasized: "cubic-bezier(0.2, 0.8, 0.2, 1)",

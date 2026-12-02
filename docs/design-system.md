@@ -140,8 +140,9 @@ onde é intencional.
 - **Dock flutuante de navegação (rail)**: itens só-ícone **sem contêiner** — o aside é
   transparente sobre o canvas, sem painel, cartão, vidro ou borda vertical; espaçamento generoso.
   `aria-label` e tooltip no hover/foco; magnificação progressiva por distância (gaussiana, teto
-  ~1.32×) apenas com ponteiro fino e fora de `prefers-reduced-motion: reduce`; item ativo por
-  ícone em `accent` + ponto indicador abaixo (discreto, nunca quadrado preenchido). A gaveta
+  ~1.32×) apenas com ponteiro fino e fora de `prefers-reduced-motion: reduce`; hover em forma
+  circular e sutil (`ink/4`); item ativo por ícone em `accent` com brilho suave no glifo +
+  ponto indicador com halo (`shadow-dock-dot`) abaixo — discreto, nunca quadrado preenchido. A gaveta
   mobile mantém rótulos visíveis e o painel escuro — é um overlay de diálogo, não o rail; toque
   não tem hover, então esconder o texto ali degradaria acessibilidade.
 - Landmarks (`nav`, `main`, `aside`), `aria-current` na navegação, `aria-pressed` no seletor de

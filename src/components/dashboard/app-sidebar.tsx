@@ -36,7 +36,7 @@ interface NavEntry {
 }
 
 const RAIL_ITEM_CLASSES =
-  "group relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color,transform,box-shadow] duration-200 ease-emphasized will-change-[transform]";
+  "group relative flex h-10 w-10 items-center justify-center rounded-full transition-[background-color,color,transform,filter] duration-200 ease-emphasized will-change-[transform]";
 
 /** Amplitude e alcance da magnificação (natural, sem exagero). */
 const MAGNIFY_AMPLITUDE = 0.32;
@@ -86,7 +86,7 @@ function DockIcon({
         <span
           data-dock-indicator
           aria-hidden
-          className="absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-accent"
+          className="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-accent shadow-dock-dot"
         />
       )}
     </>
@@ -96,8 +96,8 @@ function DockIcon({
     RAIL_ITEM_CLASSES,
     className,
     active
-      ? "text-accent"
-      : "text-ink-subtle hover:bg-ink/[0.05] hover:text-ink",
+      ? "text-accent drop-shadow-[0_0_7px_rgb(var(--accent)/0.35)]"
+      : "text-ink-subtle hover:bg-ink/[0.04] hover:text-ink",
   );
 
   if (entry.href) {
@@ -318,7 +318,7 @@ export function AppSidebar({
 
       <nav
         aria-label="Áreas de trabalho"
-        className={cn("flex flex-col", rail ? "items-center gap-3.5 pt-1" : "gap-0.5 px-2.5")}
+        className={cn("flex flex-col", rail ? "items-center gap-4 pt-2" : "gap-0.5 px-2.5")}
         onPointerMove={rail ? dock.handlePointerMove : undefined}
         onPointerLeave={rail ? dock.handlePointerLeave : undefined}
       >

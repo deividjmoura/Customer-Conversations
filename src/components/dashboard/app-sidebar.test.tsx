@@ -79,6 +79,24 @@ describe("AppSidebar — dock de ícones (rail)", () => {
     const html = renderToString(<AppSidebar {...baseProps} variant="rail" />);
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("data-dock-indicator");
+    // O ativo recebe apenas cor + brilho suave no glifo — nenhum fundo de caixa
+    // (o único bg-accent permitido é o próprio ponto indicador de 6px).
+    const activeAnchor = html.slice(html.indexOf('aria-current="page"'), html.indexOf("</a>", html.indexOf('aria-current="page"')));
+    expect(activeAnchor).toContain("text-accent");
+    expect(activeAnchor).toContain("drop-shadow-[0_0_7px_rgb(var(--accent)/0.35)]");
+    expect(activeAnchor).not.toContain("bg-accent text-white");
+    expect(activeAnchor).not.toContain("shadow-card");
+    expect(activeAnchor).not.toContain("bg-ink/[0.04]");
+  });
+
+  it("dock flutuante: hover em forma circular e espaçamento generoso", () => {
+    const html = renderToString(<AppSidebar {...baseProps} variant="rail" />);
+    // Itens usam forma circular (nada de quadrado permanente ou no hover).
+    expect(html).toContain("rounded-full");
+    expect(html).toContain("hover:bg-ink/[0.04]");
+    expect(html).not.toContain("hover:bg-ink/[0.05]");
+    // Navegação com espaçamento equilibrado entre ícones isolados.
+    expect(html).toContain("gap-4");
   });
 });
 
