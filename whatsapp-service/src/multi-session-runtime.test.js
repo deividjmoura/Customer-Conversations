@@ -72,6 +72,10 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     async setStatus(connectionId, status) {
       calls.push({ op: "status", connectionId, status });
     },
+    async deleteUnpairedConnection(connectionId, expectedPhone) {
+      calls.push({ op: "delete", connectionId, expectedPhone });
+      return { connection_id: connectionId, deleted: true };
+    },
   };
 }
 
@@ -665,4 +669,46 @@ test("superconjunto 0018 (connection_id + id/account_type) restaura pelo novo co
   assert.equal(await waitFor(() => sockets.length === 2), true,
     "superconjunto não deve duplicar nem perder sessões no restore");
   assert.equal(runtime.sessions.size, 2, "connection_id e id iguais representam a mesma conexão");
+});
+
+
+test("exclui apenas cadastro secundário sem credenciais e sem socket", async () => {
+  const { runtime, authDir, supabase } = await createRuntime({ connectionId: LEGACY_ID });
+  const result = await runtime.deleteUnpairedRegistration(SECOND_ID, SECOND_PHONE);
+  assert.deepEqual(result, { connection_id: SECOND_ID, deleted: true });
+  assert.deepEqual(supabase.calls.filter((call) => call.op === "delete"), [
+    { op: "delete", connectionId: SECOND_ID, expectedPhone: SECOND_PHONE },
+  ]);
+  assert.equal(runtime.sessions.has(SECOND_ID), false);
+  assert.equal(await stat(join(authDir, "connections", SECOND_ID)).catch(() => null), null,
+    "a operação não deve criar, remover ou reescrever diretório de autenticação");
+});
+
+test("bloqueia exclusão da conexão principal e preserva qualquer credencial existente", async () => {
+  const { runtime, authDir, supabase } = await createRuntime({ connectionId: LEGACY_ID });
+  await assert.rejects(
+    () => runtime.deleteUnpairedRegistration(LEGACY_ID, MAIN_PHONE),
+    (error) => error.code === "primary_connection_protected" && error.status === 409,
+  );
+
+  const secondDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(secondDir, { registered: true });
+  await assert.rejects(
+    () => runtime.deleteUnpairedRegistration(SECOND_ID, SECOND_PHONE),
+    (error) => error.code === "connection_session_present" && error.status === 409,
+  );
+  assert.ok(await stat(join(secondDir, "creds.json")), "credenciais devem permanecer intactas");
+  assert.equal(supabase.calls.some((call) => call.op === "delete"), false,
+    "a RPC service_role não pode ser chamada quando há credenciais");
+});
+
+test("bloqueia exclusão enquanto houver socket ou pareamento em andamento", async () => {
+  const { runtime, supabase } = await createRuntime({ connectionId: LEGACY_ID });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  await assert.rejects(
+    () => runtime.deleteUnpairedRegistration(SECOND_ID, SECOND_PHONE),
+    (error) => error.code === "connection_session_busy" && error.status === 409,
+  );
+  assert.equal(supabase.calls.some((call) => call.op === "delete"), false);
 });
