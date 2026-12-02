@@ -41,7 +41,20 @@ async function readJson(request) {
   return body ? JSON.parse(body) : {};
 }
 
-export function createMultiSessionRuntime({ config, supabase }) {
+export function createMultiSessionRuntime({
+  config,
+  supabase,
+  dependencies = {},
+  port = Number(process.env.PORT || 8080),
+}) {
+  const makeSocket = dependencies.makeWASocket || makeWASocket;
+  const useAuthState = dependencies.useMultiFileAuthState || useMultiFileAuthState;
+  const fetchVersion = dependencies.fetchLatestBaileysVersion || fetchLatestBaileysVersion;
+  const makeServer = dependencies.createServer || createServer;
+  const makeDirectory = dependencies.mkdir || mkdir;
+  const removePath = dependencies.rm || rm;
+  const browsers = dependencies.Browsers || Browsers;
+  const disconnectReason = dependencies.DisconnectReason || DisconnectReason;
   const sessions = new Map();
   let stopping = false;
   let server;
@@ -159,24 +172,24 @@ export function createMultiSessionRuntime({ config, supabase }) {
     session.status = "pending";
     clearTimeout(session.reconnectTimer);
     try {
-      await mkdir(session.authDir, { recursive: true });
-      const { state, saveCreds } = await useMultiFileAuthState(session.authDir);
+      await makeDirectory(session.authDir, { recursive: true });
+      const { state, saveCreds } = await useAuthState(session.authDir);
       session.authState = state;
       session.loggedOut = false;
 
       let version;
       try {
-        const latest = await fetchLatestBaileysVersion();
+        const latest = await fetchVersion();
         if (Array.isArray(latest?.version)) version = latest.version;
       } catch {
         console.warn("Could not resolve latest WhatsApp Web version; using Baileys bundled version.");
       }
 
-      const socket = makeWASocket({
+      const socket = makeSocket({
         ...(version ? { version } : {}),
         auth: state,
         logger,
-        browser: Browsers.ubuntu("Desktop"),
+        browser: browsers.ubuntu("Desktop"),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
         syncFullHistory: true,
@@ -237,7 +250,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
           session.pairingReady = false;
           session.pairingCode = null;
           const status = lastDisconnect?.error?.output?.statusCode;
-          const loggedOut = status === DisconnectReason.loggedOut;
+          const loggedOut = status === disconnectReason.loggedOut;
           session.loggedOut = loggedOut;
           session.identityVerified = false;
           await persistStatus(session, resolveCloseStatus({
@@ -418,8 +431,8 @@ export function createMultiSessionRuntime({ config, supabase }) {
         session.socket = null;
         clearTimeout(session.reconnectTimer);
         try { oldSocket?.end(new Error("Confirmed WhatsApp session reset")); } catch {}
-        await rm(session.authDir, { recursive: true, force: true });
-        await mkdir(session.authDir, { recursive: true });
+        await removePath(session.authDir, { recursive: true, force: true });
+        await makeDirectory(session.authDir, { recursive: true });
         session.authState = null;
         session.pairingCode = null;
         session.identityRejected = false;
@@ -466,12 +479,11 @@ export function createMultiSessionRuntime({ config, supabase }) {
       throw new Error("The configured legacy WhatsApp connection is missing from the database inventory.");
     }
 
-    server = createServer((request, response) => {
+    server = makeServer((request, response) => {
       void handleRequest(request, response).catch(() => {
         sendJson(response, 500, { error: "internal_error" });
       });
     });
-    const port = Number(process.env.PORT || 8080);
     server.requestTimeout = 20_000;
     server.headersTimeout = 10_000;
     server.keepAliveTimeout = 5_000;
@@ -490,20 +502,28 @@ export function createMultiSessionRuntime({ config, supabase }) {
         scheduleReconnect(session);
       }
     }
+    return server.address()?.port ?? port;
   }
 
-  async function shutdown(signal) {
+  async function close() {
     if (stopping) return;
     stopping = true;
-    console.log(`Received ${signal}; shutting down WhatsApp sessions.`);
     for (const session of sessions.values()) {
       clearTimeout(session.reconnectTimer);
       try { session.socket?.end(undefined); } catch {}
       try { await supabase.setStatus("disconnected", session.id); } catch {}
     }
-    await new Promise(resolve => server?.close(resolve));
+    if (server?.listening) {
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  async function shutdown(signal) {
+    if (stopping) return;
+    console.log(`Received ${signal}; shutting down WhatsApp sessions.`);
+    await close();
     process.exit(0);
   }
 
-  return { start, shutdown };
+  return { start, shutdown, close };
 }
