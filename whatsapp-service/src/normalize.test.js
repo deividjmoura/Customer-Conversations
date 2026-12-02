@@ -101,6 +101,7 @@ test("classifica GIF enviado como documento pelo MIME e preserva a animação", 
     message: {
       documentMessage: {
         mimetype: "image/gif",
+        mimetype: "application/octet-stream",
         fileName: "animacao.gif",
         fileLength: 4096,
         caption: "GIF",
