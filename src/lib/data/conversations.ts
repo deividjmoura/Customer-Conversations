@@ -114,10 +114,14 @@ export async function getConversationMessages(
   if (getDataMode() === "demo") {
     const all = getDemoMessages(conversationId);
     const before = options.before ? Date.parse(options.before) : null;
+    const beforeId = options.beforeId ?? null;
     const eligible =
       before === null || Number.isNaN(before)
         ? all
-        : all.filter((message) => Date.parse(message.sent_at) < before);
+        : all.filter((message) => {
+            const sentAt = Date.parse(message.sent_at);
+            return sentAt < before || (sentAt === before && beforeId !== null && message.id < beforeId);
+          });
     const page = eligible.slice(Math.max(0, eligible.length - limit));
     return {
       messages: page,

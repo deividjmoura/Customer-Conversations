@@ -1,18 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/types";
 
-const { createClientMock, supabaseMock } = vi.hoisted(() => {
+const { createClientMock, supabaseMock, getDataModeMock, getDemoMessagesMock } = vi.hoisted(() => {
   const supabase = {
     rpc: vi.fn(),
     from: vi.fn(),
     auth: { getUser: vi.fn() },
   };
-  return { createClientMock: vi.fn(), supabaseMock: supabase };
+  return {
+    createClientMock: vi.fn(),
+    supabaseMock: supabase,
+    getDataModeMock: vi.fn((): string => "supabase"),
+    getDemoMessagesMock: vi.fn(),
+  };
 });
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
-vi.mock("@/lib/supabase/config", () => ({ getDataMode: () => "supabase" }));
-vi.mock("./demo-data", () => ({ getDemoDashboardData: vi.fn(), getDemoMessages: vi.fn() }));
+vi.mock("@/lib/supabase/config", () => ({ getDataMode: getDataModeMock }));
+vi.mock("./demo-data", () => ({ getDemoDashboardData: vi.fn(), getDemoMessages: getDemoMessagesMock }));
 vi.mock("./connections", () => ({ getConnectionOverview: vi.fn() }));
 
 import { getConversationMessages } from "./conversations";
@@ -40,8 +45,63 @@ function message(id: string, sentAt: string): Message {
 describe("getConversationMessages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getDataModeMock.mockReturnValue("supabase");
+    getDemoMessagesMock.mockReset();
     supabaseMock.rpc.mockResolvedValue({ error: { message: "audit unavailable" } });
     createClientMock.mockResolvedValue(supabaseMock);
+  });
+
+  it("pagina o modo demo por (sent_at, id) sem pular mensagens com o mesmo horário", async () => {
+    const timestamp = "2026-12-02T12:00:00.000Z";
+    const rows = [
+      message("00000000-0000-4000-8000-000000000001", timestamp),
+      message("00000000-0000-4000-8000-000000000002", timestamp),
+      message("00000000-0000-4000-8000-000000000003", timestamp),
+    ];
+    getDataModeMock.mockReturnValue("demo");
+    getDemoMessagesMock.mockReturnValue(rows);
+
+    const secondPage = await getConversationMessages("conversation-1", {
+      limit: 1,
+      before: timestamp,
+      beforeId: "00000000-0000-4000-8000-000000000003",
+    });
+
+    expect(secondPage.messages.map((item) => item.id)).toEqual([
+      "00000000-0000-4000-8000-000000000002",
+    ]);
+    expect(secondPage.hasMore).toBe(true);
+    expect(secondPage.nextBeforeId).toBe("00000000-0000-4000-8000-000000000002");
+
+    const thirdPage = await getConversationMessages("conversation-1", {
+      limit: 1,
+      before: secondPage.nextBefore,
+      beforeId: secondPage.nextBeforeId,
+    });
+
+    expect(thirdPage.messages.map((item) => item.id)).toEqual([
+      "00000000-0000-4000-8000-000000000001",
+    ]);
+    expect(thirdPage.hasMore).toBe(false);
+  });
+
+  it("exclui horários iguais quando o cursor não informa beforeId, como a RPC do Supabase", async () => {
+    const timestamp = "2026-12-02T12:00:00.000Z";
+    const rows = [
+      message("00000000-0000-4000-8000-000000000001", "2026-12-02T11:59:00.000Z"),
+      message("00000000-0000-4000-8000-000000000002", timestamp),
+    ];
+    getDataModeMock.mockReturnValue("demo");
+    getDemoMessagesMock.mockReturnValue(rows);
+
+    const result = await getConversationMessages("conversation-1", {
+      before: timestamp,
+      beforeId: null,
+    });
+
+    expect(result.messages.map((item) => item.id)).toEqual([
+      "00000000-0000-4000-8000-000000000001",
+    ]);
   });
 
   it("não bloqueia a leitura quando a auditoria falha", async () => {
