@@ -51,6 +51,18 @@ const metrics = {
   historyMessagesReceived: 0,
   liveBatches: 0,
   liveMessagesReceived: 0,
+  liveNotifyBatches: 0,
+  liveAppendBatches: 0,
+  liveFromMeMessages: 0,
+  liveInboundMessages: 0,
+  liveRequestIdBatches: 0,
+  lastUpsertAt: null,
+  lastUpsertType: null,
+  lastUpsertCount: 0,
+  lastUpsertFromMeCount: 0,
+  lastUpsertRequestId: false,
+  lastUpsertJidKinds: [],
+  lastIngestionAt: null,
   lastConnectedAt: null,
 };
 
@@ -167,6 +179,18 @@ function startHttpServer() {
         historyMessagesReceived: metrics.historyMessagesReceived,
         liveBatches: metrics.liveBatches,
         liveMessagesReceived: metrics.liveMessagesReceived,
+        liveNotifyBatches: metrics.liveNotifyBatches,
+        liveAppendBatches: metrics.liveAppendBatches,
+        liveFromMeMessages: metrics.liveFromMeMessages,
+        liveInboundMessages: metrics.liveInboundMessages,
+        liveRequestIdBatches: metrics.liveRequestIdBatches,
+        lastUpsertAt: metrics.lastUpsertAt,
+        lastUpsertType: metrics.lastUpsertType,
+        lastUpsertCount: metrics.lastUpsertCount,
+        lastUpsertFromMeCount: metrics.lastUpsertFromMeCount,
+        lastUpsertRequestId: metrics.lastUpsertRequestId,
+        lastUpsertJidKinds: metrics.lastUpsertJidKinds,
+        lastIngestionAt: metrics.lastIngestionAt,
         lastConnectedAt: metrics.lastConnectedAt,
         lastCloseCode,
       });
@@ -469,6 +493,7 @@ async function connect() {
           console.warn(`Inbound ${source} message persistence failed.`);
         }
       }
+      if (messages.length) metrics.lastIngestionAt = new Date().toISOString();
       if (events.length) {
         console.log(`WhatsApp ${source} ingestion batch processed.`, {
           received: messages.length,
@@ -495,8 +520,29 @@ async function connect() {
     });
 
     socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      const batch = Array.isArray(messages) ? messages : [];
+      const fromMeCount = batch.filter(message => message?.key?.fromMe === true).length;
+      const jidKinds = [...new Set(batch.map(message => {
+        const jid = typeof message?.key?.remoteJid === "string" ? message.key.remoteJid : "";
+        if (jid.endsWith("@s.whatsapp.net")) return "phone";
+        if (jid.endsWith("@lid")) return "lid";
+        if (jid.endsWith("@g.us")) return "group";
+        if (jid === "status@broadcast") return "status";
+        return jid ? "other" : "missing";
+      }))].sort();
       metrics.liveBatches += 1;
-      metrics.liveMessagesReceived += Array.isArray(messages) ? messages.length : 0;
+      metrics.liveMessagesReceived += batch.length;
+      if (type === "notify") metrics.liveNotifyBatches += 1;
+      if (type === "append") metrics.liveAppendBatches += 1;
+      metrics.liveFromMeMessages += fromMeCount;
+      metrics.liveInboundMessages += batch.length - fromMeCount;
+      if (requestId) metrics.liveRequestIdBatches += 1;
+      metrics.lastUpsertAt = new Date().toISOString();
+      metrics.lastUpsertType = type ?? null;
+      metrics.lastUpsertCount = batch.length;
+      metrics.lastUpsertFromMeCount = fromMeCount;
+      metrics.lastUpsertRequestId = Boolean(requestId);
+      metrics.lastUpsertJidKinds = jidKinds;
       console.log("WhatsApp live message event received.", {
         type: type ?? null,
         count: Array.isArray(messages) ? messages.length : 0,
