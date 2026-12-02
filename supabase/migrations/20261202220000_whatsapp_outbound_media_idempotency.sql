@@ -144,11 +144,44 @@ begin
 end;
 $;
 
+create or replace function public.list_orphaned_whatsapp_media(p_limit integer default 100)
+returns table(storage_path text)
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+  if p_limit is null or p_limit < 1 or p_limit > 500 then
+    raise exception 'invalid_cleanup_limit' using errcode = '22023';
+  end if;
+
+  return query
+  select o.name::text
+  from storage.objects o
+  where o.bucket_id = 'whatsapp-media'
+    and o.created_at < now() - interval '1 hour'
+    and not exists (
+      select 1
+      from public.messages m
+      where m.media_storage_path = o.name
+    )
+  order by o.created_at asc
+  limit p_limit;
+end;
+$;
+
 revoke all on function public.claim_whatsapp_outbound_media_request(uuid, uuid)
   from public, anon, authenticated;
 revoke all on function public.complete_whatsapp_outbound_media_request(uuid, uuid, text, boolean)
   from public, anon, authenticated;
 grant execute on function public.claim_whatsapp_outbound_media_request(uuid, uuid)
+  to service_role;
+revoke all on function public.list_orphaned_whatsapp_media(integer)
+  from public, anon, authenticated;
+grant execute on function public.list_orphaned_whatsapp_media(integer)
   to service_role;
 grant execute on function public.complete_whatsapp_outbound_media_request(uuid, uuid, text, boolean)
   to service_role;
