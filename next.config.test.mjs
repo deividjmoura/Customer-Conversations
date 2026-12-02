@@ -11,7 +11,8 @@ describe("Content Security Policy", () => {
     expect(csp).toContain(
       "connect-src 'self' https: wss://wbgjnkfeiwnwsmrfckpw.supabase.co",
     );
-    expect(csp).not.toContain("wss:");
+    expect(csp).not.toContain("wss://*");
+    expect(csp).not.toContain("wss:;");
     expect(csp).toContain("frame-ancestors 'none'");
   });
 });
