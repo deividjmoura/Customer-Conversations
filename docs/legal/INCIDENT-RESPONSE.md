@@ -1,5 +1,13 @@
 # Plano de Resposta a Incidentes de Segurança
 
+> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
+>
+> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O produto atual já opera com **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM** — as premissas, o escopo e as descrições deste documento podem não refletir a operação real.
+>
+> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
+>
+> **Neste documento, em especial:** responsável e canais seguem `[PREENCHER]`; o escopo real hoje inclui sessões WhatsApp conectadas e credenciais de serviço.
+
 **Responsável primário:** [NOME/FUNÇÃO/CONTATO]  
 **Canal interno de emergência:** [PREENCHER]  
 **Canal para clientes:** [PREENCHER]  

@@ -1,5 +1,13 @@
 # Termos de Uso — Customer-Conversations
 
+> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
+>
+> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O produto atual já opera com **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM** — as premissas, o escopo e as descrições deste documento podem não refletir a operação real.
+>
+> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
+>
+> **Neste documento, em especial:** a Seção 3 (“Limite de somente leitura”) contradiz o produto atual, que envia mensagens de texto pelo painel.
+
 **Status:** minuta para revisão jurídica  
 **Versão:** 0.1-draft  
 **Vigência:** [PREENCHER APÓS APROVAÇÃO]  

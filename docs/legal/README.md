@@ -54,7 +54,9 @@ A classificação depende de quem efetivamente decide as finalidades e os meios 
 ## Pendências de revisão (2026-12-02)
 
 > Registradas na consolidação destes documentos ao repositório principal.
-> Os textos acima **não foram alterados** nesta consolidação.
+> Os textos das minutas foram preservados **verbatim** nesta consolidação;
+> foi adicionado ao topo de **cada minuta** um **aviso explícito de
+> desatualização** (bloco ⚠️), sem alteração do texto original.
 
 As premissas descritas neste README refletem a fase inicial do produto
 ("visualização somente leitura", "sem integração real com WhatsApp"). O

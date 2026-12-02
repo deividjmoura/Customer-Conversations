@@ -1,5 +1,13 @@
 # Aviso de conexão e autorização do WhatsApp
 
+> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
+>
+> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O produto atual já opera com **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM** — as premissas, o escopo e as descrições deste documento podem não refletir a operação real.
+>
+> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
+>
+> **Neste documento, em especial:** os textos de tela afirmam “não enviará nem responderá mensagens” e “somente leitura”, contradizendo o produto atual (pareamento por código, envio de texto e mídias).
+
 **Status:** modelo de interface. Não habilitar conexão real até aprovação técnica, contratual e jurídica.  
 **Versão:** 0.1-draft
 
