@@ -1354,8 +1354,8 @@ export class MultiSessionRuntime {
         }
       }
       if (!jid.endsWith("@s.whatsapp.net")) continue;
-      const digits = jid.split("@")[0].split(":")[0].replace(/\\D/g, "");
-      if (!/^[1-9]\\d{7,14}$/.test(digits)) continue;
+      const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
+      if (!/^[1-9]\d{7,14}$/.test(digits)) continue;
       const name = [contact.name, contact.verifiedName, contact.notify]
         .find((value) => typeof value === "string" && value.trim()) ?? null;
       profiles.push({ customer_phone: `+${digits}`, customer_name: name, direction: "inbound" });
@@ -1372,8 +1372,8 @@ export class MultiSessionRuntime {
     const socket = session.socket;
     if (typeof socket?.profilePictureUrl !== "function") return;
 
-    const phoneDigits = String(event.customer_phone ?? "").replace(/\\D/g, "");
-    if (!/^[1-9]\\d{7,14}$/.test(phoneDigits)) return;
+    const phoneDigits = String(event.customer_phone ?? "").replace(/\D/g, "");
+    if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return;
     const cacheKey = `${session.connectionId}:${phoneDigits}`;
     const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
     if (!force && cachedUntil > Date.now()) return;
