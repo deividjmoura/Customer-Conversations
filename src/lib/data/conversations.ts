@@ -147,7 +147,7 @@ export async function getConversationMessages(
       console.warn("Conversation access audit failed.");
     });
 
-  const [_, messagesResult] = await Promise.all([
+  const [, messagesResult] = await Promise.all([
     auditPromise,
     supabase.rpc("list_conversation_messages", {
       p_conversation_id: conversationId,
