@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import { MultiSessionRuntime, baileysCompatibleLogger } from "./multi-session-runtime.js";
 import { SESSION_MARKERS } from "./multi-session-helpers.js";
 
@@ -171,6 +172,57 @@ test("usa cache em memória para chaves Signal sem remover o store persistente",
   assert.equal(runtime.sessions.has(LEGACY_ID), false);
 });
 
+test("escrita no store cacheado persiste no disco e sobrevive a uma nova instância de auth state", async () => {
+  const { runtime, authDir, sockets, socketOptions } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+
+  const pairing = runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  await sockets[0].emit("connection.update", { connection: "connecting" });
+  await pairing;
+
+  const session = runtime.getSession(SECOND_ID);
+  // store persistente original (multi-arquivo) entregue pelo useMultiFileAuthState
+  const persistent = session.authState.keys;
+  // wrapper com cache em memória passado ao socket
+  const cached = socketOptions[0]?.auth?.keys;
+  assert.notEqual(cached, persistent);
+
+  const key = new Uint8Array([9, 8, 7, 6, 5]);
+  await cached.set({ session: { "persist-prova": key } });
+
+  // 1) A escrita pelo store cacheado chegou ao store persistente original,
+  //    que lê do disco a cada consulta.
+  const viaOriginal = await persistent.get("session", ["persist-prova"]);
+  assert.deepEqual(Array.from(viaOriginal["persist-prova"]), [9, 8, 7, 6, 5]);
+  // prova direta: o arquivo da chave existe no diretório da sessão secundária
+  await stat(join(authDir, "connections", SECOND_ID, "session-persist-prova.json"));
+
+  // 2) Uma NOVA instância do estado de autenticação no mesmo diretório
+  //    (store e cache recriados, vazios) recupera a chave do disco —
+  //    o cache da primeira instância não foi reaproveitado.
+  const { state: novaState } = await useMultiFileAuthState(
+    join(authDir, "connections", SECOND_ID),
+  );
+  assert.notEqual(novaState.keys, persistent);
+  const cacheNovo = makeCacheableSignalKeyStore(
+    novaState.keys,
+    baileysCompatibleLogger(silentLogger),
+  );
+  assert.notEqual(cacheNovo, cached);
+  const viaNova = await cacheNovo.get("session", ["persist-prova"]);
+  assert.deepEqual(Array.from(viaNova["persist-prova"]), [9, 8, 7, 6, 5]);
+
+  // 3) Isolamento entre sessões continua preservado: o diretório da sessão
+  //    principal (legacy) não tem a chave nem o arquivo correspondente.
+  const { state: mainState } = await useMultiFileAuthState(authDir);
+  const viaMain = await mainState.keys.get("session", ["persist-prova"]);
+  assert.ok(!viaMain["persist-prova"], "a chave não deve existir na sessão principal");
+  await assert.rejects(() => stat(join(authDir, "session-persist-prova.json")));
+});
+
 test("baileysCompatibleLogger completa métodos ausentes preservando os existentes", () => {
   const calls = [];
   const minimal = {
@@ -222,6 +274,45 @@ test("baileysCompatibleLogger repassa logger completo sem alterações", () => {
 test("baileysCompatibleLogger repassa logger ausente sem alterações", () => {
   assert.equal(baileysCompatibleLogger(null), null);
   assert.equal(baileysCompatibleLogger(undefined), undefined);
+});
+
+test("no-ops do logger não escondem falhas de persistência ou do cache", async () => {
+  const falhas = {
+    async get() {
+      throw new Error("falha-de-leitura-persistente");
+    },
+    async set() {
+      throw new Error("falha-de-escrita-persistente");
+    },
+  };
+  const minimal = {
+    info() {},
+    warn() {},
+    error() {},
+    child() {
+      return minimal;
+    },
+  };
+  const wrappedEscrita = makeCacheableSignalKeyStore(
+    falhas,
+    baileysCompatibleLogger(minimal),
+  );
+  await assert.rejects(
+    () => wrappedEscrita.set({ session: { falha: new Uint8Array([1]) } }),
+    /falha-de-escrita-persistente/,
+  );
+
+  // Wrapper novo (cache vazio) para a leitura alcançar o store persistente:
+  // no wrapper do Baileys o cache é populado antes do store.set, então uma
+  // escrita que falha deixa a chave no cache da mesma instância.
+  const wrappedLeitura = makeCacheableSignalKeyStore(
+    falhas,
+    baileysCompatibleLogger(minimal),
+  );
+  await assert.rejects(
+    () => wrappedLeitura.get("session", ["falha"]),
+    /falha-de-leitura-persistente/,
+  );
 });
 
 test("não restaura sessão secundária sem credenciais válidas", async () => {
