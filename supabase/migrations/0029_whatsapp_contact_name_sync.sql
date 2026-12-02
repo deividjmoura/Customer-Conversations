@@ -111,11 +111,11 @@ begin
       phone_number text,
       display_name text
     )
-    where contact.phone_number ~ '^\\+[1-9][0-9]{7,14}$'
+    where contact.phone_number ~ '^\+[1-9][0-9]{7,14}$'
       and nullif(trim(contact.display_name), '') is not null
       and length(trim(contact.display_name)) <= 120
-      and regexp_replace(trim(contact.display_name), '\\D', '', 'g')
-          <> regexp_replace(contact.phone_number, '\\D', '', 'g')
+      and regexp_replace(trim(contact.display_name), '\D', '', 'g')
+          <> regexp_replace(contact.phone_number, '\D', '', 'g')
     order by contact.phone_number
   )
   update public.customers as customer
