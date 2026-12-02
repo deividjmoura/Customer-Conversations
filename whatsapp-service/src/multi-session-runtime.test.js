@@ -607,3 +607,62 @@ test("reset exige confirmação para sessão registrada e preserva credenciais s
   const removed = await stat(join(authDir, "creds.json")).catch(() => null);
   assert.equal(removed, null, "reset confirmado apaga as credenciais desta conexão");
 });
+
+test("restaura sessões a partir do contrato ANTIGO de inventário (id/account_type, produção 0016)", async () => {
+  // Runtime antigo de produção consome `item.id` e `connection.account_type`.
+  // Após aplicar a migration 0018 (superconjunto com id/account_type
+  // preservados), o runtime NOVO também deve restaurar a partir de um
+  // inventário que só expõe o contrato antigo — caso o deploy do serviço
+  // aconteça antes das migrações.
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [
+      { id: LEGACY_ID, phone_number: MAIN_PHONE, account_type: "business", connection_status: "connected" },
+      { id: SECOND_ID, phone_number: SECOND_PHONE, account_type: "business", connection_status: "connected" },
+    ],
+  });
+  await writeCreds(authDir, { registered: true });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 2), true,
+    "contrato antigo sem auto_connect deve restaurar (default true) as duas sessões");
+  const legacy = await runtime.status(LEGACY_ID);
+  const second = await runtime.status(SECOND_ID);
+  assert.equal(legacy.legacy, true);
+  assert.equal(legacy.registered, true);
+  assert.equal(second.registered, true);
+});
+
+test("superconjunto 0018 (connection_id + id/account_type) restaura pelo novo contrato", async () => {
+  // Shape produzido pela list_baileys_connections da migration 0018:
+  // colunas novas E antigas na mesma linha, apontando para a mesma conexão.
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [
+      {
+        connection_id: LEGACY_ID,
+        phone_number: MAIN_PHONE,
+        auto_connect: true,
+        connection_status: "connected",
+        id: LEGACY_ID,
+        account_type: "business",
+      },
+      {
+        connection_id: SECOND_ID,
+        phone_number: SECOND_PHONE,
+        auto_connect: true,
+        connection_status: "connected",
+        id: SECOND_ID,
+        account_type: "business",
+      },
+    ],
+  });
+  await writeCreds(authDir, { registered: true });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 2), true,
+    "superconjunto não deve duplicar nem perder sessões no restore");
+  assert.equal(runtime.sessions.size, 2, "connection_id e id iguais representam a mesma conexão");
+});

@@ -11,10 +11,15 @@
 --
 -- Integração: renumerada de 0016 (branch de estabilização) para 0018 porque
 -- a produção já publicou 0016_list_baileys_connections e
--- 0017_whatsapp_connection_realtime. Como a assinatura de
--- list_baileys_connections muda aqui (coluna connection_id + auto_connect),
--- a função da 0016 é descartada e recriada — sem perda: ambos os chamadores
--- do serviço leem `connection_id ?? id`.
+-- 0017_whatsapp_connection_realtime. A assinatura de
+-- list_baileys_connections muda aqui (colunas connection_id + auto_connect),
+-- por isso a função da 0016 é descartada e recriada como SUPERCONJUNTO:
+-- além das colunas novas, a resposta preserva as colunas antigas da
+-- produção (`id` e `account_type`). Assim o runtime antigo em execução no
+-- Railway continua restaurando as sessões (inclusive a principal) mesmo se
+-- reiniciar depois que esta migration for aplicada, e o runtime novo
+-- continua lendo `connection_id`/`auto_connect`. Os chamadores novos usam
+-- `connection_id ?? id`; os antigos usam `id` — nenhum precisa de alteração.
 -- =====================================================================
 
 begin;
@@ -54,6 +59,13 @@ declare
 begin
   if auth.uid() is null then
     raise exception 'not_authenticated' using errcode = '42501';
+  end if;
+
+  -- `NULL not in (...)` avalia para NULL e passaria silenciosamente pela
+  -- validação abaixo, produzindo erro obscuro de not-null/enum mais adiante.
+  -- Rejeição explícita, no mesmo padrão da 0022.
+  if p_account_type is null then
+    raise exception 'invalid_account_type' using errcode = '22023';
   end if;
 
   if p_phone_number is null
@@ -237,10 +249,14 @@ grant execute on function public.enable_whatsapp_connection(uuid) to authenticat
 
 -- ---------------------------------------------------------------------
 -- Serviço Baileys: lista somente o necessário para decidir o que restaurar.
--- A versão publicada pela produção (0016) retorna colunas diferentes
--- (`id`, `account_type`); CREATE OR REPLACE não pode renomear colunas de
--- saída, por isso a assinatura antiga é descartada antes de criar a nova.
--- O runtime novo tolera ambos os formatos (`row.connection_id ?? row.id`).
+-- SUPERCONJUNTO dos dois contratos: além das colunas novas
+-- (connection_id, auto_connect), preserva as colunas antigas publicadas
+-- pela produção (0016: `id`, `account_type`) para que o runtime antigo em
+-- execução continue restaurando sessões caso reinicie após esta migration.
+-- CREATE OR REPLACE não pode alterar tipos/colunas de saída, por isso a
+-- assinatura anterior é descartada antes de criar a nova. O runtime novo
+-- lê `connection_id ?? id` e `auto_connect`; o antigo lê `id` e
+-- `account_type` — nenhum precisa de alteração de código.
 -- ---------------------------------------------------------------------
 drop function if exists public.list_baileys_connections();
 
@@ -249,7 +265,9 @@ returns table (
   connection_id uuid,
   phone_number text,
   auto_connect boolean,
-  connection_status public.whatsapp_connection_status
+  connection_status public.whatsapp_connection_status,
+  id uuid,
+  account_type text
 )
 language plpgsql
 security definer
@@ -261,7 +279,13 @@ begin
   end if;
 
   return query
-    select wc.id, wc.phone_number, wc.auto_connect, wc.connection_status
+    select
+      wc.id,
+      wc.phone_number,
+      wc.auto_connect,
+      wc.connection_status,
+      wc.id,
+      wc.account_type::text
     from public.whatsapp_connections wc
     join public.sellers s
       on s.id = wc.seller_id

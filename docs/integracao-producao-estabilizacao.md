@@ -113,9 +113,15 @@ A produção já tinha `0016_list_baileys_connections.sql` e
 | `prevent_whatsapp_connection_phone_reassignment` | migration local não publicada (era 0020) — recriada | **0022** |
 
 Notas técnicas:
-- `0018` descarta a `list_baileys_connections()` da produção (colunas
-  `id/account_type`) e recria com `connection_id/auto_connect`; o runtime
-  tolera ambos os formatos (`row.connection_id ?? row.id`).
+- `0018` descarta a `list_baileys_connections()` da produção e recria como
+  **superconjunto**: devolve `connection_id/auto_connect` (contrato novo) **e**
+  preserva `id/account_type` (contrato antigo da 0016). O runtime novo lê
+  `row.connection_id ?? row.id`; o runtime antigo em produção lê `item.id` e
+  `connection.account_type` — nenhum dos dois precisa de alteração de código,
+  e a restauração (inclusive a sessão principal) sobrevive a reinicialização
+  do serviço antigo após a aplicação das migrações. Validado em PostgreSQL
+  isolado (59/59 asserções) e por testes de contrato estáticos + comportamen-
+  tais no whatsapp-service.
 - `0022` implementa exatamente a especificação da migration local perdida:
   valida autenticação, organização e admin; rejeita ID de outra conexão e
   telefone de outra conexão (global); **não** permite reassociação de telefone
@@ -156,7 +162,7 @@ Notas técnicas:
 ### Banco (PostgreSQL local isolado — nunca produção)
 Ambiente: PostgreSQL 15 (binários locais), DB `integration_test` descartado e
 recriado a cada execução; stubs `auth.uid()`/roles/publicação Realtime
-equivalentes ao Supabase. 57/57 asserções passaram:
+equivalentes ao Supabase. 59/59 asserções passaram:
 - **Ordem e aplicação**: ✅ 0001→0022 sem erro.
 - **RPCs** (`register_whatsapp_connection`, `ensure_whatsapp_connection`,
   `list_baileys_connections`, `set/get_baileys_*`, `ingest_*` v1/v2,
@@ -164,6 +170,10 @@ equivalentes ao Supabase. 57/57 asserções passaram:
   `disconnect/enable_whatsapp_connection`): ✅ comportamentos e códigos de erro.
 - **Regras novas da 0022**: ✅ rejeita reassociação de telefone, ID de outra
   org, telefone de outra conexão, `p_account_type NULL`, member/anon/sem auth.
+- **Regras novas da 0018**: ✅ `ensure_whatsapp_connection` rejeita
+  `p_account_type NULL` (`invalid_account_type`, 22023) antes da conversão
+  para enum; `list_baileys_connections` devolve o superconjunto dos dois
+  contratos (`id == connection_id`, `account_type` válido em cada linha).
 - **RLS**: ✅ conversas/mensagens/etiquetas/respostas rápidas isoladas por
   organização; cross-org rejeitado.
 - **Grants**: ✅ `anon` sem execução; `authenticated` só nas funções de
@@ -172,7 +182,7 @@ equivalentes ao Supabase. 57/57 asserções passaram:
   dedup de mensagens; `mark_read` idempotente.
 - **Regressão**: ✅ RPC v1 intacta para rollback; realtime de
   `whatsapp_connections` (0017 de produção) ativo; assinatura final da
-  `list_baileys_connections` = nova arquitetura.
+  `list_baileys_connections` = superconjunto (novo + legado).
 
 ## 5. Segurança e auditoria
 
@@ -197,10 +207,11 @@ equivalentes ao Supabase. 57/57 asserções passaram:
 2. **Deploy do serviço antes do banco**: a RPC v2 não existirá (404) e o
    adaptador faz fallback para a v1 automaticamente — mensagens não são
    perdidas, mas `source` só fica correto após aplicar `0021`.
-3. **`list_baileys_connections`**: entre o deploy do serviço e a `0018`, o
-   serviço novo lê `row.connection_id ?? row.id`; se o banco ainda tiver a
-   assinatura da produção (coluna `id`), a restauração continua funcionando
-   (sem `auto_connect` — assume `true`).
+3. **`list_baileys_connections` — compatível nos dois sentidos**: a assinatura
+   da `0018` é um superconjunto que preserva `id`/`account_type`, então o
+   serviço antigo reinicia e restaura normalmente após as migrações; o
+   serviço novo antes das migrações lê `connection_id ?? id` e assume
+   `auto_connect=true`. Nenhuma ordem de deploy quebra a sessão principal.
 4. **Migrations precisam ser aplicadas manualmente** no Supabase (SQL Editor
    ou CLI) na ordem 0018→0022 antes do app ser atualizado.
 5. **Lint inexistente**: o projeto não tem ESLint configurado; a qualidade

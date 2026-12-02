@@ -26,13 +26,25 @@ sobrescrevê-las. Ordem de aplicação:
 
 | Ordem | Arquivo | Efeito |
 | --- | --- | --- |
-| 1 | `0018_connection_lifecycle.sql` | `auto_connect`, `disconnected_at`, RPCs `ensure_whatsapp_connection`, `disconnect_whatsapp_connection`, `enable_whatsapp_connection`, `list_baileys_connections` (assinatura nova; descarta a versão da 0016), `mark_conversation_read`. |
+| 1 | `0018_connection_lifecycle.sql` | `auto_connect`, `disconnected_at`, RPCs `ensure_whatsapp_connection` (rejeita `p_account_type NULL`), `disconnect_whatsapp_connection`, `enable_whatsapp_connection`, `list_baileys_connections` (superconjunto: `connection_id`/`auto_connect` novos **+** `id`/`account_type` preservados da 0016), `mark_conversation_read`. |
 | 2 | `0019_conversation_tags.sql` | Tabelas de etiquetas + RLS + grants de escrita escopados. |
 | 3 | `0020_quick_replies.sql` | Tabela de respostas rápidas + RLS + grants. |
 | 4 | `0021_message_history_and_pagination.sql` | Coluna `messages.source`, índice de paginação, RPC `ingest_baileys_message_v2`, RPC `list_conversation_messages`. |
 | 5 | `0022_prevent_whatsapp_connection_phone_reassignment.sql` | Endurece `register_whatsapp_connection`: nunca reescreve o telefone de uma conexão, valida `p_account_type` (incluindo NULL) e rejeita telefone/ID de outra conexão. |
 
 Não aplique `0003_seed_demo.sql` em produção (ela agora bloqueia a execução quando encontra dados reais).
+
+**Compatibilidade de inventário (`list_baileys_connections`)**: a nova versão da
+0018 devolve `connection_id`, `phone_number`, `auto_connect`, `connection_status`
+**e** preserva `id`, `account_type` da produção. Por isso:
+
+- Runtime **antigo** (em execução) reiniciando **depois** das migrações: segue
+  restaurando normalmente — lê `item.id` e `connection.account_type`, que
+  continuam presentes.
+- Runtime **novo** implantado **antes** das migrações: também funciona — lê
+  `connection_id ?? id` e trata `auto_connect` ausente como `true`.
+- A ordem migrações → deploy do serviço segue recomendada, mas uma reinicialização
+  do serviço antigo no intervalo **não** derruba mais a sessão principal.
 
 Verificação rápida após aplicar:
 

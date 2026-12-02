@@ -46,7 +46,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 14 | `0015_persist_outbound_messages.sql` | Ingestão de mensagens enviadas pela própria conta. |
 | 15 | `0016_list_baileys_connections.sql` | RPC de serviço para listar conexões (produção multi-contas). |
 | 16 | `0017_whatsapp_connection_realtime.sql` | Publicação Realtime de `whatsapp_connections` (status por conta no painel). |
-| 17 | `0018_connection_lifecycle.sql` | `auto_connect`, desconexão individual, reconexão, `ensure_whatsapp_connection` (reuso por telefone), listagem de conexões para o serviço e leitura de conversa. |
+| 17 | `0018_connection_lifecycle.sql` | `auto_connect`, desconexão individual, reconexão, `ensure_whatsapp_connection` (reuso por telefone; rejeita `p_account_type NULL`), listagem de conexões para o serviço e leitura de conversa. A nova `list_baileys_connections` é um **superconjunto**: devolve `connection_id`/`auto_connect` (runtime novo) **e** preserva `id`/`account_type` (runtime antigo em produção) — restauração continua funcionando em qualquer ordem de deploy. |
 | 18 | `0019_conversation_tags.sql` | Etiquetas e vínculos conversa↔etiqueta com RLS por organização. |
 | 19 | `0020_quick_replies.sql` | Respostas rápidas por organização com RLS. |
 | 20 | `0021_message_history_and_pagination.sql` | `messages.source`, índice de paginação, ingestão v2 (histórico não gera não lidas) e paginação por cursor. |
@@ -56,9 +56,12 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 > ou mensagens) e necessárias para o pareamento de um segundo número, para as
 > etiquetas/respostas rápidas, para a paginação do histórico e para o endureci-
 > mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app.
-> Atenção: a `0018` recria `list_baileys_connections` com colunas novas
-> (`connection_id`, `auto_connect`) — o `DROP FUNCTION` interno cuida da
-> substituição da versão da `0016` de produção.
+> Atenção: a `0018` recria `list_baileys_connections` descartando a versão da
+> `0016` de produção — mas a nova assinatura é um **superconjunto** que
+> preserva `id` e `account_type`, então o serviço Baileys antigo (runtime em
+> produção) continua restaurando as sessões, inclusive a principal, mesmo que
+> reinicie depois das migrações. A ordem migrações→deploy continua sendo a
+> recomendada, e a ordem inversa também é segura.
 
 ### Seed de demonstração
 
