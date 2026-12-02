@@ -77,6 +77,23 @@ test("faz fallback para a RPC v1 quando a migration ainda não foi aplicada", as
   }
 });
 
+test("reensaya erros transientes com backoff até obter sucesso", async () => {
+  let calls = 0;
+  const stub = stubFetch(() => {
+    calls += 1;
+    if (calls < 3) return jsonResponse({ message: "transient" }, 503);
+    return jsonResponse({ message_id: "ok-1", conversation_id: "conv-1" });
+  });
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.ingest(CONFIG.connectionId, EVENT);
+    assert.equal(result.message_id, "ok-1");
+    assert.equal(stub.calls.length, 3, "deve reensayar até obter sucesso");
+  } finally {
+    stub.restore();
+  }
+});
+
 test("não engole outros erros do Supabase nem vaza corpo de erro", async () => {
   const stub = stubFetch(() => jsonResponse({ message: "segredo" }, 500));
   try {
@@ -85,7 +102,9 @@ test("não engole outros erros do Supabase nem vaza corpo de erro", async () => 
       () => rpc.ingest(CONFIG.connectionId, EVENT),
       (error) => error.status === 500 && !error.message.includes("segredo"),
     );
-    assert.equal(stub.calls.length, 1, "erro 500 não deve cair para a v1");
+    // Erro 500 é transiente: é reensayado com backoff e nunca cai para a v1.
+    assert.ok(stub.calls.length > 1, "erro 500 deve ser reensayado, não cair para a v1");
+    assert.ok(!stub.calls.some((c) => c.url.includes("/ingest_baileys_message/")), "não deve cair para a v1");
   } finally {
     stub.restore();
   }

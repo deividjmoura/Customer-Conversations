@@ -23,17 +23,46 @@ function mediaExtension(mimeType) {
 }
 
 export function createSupabaseRpc(config) {
-  async function rpc(name, payload) {
-    const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
-      method: "POST",
-      headers: {
-        apikey: config.serviceRoleKey,
-        Authorization: `Bearer ${config.serviceRoleKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    });
+  const MAX_ATTEMPTS = 4;
+  const BASE_DELAY_MS = 500;
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Erros transientes (servidor, limite de taxa, rede) são reensaiados com
+  // backoff exponencial. Erros de validação (4xx) não são reensaiados. A
+  // ingestão é idempotente (on conflict do nothing no RPC), então reensaiar
+  // é seguro e evita perder mensagens durante flutuações do Supabase.
+  function isTransient(error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+    const status = error.status;
+    if (status == null) return false;
+    return status === 429 || (status >= 500 && status < 600);
+  }
+
+  async function rpc(name, payload, attempt = 1) {
+    let response;
+    try {
+      response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
+        method: "POST",
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      // Falha de rede/timeout: reensaiar com backoff se ainda houver tentativas.
+      if (isTransient(error) && attempt < MAX_ATTEMPTS) {
+        await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        return rpc(name, payload, attempt + 1);
+      }
+      const wrapped = new Error(`Supabase RPC ${name} failed (network)`);
+      wrapped.cause = error;
+      wrapped.status = 502;
+      throw wrapped;
+    }
     if (!response.ok) {
       // Avoid echoing PostgREST error bodies, which may include submitted data.
       const error = new Error(`Supabase RPC ${name} failed (${response.status})`);
@@ -48,6 +77,10 @@ export function createSupabaseRpc(config) {
           "connection_not_found",
         ];
         error.code = knownCodes.find((code) => message.includes(code)) ?? "connection_delete_failed";
+      }
+      if (isTransient(error) && attempt < MAX_ATTEMPTS) {
+        await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        return rpc(name, payload, attempt + 1);
       }
       throw error;
     }
