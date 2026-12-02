@@ -11,7 +11,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
-import { validateOutboundMedia, MAX_OUTBOUND_MEDIA_BYTES } from "./media-validation.js";
+import { validateOutboundMedia } from "./media-validation.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
