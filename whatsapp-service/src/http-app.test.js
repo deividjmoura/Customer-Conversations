@@ -16,7 +16,7 @@ const TOKEN = "secret-pairing-token";
 const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 
 function createFakeRuntime() {
-  const calls = { pairing: [], send: [], status: [] };
+  const calls = { pairing: [], send: [], status: [], avatar: [] };
   let pairingBehavior = async (connectionId, phone) => ({
     code: `CODE-${phone.slice(-4)}`,
     expiresInSeconds: 60,
@@ -49,6 +49,10 @@ function createFakeRuntime() {
     async status(connectionId) {
       calls.status.push(connectionId);
       return { connectionId, status: "pending" };
+    },
+    async profilePicture(connectionId, phone) {
+      calls.avatar.push({ connectionId, phone });
+      return { url: "https://pps.whatsapp.net/profile/test.jpg" };
     },
     async reconnect(connectionId) {
       return { connectionId, queued: true };
@@ -157,6 +161,54 @@ test("pareamento de um número novo devolve o código no contrato consumido pelo
     assert.equal(payload.expiresInSeconds, 60);
     assert.equal(payload.reused, false);
     assert.deepEqual(runtime.calls.pairing, [{ connectionId: SECOND_ID, phone: "5547992209877" }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("consulta de avatar usa a conexão e o telefone exatos da rota autenticada", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/avatar`, {
+      body: { phone: "5547992209877" },
+    });
+    assert.equal(status, 200);
+    assert.equal(payload.url, "https://pps.whatsapp.net/profile/test.jpg");
+    assert.deepEqual(runtime.calls.avatar, [
+      { connectionId: SECOND_ID, phone: "5547992209877" },
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("consulta de avatar rejeita token ausente antes de alcançar a sessão", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/avatar`, {
+      headers: {},
+      body: { phone: "5547992209877" },
+    });
+    assert.equal(status, 401);
+    assert.equal(payload.code, "unauthorized");
+    assert.equal(runtime.calls.avatar.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("consulta de avatar rejeita telefone inválido sem tocar o runtime", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/avatar`, {
+      body: { phone: "123" },
+    });
+    assert.equal(status, 400);
+    assert.equal(payload.code, "invalid_phone");
+    assert.equal(runtime.calls.avatar.length, 0);
   } finally {
     server.close();
   }
