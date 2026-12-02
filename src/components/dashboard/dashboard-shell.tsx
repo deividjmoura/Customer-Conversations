@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { DashboardData, Message } from "@/lib/types";
+import type { DashboardData, Message, WhatsAppConnection } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -29,6 +29,7 @@ export function DashboardShell({
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [connections, setConnections] = useState<WhatsAppConnection[]>([]);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [phone, setPhone] = useState("");
   const [accountType, setAccountType] = useState<"business" | "personal">("business");
@@ -103,6 +104,15 @@ export function DashboardShell({
     const supabase = createClient();
     if (!supabase) return;
 
+    const refreshConnections = async () => {
+      const { data, error } = await supabase
+        .from("whatsapp_connections")
+        .select("*")
+        .order("created_at", { ascending: true });
+      if (!error) setConnections((data ?? []) as WhatsAppConnection[]);
+    };
+
+    void refreshConnections();
     const conversationChannel = supabase
       .channel("dashboard:conversations")
       .on(
@@ -111,10 +121,22 @@ export function DashboardShell({
         () => router.refresh(),
       )
       .subscribe();
+    const connectionChannel = supabase
+      .channel("dashboard:whatsapp-connections")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "whatsapp_connections" },
+        () => { void refreshConnections(); },
+      )
+      .subscribe();
 
-    const fallbackTimer = window.setInterval(() => router.refresh(), 15_000);
+    const fallbackTimer = window.setInterval(() => {
+      router.refresh();
+      void refreshConnections();
+    }, 15_000);
     return () => {
       void supabase.removeChannel(conversationChannel);
+      void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
   }, [data.mode, router]);
@@ -196,6 +218,32 @@ export function DashboardShell({
           <span className="text-sm font-semibold text-slate-900">Conversas</span>
           {data.mode === "demo" && <Badge variant="warning">Demonstração</Badge>}
         </div>
+        {data.mode === "supabase" && connections.length > 0 && (
+          <details className="relative hidden md:block">
+            <summary className="cursor-pointer list-none rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+              {connections.length} {connections.length === 1 ? "telefone conectado" : "telefones cadastrados"}
+            </summary>
+            <div className="absolute right-0 top-10 z-40 min-w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+              {connections.map((connection) => (
+                <div key={connection.id} className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-xs">
+                  <span className="font-medium text-slate-700">{connection.phone_number}</span>
+                  <span className={cn(
+                    "rounded-full px-2 py-1",
+                    connection.connection_status === "connected"
+                      ? "bg-emerald-50 text-emerald-700"
+                      : connection.connection_status === "error"
+                        ? "bg-rose-50 text-rose-700"
+                        : "bg-slate-100 text-slate-500",
+                  )}>
+                    {connection.connection_status === "connected" ? "Conectado" :
+                      connection.connection_status === "pending" ? "Pendente" :
+                        connection.connection_status === "error" ? "Erro" : "Desconectado"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         <div className="flex items-center gap-3">
           {data.mode === "supabase" && data.isAdmin && (
             <Button size="sm" onClick={() => { setPairingOpen(true); setPairingError(null); setPairingCode(null); setPairingExpiresAt(null); }}>
