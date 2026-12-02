@@ -10,6 +10,8 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
   (`conversation_tag_links`), com RLS que valida organização da etiqueta,
   da conversa e do usuário;
 - respostas rápidas (`quick_replies`) da própria organização;
+- workflow da conversa via RPC `update_conversation_workflow` (`SECURITY INVOKER`) e grants somente para `status`, `unread_count` e `updated_at`, com RLS por organização;
+- notas de clientes via operações/RPCs CRM `SECURITY INVOKER`, grants colunares e RLS por organização/cliente;
 - leitura de conversa via RPC `mark_conversation_read` (zera contador);
 - envio explícito de texto pela rota autenticada do painel; `send_outbound_message(conversation_id)` confirma admin, organização da conversa, organização da conexão WhatsApp e organização/telefone do cliente. O backend usa somente os valores retornados pela RPC — nunca telefone ou connection ID enviados pelo navegador.
 
@@ -23,7 +25,8 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
 - A view `conversation_summaries` usa `security_invoker = true`.
 - O cliente recebe somente a chave pública anon; service role nunca
   deve ser enviada ao navegador.
-- A auditoria valida que a conversa pertence à organização do usuário.
+- As RPCs de notas/workflow são `SECURITY INVOKER` e usam grants restritos + RLS; a RPC de envio é `SECURITY DEFINER` com validação explícita de admin, conversa, conexão e cliente no tenant.
+- A auditoria valida que a conversa pertence à organização do usuário e que a conexão WhatsApp associada também pertence ao mesmo tenant.
 
 ## Matriz de privilégios
 
@@ -34,6 +37,8 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
 | Inserir/alterar/excluir mensagens | Não | Não |
 | Criar/editar/excluir etiquetas e vínculos | Não | Sim, apenas na própria organização (RLS) |
 | Criar/editar/excluir respostas rápidas | Não | Sim, apenas na própria organização (RLS) |
+| Criar/editar/excluir notas do cliente | Não | Sim, via RLS e RPCs CRM invoker no próprio tenant |
+| Alterar status/contagem de não lidas | Não | Sim, somente colunas concedidas e RLS; RPC de workflow invoker |
 | Zerar não lidas | Não | Sim, via RPC `mark_conversation_read` |
 | Alterar role ou organização do perfil | Não | Não |
 | Alterar `profiles.full_name` | Não | Sim, somente o próprio perfil via RLS |
