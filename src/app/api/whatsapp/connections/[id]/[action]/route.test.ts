@@ -9,7 +9,20 @@ import { POST } from "./route";
 
 const CONNECTION_ID = "203311c6-34d2-49d0-a2f7-b8cd9b22f632";
 const SITE = "https://customer-conversations.example";
-const supabase = { rpc: vi.fn() };
+
+// Supabase client mock: `rpc` (disconnect/reconnect) + `from()` (verificação
+// de pertencimento RLS-scoped usada pelo reset).
+let ownedRow: { id: string } | null = { id: CONNECTION_ID };
+const supabase = {
+  rpc: vi.fn(),
+  from: vi.fn(() => ({
+    select: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        maybeSingle: vi.fn(async () => ({ data: ownedRow, error: null })),
+      })),
+    })),
+  })),
+};
 
 function call(action: string, body: unknown = {}, id = CONNECTION_ID) {
   return POST(
@@ -35,6 +48,7 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     process.env.WHATSAPP_SERVICE_URL = "https://service.example";
     process.env.WHATSAPP_SERVICE_TOKEN = "test-token";
     process.env.WHATSAPP_CONNECTION_ID = "11111111-1111-4111-8111-111111111111";
+    ownedRow = { id: CONNECTION_ID };
     guardMock.mockResolvedValue({ ok: true, supabase, userId: "admin-1" });
     supabase.rpc.mockResolvedValue({
       data: { connection_id: CONNECTION_ID, connection_status: "disconnected", auto_connect: false },
@@ -127,6 +141,21 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     expect(response.status).toBe(404);
     expect(payload.error).toContain("não encontrada nesta organização");
     // O serviço não é contatado para uma conexão fora da organização.
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("bloqueia reset de conexão de outra organização (RLS retorna vazio)", async () => {
+    // O reset não usa RPC administrativa; a verificação RLS-scoped impede
+    // que um admin resete a sessão de uma conexão de outra org.
+    ownedRow = null;
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    const response = await call("reset", { confirm: true });
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.error).toContain("não encontrada nesta organização");
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });

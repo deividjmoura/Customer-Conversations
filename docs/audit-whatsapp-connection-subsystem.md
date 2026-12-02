@@ -46,7 +46,7 @@
 | 11 | Desconexão individual sem afetar outros | ✅ Saudável | `disconnect()` grava `session.disabled`, encerra só o socket da conexão, preserva credenciais/conversas. Teste: reconectar uma conta não encerra a outra. |
 | 12 | Exclusão segura do cadastro | ✅ Saudável | Rota `/delete` bloqueia a conexão principal; serviço verifica socket/creds/pareamentos e chama RPC `delete_unpaired_whatsapp_connection` (service_role-only) que recusa se houver conversas/status conectado. Testes adicionados. |
 | 13 | Números inativos/removidos/inconsistentes | ✅ Tratado | `auto_connect=false` + `session.disabled` impedem restore; status `error`/`pending` explícitos; exclusão só remove cadastro sem conversas e sem sessão. |
-| 14 | Cross-org access protection | ✅ Saudável | Guard `requireAdminRequest` (origem igual + admin); RPCs derivam org de `auth.uid()` e retornam `connection_not_found`/`connection_id_conflict`. Testes adicionados. |
+| 14 | Cross-org access protection | ✅ **Corrigido** | Guard `requireAdminRequest` (origem igual + admin); RPCs derivam org de `auth.uid()`. **Gap encontrado e corrigido:** as rotas `reset` e `delete-registration` chamavam o serviço sem verificação de org (diferentemente de disconnect/reconnect, que usam RPC administrativa). Adicionada verificação de pertencimento RLS-scoped (`whatsapp_connections`) antes de acionar o serviço — uma conexão de outra org retorna 404. Testes adicionados. |
 
 ### 4.1 Constatações e riscos
 
@@ -57,7 +57,12 @@
 
 ## 5. Decisão de entrega
 
-O fluxo de novo número na branch multi-conta está **saudável**. A única melhoria de produção implementada é o **alinhamento de `normalizePhone` ao contrato E.164** (item 2), que elimina uma classe de erros opacos e consolida a normalização. O restante da entrega é **testes obrigatórios** (seção 6) + **documentação operacional** (`docs/operating-new-whatsapp-numbers.md`). **Nenhuma migration aplicada, sem pareamento real, sem envio de mensagens, sem alteração de volumes/credenciais/env de produção.**
+O fluxo de novo número na branch multi-conta está **saudável**. Duas melhorias de produção foram implementadas:
+
+1. **`normalizePhone` alinhado ao contrato E.164** (item 2): elimina uma classe de erros opacos e consolida a normalização em uma única fonte de verdade.
+2. **Verificação de pertencimento org em `reset` e `delete-registration`** (item 14): fecha um gap de cross-org em que um admin poderia resetar/excluir a sessão de uma conexão de outra organização. A verificação RLS-scoped garante a mesma proteção que disconnect/reconnect já tinham.
+
+O restante da entrega é **testes obrigatórios** (seção 6) + **documentação operacional** (`docs/operating-new-whatsapp-numbers.md`). **Nenhuma migration aplicada, sem pareamento real, sem envio de mensagens, sem alteração de volumes/credenciais/env de produção.**
 
 ## 6. Testes obrigatórios — implementados
 

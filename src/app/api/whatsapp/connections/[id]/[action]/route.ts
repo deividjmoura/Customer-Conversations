@@ -98,6 +98,27 @@ export async function POST(
   }
 
   // reset: apenas o serviço altera o diretório de autenticação.
+  // Verificação de pertencimento à organização (RLS-scoped) antes de acionar
+  // o serviço: impede que um admin resete a sessão de uma conexão de outra
+  // organização, igual ao que disconnect/reconnect já garantem via RPC.
+  const { data: owned, error: ownershipError } = await supabase
+    .from("whatsapp_connections")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (ownershipError) {
+    return NextResponse.json(
+      { ok: false, action, connectionId: id, error: "Não foi possível confirmar a conexão." },
+      { status: 500 },
+    );
+  }
+  if (!owned) {
+    return NextResponse.json(
+      { ok: false, action, connectionId: id, error: "Conexão não encontrada nesta organização." },
+      { status: 404 },
+    );
+  }
+
   const result = await callConnectionService(id, "reset", {
     body: { confirm: body.confirm === true },
     timeoutMs: 20_000,

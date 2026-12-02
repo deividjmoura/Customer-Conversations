@@ -10,7 +10,21 @@ import { DELETE } from "./route";
 const MAIN_ID = "11111111-1111-4111-8111-111111111111";
 const SECOND_ID = "203311c6-34d2-49d0-a2f7-b8cd9b22f632";
 const SITE = "https://customer-conversations.example";
-const supabase = { rpc: vi.fn() };
+
+// Supabase client mock com a cadeia de consulta usada pela verificação de
+// pertencimento (RLS-scoped: `from().select().eq().maybeSingle()`).
+let ownedRow: { id: string } | null = { id: SECOND_ID };
+let ownershipError: { message: string } | null = null;
+const supabase = {
+  rpc: vi.fn(),
+  from: vi.fn(() => ({
+    select: vi.fn(() => ({
+      eq: vi.fn(() => ({
+        maybeSingle: vi.fn(async () => ({ data: ownedRow, error: ownershipError })),
+      })),
+    })),
+  })),
+};
 
 function call(id = SECOND_ID, body: unknown = { expectedPhone: "5547992209877" }) {
   return DELETE(
@@ -36,10 +50,12 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     process.env.WHATSAPP_SERVICE_URL = "https://service.example";
     process.env.WHATSAPP_SERVICE_TOKEN = "test-token";
     process.env.WHATSAPP_CONNECTION_ID = MAIN_ID;
+    ownedRow = { id: SECOND_ID };
+    ownershipError = null;
     guardMock.mockResolvedValue({ ok: true, supabase, userId: "admin-1" });
   });
 
-  it("bloqueia origem cross-site sem tocar no serviço", async () => {
+  it("bloqueia origem cross-site sem tocar no Supabase", async () => {
     guardMock.mockResolvedValue({
       ok: false,
       response: new Response(JSON.stringify({ error: "Origem da solicitação não autorizada." }), { status: 403 }),
@@ -53,7 +69,7 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
       { params: Promise.resolve({ id: SECOND_ID }) },
     );
     expect(response.status).toBe(403);
-    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(supabase.from).not.toHaveBeenCalled();
   });
 
   it("exclui o cadastro secundário e repassa o resultado do serviço", async () => {
@@ -66,6 +82,7 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
 
     expect(response.status).toBe(200);
     expect(payload).toEqual({ connection_id: SECOND_ID, deleted: true });
+    expect(supabase.from).toHaveBeenCalledWith("whatsapp_connections");
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
       `https://service.example/connections/${SECOND_ID}/delete-registration`,
     );
@@ -83,7 +100,7 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     expect(response.status).toBe(409);
     expect(payload.error).toContain("conexão principal");
     // Nem o banco nem o serviço são contatados para a conexão protegida.
-    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(supabase.from).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
@@ -93,6 +110,22 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
     const response = await call(SECOND_ID);
     expect(response.status).toBe(409);
+    expect(supabase.from).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("bloqueia exclusão de conexão de outra organização (RLS retorna vazio)", async () => {
+    // RLS-scoped: a conexão não pertence à org do administrador.
+    ownedRow = null;
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    const response = await call(SECOND_ID, { expectedPhone: "5547992209877" });
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.error).toContain("não encontrada nesta organização");
+    // O serviço não é contatado para uma conexão de outra org.
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
@@ -135,6 +168,7 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
     const response = await call("../../etc", { expectedPhone: "5547992209877" });
     expect(response.status).toBe(400);
+    expect(supabase.from).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
