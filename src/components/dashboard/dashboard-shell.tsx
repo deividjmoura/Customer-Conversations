@@ -4,15 +4,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
 import { CONNECTION_STATUS_LABELS } from "@/lib/types";
-import { cn, formatPhone } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { prettyPhone } from "@/lib/design";
+import {
+  DEFAULT_FILTERS,
+  groupIntoBoard,
+  summarizeBoard,
+  type ConversationFilters,
+  type LaneId,
+} from "@/lib/design";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LogoutIcon, MessageSquareIcon } from "@/components/ui/icons";
-import { ConversationList } from "./conversation-list";
-import { MessageViewer } from "./message-viewer";
+import { Field, Select, TextInput } from "@/components/ui/inputs";
+import { Alert } from "@/components/ui/feedback";
+import { Modal } from "@/components/ui/overlay";
+import { CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
+import { AppSidebar } from "./app-sidebar";
+import { TopBar } from "./top-bar";
+import { ConversationBoard } from "./conversation-board";
+import { ConversationPanel } from "./conversation-panel";
 import { CustomerInfoPanel } from "./customer-info-panel";
 import { ConnectionsPanel } from "./connections-panel";
 import { TagManager } from "./tag-manager";
@@ -52,14 +64,18 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [connections, setConnections] = useState(data.connections);
   const [serviceAvailable, setServiceAvailable] = useState(data.serviceAvailable);
 
+  const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
+  const [mobileLane, setMobileLane] = useState<LaneId>("unread");
   const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
   const [messagesCache, setMessagesCache] = useState<Record<string, Message[]>>({});
   const [pageState, setPageState] = useState<Record<string, PageState>>({});
-  const [loadingId, setLoadingId] = useState<string | null>(null);
+  // Já nasce carregando a conversa inicial: evita piscar "sem mensagens".
+  const [loadingId, setLoadingId] = useState<string | null>(initialConversationId);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Diálogos.
   const [pairingOpen, setPairingOpen] = useState(false);
@@ -72,10 +88,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [phone, setPhone] = useState("");
   const [accountType, setAccountType] = useState<"business" | "personal">("business");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingTtl, setPairingTtl] = useState(60);
   const [pairingExpiresAt, setPairingExpiresAt] = useState<number | null>(null);
   const [pairingSecondsLeft, setPairingSecondsLeft] = useState(0);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
 
   useEffect(() => {
     setConversations(data.conversations);
@@ -85,26 +103,29 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     setServiceAvailable(data.serviceAvailable);
   }, [data.conversations, data.tags, data.quickReplies, data.connections, data.serviceAvailable]);
 
-  const markRead = useCallback(async (id: string) => {
-    if (data.mode !== "supabase") return;
-    // Atualização otimista imediata na lista; o servidor confirma via RPC.
-    setConversations((previous) =>
-      previous.map((conversation) =>
-        conversation.id === id && conversation.unread_count !== 0
-          ? { ...conversation, unread_count: 0 }
-          : conversation,
-      ),
-    );
-    try {
-      await fetch(`/api/conversations/${id}/read`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
-    } catch {
-      // Leitura é idempotente; o próximo refresh reconcilia o contador.
-    }
-  }, [data.mode]);
+  const markRead = useCallback(
+    async (id: string) => {
+      if (data.mode !== "supabase") return;
+      // Atualização otimista imediata na lista; o servidor confirma via RPC.
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === id && conversation.unread_count !== 0
+            ? { ...conversation, unread_count: 0 }
+            : conversation,
+        ),
+      );
+      try {
+        await fetch(`/api/conversations/${id}/read`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      } catch {
+        // Leitura é idempotente; o próximo refresh reconcilia o contador.
+      }
+    },
+    [data.mode],
+  );
 
   // Refs mantêm `fetchMessages` estável: sem isso, cada mensagem recebida
   // recriaria a subscription do Realtime (loop de canais).
@@ -241,17 +262,29 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       setPairingSecondsLeft(0);
       return;
     }
-    const update = () =>
-      setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
+    const update = () => setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [pairingExpiresAt]);
 
+  // Escape fecha as gavetas (informações e navegação móvel).
+  useEffect(() => {
+    if (!infoOpen && !mobileNavOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setInfoOpen(false);
+      setMobileNavOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [infoOpen, mobileNavOpen]);
+
   const handleSelect = useCallback(
     (id: string) => {
       setSelectedId(id);
       setInfoOpen(false);
+      setMobileNavOpen(false);
       void fetchMessages(id);
       void markRead(id);
     },
@@ -274,6 +307,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     setPairingCode(null);
     setPairingExpiresAt(null);
     setPairingError(null);
+    setCodeCopied(false);
     setPairingOpen(true);
   }, []);
 
@@ -305,6 +339,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       setPairingCode(result.code);
       const expires = typeof result.expiresInSeconds === "number" ? result.expiresInSeconds : 60;
+      setPairingTtl(Math.max(1, expires));
       setPairingExpiresAt(Date.now() + Math.max(1, expires) * 1000);
       if (result.connectionId) setTargetConnectionId(result.connectionId);
       router.refresh();
@@ -315,120 +350,176 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     }
   };
 
-  const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) ?? null;
-  const messages = selectedId ? messagesCache[selectedId] ?? [] : [];
-  const currentPage = selectedId ? pageState[selectedId] : undefined;
-  const organizationId = data.organizationId;
+  const copyCode = async () => {
+    if (!pairingCode) return;
+    try {
+      await navigator.clipboard.writeText(pairingCode);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1800);
+    } catch {
+      // clipboard indisponível
+    }
+  };
 
+  const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
+  const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
   const connectionAlerts = useMemo(
     () => connections.filter((connection) => connection.connection_status === "error").length,
     [connections],
   );
 
+  const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const messages = selectedId ? messagesCache[selectedId] ?? [] : [];
+  const currentPage = selectedId ? pageState[selectedId] : undefined;
+
+  const sidebarProps = {
+    mode: data.mode,
+    isAdmin: data.isAdmin,
+    userEmail: data.userEmail,
+    onOpenConnections: () => setConnectionsOpen(true),
+    onOpenTags: () => setTagsOpen(true),
+    onOpenQuickReplies: () => setQuickRepliesOpen(true),
+    onLogout: () => void handleLogout(),
+    connectionAlerts,
+  };
+
   return (
-    <div className="flex h-screen flex-col bg-slate-100">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
-            <MessageSquareIcon className="h-4 w-4" />
+    <div className="flex h-[100dvh] overflow-hidden bg-canvas">
+      {/* Navegação fixa (desktop) */}
+      <AppSidebar
+        {...sidebarProps}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+        className="hidden lg:flex"
+      />
+
+      {/* Navegação móvel */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div
+            className="absolute inset-0 bg-sidebar/45 backdrop-blur-[2px] animate-fade-in"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden
+          />
+          <div className="relative flex h-full animate-slide-in-left">
+            <AppSidebar
+              {...sidebarProps}
+              collapsed={false}
+              onToggleCollapse={() => undefined}
+              className="w-[16rem] shadow-drawer"
+            />
           </div>
-          <span className="text-sm font-semibold text-slate-900">Conversas</span>
-          {data.mode === "demo" && <Badge variant="warning">Demonstração</Badge>}
         </div>
-        <div className="flex items-center gap-2">
-          {data.mode === "supabase" && (
-            <>
-              {data.isAdmin && (
-                <Button size="sm" onClick={() => openPairing()}>
-                  Conectar WhatsApp
-                </Button>
-              )}
-              {data.isAdmin && (
-                <Button size="sm" variant="secondary" onClick={() => setConnectionsOpen(true)}>
-                  Conexões
-                  {connectionAlerts > 0 && (
-                    <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-semibold text-white">
-                      {connectionAlerts}
-                    </span>
-                  )}
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => setTagsOpen(true)}>
-                Etiquetas
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setQuickRepliesOpen(true)}>
-                Respostas
-              </Button>
-            </>
-          )}
-          {data.userEmail && <span className="hidden text-sm text-slate-500 lg:inline">{data.userEmail}</span>}
-          <Button variant="ghost" size="sm" onClick={handleLogout}>
-            <LogoutIcon className="h-4 w-4" />
-            <span className="hidden sm:inline">Sair</span>
-          </Button>
-        </div>
-      </header>
-
-      <main className="flex flex-1 overflow-hidden">
-        <div className={cn("w-full flex-col border-r border-slate-200 sm:flex sm:w-80 lg:w-96", selectedId ? "hidden sm:flex" : "flex")}>
-          <ConversationList
-            conversations={conversations}
-            sellers={data.sellers}
-            tags={tags}
-            selectedId={selectedId}
-            tagFilter={tagFilter}
-            onSelect={handleSelect}
-            onTagFilterChange={setTagFilter}
-          />
-        </div>
-        <div className={cn("flex-1 flex-col", selectedId ? "flex" : "hidden sm:flex")}>
-          <MessageViewer
-            conversation={selectedConversation}
-            messages={messages}
-            quickReplies={quickReplies}
-            loading={loadingId === selectedId && !messages.length}
-            loadingOlder={loadingOlder}
-            hasMore={currentPage?.hasMore === true}
-            error={error}
-            mode={data.mode}
-            infoOpen={infoOpen}
-            onBack={() => setSelectedId(null)}
-            onToggleInfo={() => setInfoOpen((open) => !open)}
-            onLoadOlder={() => {
-              if (selectedId) void fetchMessages(selectedId, { older: true });
-            }}
-          />
-        </div>
-        <div className={cn("fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] border-l border-slate-200 bg-white shadow-xl transition-transform", infoOpen ? "flex translate-x-0 flex-col" : "hidden translate-x-full", "lg:static lg:z-auto lg:w-80 lg:max-w-none lg:shadow-none lg:translate-x-0 lg:flex")}>
-          <CustomerInfoPanel
-            conversation={selectedConversation}
-            messages={messages}
-            mode={data.mode}
-            tags={tags}
-            onTagsChanged={() => router.refresh()}
-          />
-        </div>
-      </main>
-
-      {infoOpen && <div className="fixed inset-0 z-30 bg-black/20 lg:hidden" onClick={() => setInfoOpen(false)} />}
-
-      {connectionsOpen && (
-        <ConnectionsPanel
-          open
-          connections={connections}
-          serviceAvailable={serviceAvailable}
-          onClose={() => setConnectionsOpen(false)}
-          onPair={(connection) => {
-            setConnectionsOpen(false);
-            openPairing(connection);
-          }}
-          onChanged={() => router.refresh()}
-        />
       )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          summary={summary}
+          filters={filters}
+          onFiltersChange={setFilters}
+          sellers={data.sellers}
+          tags={tags}
+          isAdmin={data.isAdmin}
+          mode={data.mode}
+          connectionAlerts={connectionAlerts}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenPairing={() => openPairing()}
+          onOpenConnections={() => setConnectionsOpen(true)}
+          onClearFilters={() => setFilters(DEFAULT_FILTERS)}
+        />
+
+        <main className="flex min-h-0 flex-1">
+          <div
+            className={cn(
+              "min-w-0 flex-1",
+              selectedId ? "hidden xl:block" : "block",
+            )}
+          >
+            <ConversationBoard
+              groups={groups}
+              tags={tags}
+              selectedId={selectedId}
+              onSelect={handleSelect}
+              mobileLane={mobileLane}
+              onMobileLaneChange={setMobileLane}
+            />
+          </div>
+
+          {selectedConversation && (
+            <div className="flex min-h-0 w-full flex-col border-line xl:w-[30rem] xl:border-l 2xl:w-[34rem]">
+              <ConversationPanel
+                conversation={selectedConversation}
+                messages={messages}
+                tags={tags}
+                quickReplies={quickReplies}
+                loading={loadingId === selectedId && messages.length === 0}
+                loadingOlder={loadingOlder}
+                hasMore={currentPage?.hasMore === true}
+                error={error}
+                mode={data.mode}
+                infoOpen={infoOpen}
+                onBack={() => setSelectedId(null)}
+                onToggleInfo={() => setInfoOpen((open) => !open)}
+                onLoadOlder={() => {
+                  if (selectedId) void fetchMessages(selectedId, { older: true });
+                }}
+                onRetry={() => {
+                  if (selectedId) void fetchMessages(selectedId, { force: true });
+                }}
+              />
+            </div>
+          )}
+
+          {!selectedConversation && (
+            <div className="hidden w-[21rem] shrink-0 border-l border-line bg-surface xl:block">
+              <CustomerInfoPanel
+                conversation={null}
+                messages={[]}
+                mode={data.mode}
+                tags={tags}
+                onTagsChanged={() => router.refresh()}
+              />
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Gaveta de informações do cliente */}
+      {selectedConversation && infoOpen && (
+        <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Informações do cliente">
+          <div
+            className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
+            onClick={() => setInfoOpen(false)}
+            aria-hidden
+          />
+          <div className="absolute inset-y-0 right-0 w-[21.5rem] max-w-[92vw] animate-slide-left border-l border-line bg-surface shadow-drawer">
+            <CustomerInfoPanel
+              conversation={selectedConversation}
+              messages={messages}
+              mode={data.mode}
+              tags={tags}
+              onTagsChanged={() => router.refresh()}
+              onClose={() => setInfoOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      <ConnectionsPanel
+        open={connectionsOpen}
+        connections={connections}
+        serviceAvailable={serviceAvailable}
+        onClose={() => setConnectionsOpen(false)}
+        onPair={(connection) => {
+          setConnectionsOpen(false);
+          openPairing(connection);
+        }}
+        onChanged={() => router.refresh()}
+      />
 
       <TagManager
         open={tagsOpen}
-        organizationId={organizationId}
+        organizationId={data.organizationId}
         tags={tags}
         onClose={() => setTagsOpen(false)}
         onChanged={() => router.refresh()}
@@ -436,136 +527,190 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       <QuickReplyManager
         open={quickRepliesOpen}
-        organizationId={organizationId}
+        organizationId={data.organizationId}
         quickReplies={quickReplies}
         onClose={() => setQuickRepliesOpen(false)}
         onChanged={() => router.refresh()}
       />
 
-      {pairingOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="pairing-title">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
+      <Modal
+        open={pairingOpen}
+        onClose={() => setPairingOpen(false)}
+        title="Conectar WhatsApp"
+        description="Cada número usa uma conexão e uma sessão próprias. Parear um número não afeta os outros."
+        icon={<SmartphoneIcon className="h-4 w-4" />}
+        size="md"
+        footer={
+          <>
+            <span className="mr-auto max-w-xs text-[11px] leading-4 text-ink-subtle">
+              Código temporário. Se falhar, repita com o mesmo número e a mesma conexão.
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setPairingOpen(false)}>
+              Fechar
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={handlePairing} className="space-y-4">
+          {connections.length > 0 && (
+            <Field
+              label="Conexão"
+              htmlFor="pairing-connection"
+              hint="Selecione a conexão existente ou escolha “Outro número” para cadastrar pelo telefone."
+            >
+              <Select
+                id="pairing-connection"
+                value={targetConnectionId}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setTargetConnectionId(next);
+                  const connection = connections.find((item) => item.id === next);
+                  if (connection) {
+                    setPhone(connection.phone_number);
+                    setAccountType(connection.account_type);
+                  } else {
+                    setPhone("");
+                  }
+                  setPairingCode(null);
+                  setPairingExpiresAt(null);
+                  setPairingError(null);
+                }}
+                options={[
+                  { value: "", label: "Outro número (criar/reutilizar pelo telefone)" },
+                  ...connections.map((connection) => ({
+                    value: connection.id,
+                    label: `${prettyPhone(connection.phone_number)} · ${
+                      CONNECTION_STATUS_LABELS[connection.connection_status]
+                    }`,
+                  })),
+                ]}
+                className="w-full"
+              />
+            </Field>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Tipo de conta" htmlFor="whatsapp-account-type">
+              <Select
+                id="whatsapp-account-type"
+                value={accountType}
+                disabled={Boolean(targetConnectionId)}
+                onChange={(event) =>
+                  setAccountType(event.target.value === "personal" ? "personal" : "business")
+                }
+                options={[
+                  { value: "business", label: "WhatsApp Business" },
+                  { value: "personal", label: "WhatsApp pessoal" },
+                ]}
+                className="w-full"
+              />
+            </Field>
+
+            <Field
+              label="Número da conta"
+              htmlFor="whatsapp-phone"
+              hint={targetConnectionId ? "Número cadastrado nesta conexão." : "Brasileiros sem DDI recebem +55."}
+            >
+              <TextInput
+                id="whatsapp-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                maxLength={24}
+                readOnly={Boolean(targetConnectionId)}
+                value={phone}
+                onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))}
+                placeholder="+55 47 99616-2721"
+                className="tabular-nums read-only:bg-raised read-only:text-ink-muted"
+              />
+            </Field>
+          </div>
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={
+              pairingLoading ||
+              (Boolean(pairingCode) && pairingSecondsLeft > 0) ||
+              phone.replace(/\D/g, "").length < 8 ||
+              phone.replace(/\D/g, "").length > 15
+            }
+          >
+            {pairingLoading
+              ? "Gerando código…"
+              : pairingCode && pairingSecondsLeft > 0
+                ? "Código válido — insira no aparelho"
+                : "Gerar código de pareamento"}
+          </Button>
+        </form>
+
+        {pairingError && (
+          <Alert tone="danger" className="mt-4" title="Não foi possível gerar o código">
+            {pairingError}
+          </Alert>
+        )}
+
+        {pairingCode && (
+          <div className="mt-4 overflow-hidden rounded-panel border border-accent-ring bg-accent-soft/60">
+            <div className="flex items-start justify-between gap-3 px-4 pt-3.5">
               <div>
-                <h2 id="pairing-title" className="text-lg font-semibold text-slate-900">Conectar WhatsApp</h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Cada número usa uma conexão e uma sessão próprias. O pareamento de um número não afeta os outros.
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-strong/80">
+                  Código de pareamento
+                </p>
+                <p className="mt-1 text-[11.5px] text-accent-strong/70">
+                  {pairingSecondsLeft > 0
+                    ? `Expira em ${String(Math.floor(pairingSecondsLeft / 60)).padStart(2, "0")}:${String(
+                        pairingSecondsLeft % 60,
+                      ).padStart(2, "0")}`
+                    : "Expirado — gere um novo código"}
                 </p>
               </div>
-              <button type="button" onClick={() => setPairingOpen(false)} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">✕</button>
+              <button
+                type="button"
+                onClick={() => void copyCode()}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[11.5px] font-medium transition-colors",
+                  codeCopied
+                    ? "bg-success text-white"
+                    : "bg-white/70 text-accent-strong hover:bg-white",
+                )}
+              >
+                <CopyIcon className="h-3.5 w-3.5" />
+                {codeCopied ? "Copiado" : "Copiar"}
+              </button>
             </div>
 
-            <form onSubmit={handlePairing} className="mt-5 space-y-4">
-              {connections.length > 0 && (
-                <div>
-                  <label className="block text-sm font-medium text-slate-700" htmlFor="pairing-connection">Conexão</label>
-                  <select
-                    id="pairing-connection"
-                    value={targetConnectionId}
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      setTargetConnectionId(next);
-                      const connection = connections.find((item) => item.id === next);
-                      if (connection) {
-                        setPhone(connection.phone_number);
-                        setAccountType(connection.account_type);
-                      } else {
-                        setPhone("");
-                      }
-                      setPairingCode(null);
-                      setPairingExpiresAt(null);
-                      setPairingError(null);
-                    }}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-                  >
-                    <option value="">Outro número (criar/reutilizar conexão pelo telefone)</option>
-                    {connections.map((connection) => (
-                      <option key={connection.id} value={connection.id}>
-                        {formatPhone(connection.phone_number)} · {CONNECTION_STATUS_LABELS[connection.connection_status]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-account-type">Tipo de conta</label>
-                <select
-                  id="whatsapp-account-type"
-                  value={accountType}
-                  disabled={Boolean(targetConnectionId)}
-                  onChange={(event) => setAccountType(event.target.value === "personal" ? "personal" : "business")}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50"
-                >
-                  <option value="business">WhatsApp Business</option>
-                  <option value="personal">WhatsApp pessoal</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700" htmlFor="whatsapp-phone">Número da conta WhatsApp</label>
-                <input
-                  id="whatsapp-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  maxLength={24}
-                  readOnly={Boolean(targetConnectionId)}
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))}
-                  placeholder="+55 47 99616-2721 ou 4796162721"
-                  aria-describedby="whatsapp-phone-help"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 read-only:bg-slate-50"
-                />
-                <p id="whatsapp-phone-help" className="mt-1 text-xs text-slate-500">
-                  {targetConnectionId
-                    ? "Número cadastrado nesta conexão. Para conectar um número novo, escolha “Outro número”."
-                    : "Aceita número nacional ou internacional. Números brasileiros sem código do país recebem +55. O cadastro existente do mesmo número é reutilizado."}
-                </p>
-              </div>
-
-              <Button
-                type="submit"
-                disabled={
-                  pairingLoading ||
-                  (Boolean(pairingCode) && pairingSecondsLeft > 0) ||
-                  phone.replace(/\D/g, "").length < 8 ||
-                  phone.replace(/\D/g, "").length > 15
-                }
-                className="w-full"
-              >
-                {pairingLoading
-                  ? "Gerando código..."
-                  : pairingCode && pairingSecondsLeft > 0
-                    ? "Código válido"
-                    : "Gerar código de pareamento"}
-              </Button>
-            </form>
-
-            {pairingError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{pairingError}</p>}
-
-            {pairingCode && (
-              <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
-                <p className="text-sm font-medium text-emerald-900">Seu código de pareamento</p>
-                <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-emerald-950">{pairingCode}</p>
-                <p className="mt-2 text-sm font-semibold text-emerald-900">
-                  {pairingSecondsLeft > 0
-                    ? `Validade: ${Math.floor(pairingSecondsLeft / 60)}:${String(pairingSecondsLeft % 60).padStart(2, "0")} — digite agora`
-                    : "Este código expirou. Gere um novo código."}
-                </p>
-                <p className="mt-3 text-left text-sm leading-6 text-emerald-900">
-                  WhatsApp → Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone. Digite o código acima.
-                </p>
-              </div>
-            )}
-
-            <p className="mt-4 text-xs leading-5 text-slate-500">
-              O código é temporário. Se o pareamento falhar, repita com o mesmo número e a mesma conexão — não crie outra
-              conexão e não apague credenciais.
+            <p className="mt-2 select-all px-4 font-mono text-[26px] font-semibold tracking-[0.22em] text-accent-strong">
+              {pairingCode}
             </p>
+
+            <div className="mt-2 h-1 w-full bg-accent-ring/50">
+              <div
+                className="h-full bg-accent transition-[width] duration-1000 ease-linear"
+                style={{ width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%` }}
+              />
+            </div>
+
+            <ol className="space-y-1.5 px-4 py-3 text-[11.5px] leading-5 text-accent-strong/90">
+              <li className="flex gap-2">
+                <span className="font-semibold">1.</span> Abra o WhatsApp no aparelho deste número.
+              </li>
+              <li className="flex gap-2">
+                <span className="font-semibold">2.</span> Aparelhos conectados → Conectar um aparelho.
+              </li>
+              <li className="flex gap-2">
+                <span className="font-semibold">3.</span> Escolha “Conectar com número de telefone” e digite o
+                código acima.
+              </li>
+            </ol>
           </div>
-        </div>
-      )}
+        )}
+
+        <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-faint">
+          <PhoneIcon className="h-3 w-3" />
+          O código aparece apenas para administradores da organização e nunca é registrado em log.
+        </p>
+      </Modal>
     </div>
   );
 }

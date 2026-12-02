@@ -1,11 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ConversationTag, TagColor } from "@/lib/types";
 import { TAG_COLORS } from "@/lib/types";
 import { tagColorClass, validateTagName } from "@/lib/tags";
 import { createClient } from "@/lib/supabase/client";
-import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Button, IconButton } from "@/components/ui/button";
+import { Field, TextInput } from "@/components/ui/inputs";
+import { Modal } from "@/components/ui/overlay";
+import { Spinner } from "@/components/ui/feedback";
+import { PencilIcon, PlusIcon, TagIcon, TrashIcon } from "@/components/ui/icons";
 import { TagChip } from "./tag-chips";
 
 interface TagManagerProps {
@@ -17,11 +22,11 @@ interface TagManagerProps {
 }
 
 const COLOR_LABELS: Record<TagColor, string> = {
-  slate: "Cinza",
-  brand: "Azul",
-  emerald: "Verde",
-  amber: "Âmbar",
-  rose: "Rosa",
+  slate: "Neutro",
+  brand: "Verde",
+  emerald: "Sucesso",
+  amber: "Atenção",
+  rose: "Crítico",
   violet: "Violeta",
 };
 
@@ -31,8 +36,9 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
   const [color, setColor] = useState<TagColor>("brand");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
-  if (!open) return null;
+  const editing = useMemo(() => tags.find((tag) => tag.id === editingId) ?? null, [tags, editingId]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -46,6 +52,7 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
     setName(tag.name);
     setColor(tag.color);
     setError(null);
+    setConfirmingId(null);
   };
 
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -74,9 +81,7 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
             .update(payload)
             .eq("id", editingId)
             .eq("organization_id", organizationId)
-        : await supabase
-            .from("conversation_tags")
-            .insert({ ...payload, organization_id: organizationId });
+        : await supabase.from("conversation_tags").insert({ ...payload, organization_id: organizationId });
       if (writeError) {
         setError(
           writeError.code === "23505"
@@ -96,7 +101,6 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
     if (!organizationId) return;
     const supabase = createClient();
     if (!supabase) return;
-    if (!window.confirm(`Excluir a etiqueta "${tag.name}"? Ela será removida das conversas.`)) return;
     setBusy(true);
     setError(null);
     try {
@@ -110,6 +114,7 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
         return;
       }
       if (editingId === tag.id) resetForm();
+      setConfirmingId(null);
       onChanged();
     } finally {
       setBusy(false);
@@ -117,69 +122,154 @@ export function TagManager({ open, organizationId, tags, onClose, onChanged }: T
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="tag-manager-title">
-      <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id="tag-manager-title" className="text-lg font-semibold text-slate-900">Etiquetas</h2>
-            <p className="mt-1 text-sm text-slate-500">Crie, edite e exclua etiquetas da sua organização.</p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">✕</button>
-        </div>
-
-        <div className="mt-4 max-h-48 overflow-y-auto rounded-xl border border-slate-200">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Etiquetas"
+      description="Organize as conversas com etiquetas da sua organização. A cor escolhida é mantida em todas as telas."
+      icon={<TagIcon className="h-4 w-4" />}
+      size="lg"
+      footer={
+        <>
+          <span className="mr-auto text-[11.5px] text-ink-subtle">
+            {tags.length} {tags.length === 1 ? "etiqueta" : "etiquetas"}
+          </span>
+          {editingId && (
+            <Button variant="ghost" size="sm" onClick={resetForm}>
+              Cancelar edição
+            </Button>
+          )}
+          <Button
+            type="submit"
+            form="tag-form"
+            size="sm"
+            disabled={busy}
+            className="min-w-32"
+          >
+            {busy ? <Spinner className="h-3.5 w-3.5" /> : <PlusIcon className="h-3.5 w-3.5" />}
+            {editingId ? "Salvar alterações" : "Criar etiqueta"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-5 sm:grid-cols-[1fr_1fr]">
+        {/* Lista */}
+        <div className="min-w-0">
+          <p className="eyebrow mb-2">Suas etiquetas</p>
           {tags.length === 0 ? (
-            <p className="px-3 py-4 text-sm text-slate-500">Nenhuma etiqueta criada ainda.</p>
+            <div className="rounded-card border border-dashed border-line px-3 py-8 text-center">
+              <p className="text-[13px] font-medium text-ink">Nenhuma etiqueta criada</p>
+              <p className="mt-1 text-[11.5px] text-ink-subtle">
+                Use o formulário para criar a primeira.
+              </p>
+            </div>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {tags.map((tag) => (
-                <li key={tag.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <TagChip tag={tag} />
-                  <span className="flex items-center gap-1">
-                    <button type="button" onClick={() => startEdit(tag)} className="rounded px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50">Editar</button>
-                    <button type="button" onClick={() => void remove(tag)} disabled={busy} className="rounded px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50">Excluir</button>
-                  </span>
-                </li>
-              ))}
+            <ul className="max-h-64 divide-y divide-line/70 overflow-y-auto rounded-card border border-line">
+              {tags.map((tag) => {
+                const confirming = confirmingId === tag.id;
+                return (
+                  <li key={tag.id} className={cn("px-2.5 py-2", confirming && "bg-danger-soft/50")}>
+                    {confirming ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="min-w-0 flex-1 text-[12px] text-ink">
+                          Excluir <strong className="font-semibold">{tag.name}</strong>? Ela sai das conversas
+                          vinculadas.
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busy}
+                          onClick={() => void remove(tag)}
+                          className="h-7 px-2 text-[11.5px]"
+                        >
+                          Excluir
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmingId(null)}
+                          className="h-7 px-2 text-[11.5px]"
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <TagChip tag={tag} />
+                        <span className="ml-auto flex items-center gap-0.5">
+                          <IconButton
+                            label={`Editar ${tag.name}`}
+                            onClick={() => startEdit(tag)}
+                            className="h-7 w-7"
+                          >
+                            <PencilIcon className="h-3.5 w-3.5" />
+                          </IconButton>
+                          <IconButton
+                            label={`Excluir ${tag.name}`}
+                            onClick={() => setConfirmingId(tag.id)}
+                            className="h-7 w-7 text-ink-subtle hover:text-danger"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </span>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
 
-        <form onSubmit={save} className="mt-4 space-y-3">
-          <div>
-            <label htmlFor="tag-name" className="block text-sm font-medium text-slate-700">Nome</label>
-            <input
+        {/* Formulário */}
+        <form id="tag-form" onSubmit={save} className="space-y-3">
+          <p className="eyebrow">{editing ? "Editar etiqueta" : "Nova etiqueta"}</p>
+          <Field
+            label="Nome"
+            htmlFor="tag-name"
+            hint="Até 40 caracteres. Use nomes curtos e objetivos."
+            error={error}
+          >
+            <TextInput
               id="tag-name"
               value={name}
               maxLength={40}
               onChange={(event) => setName(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
               placeholder="Ex.: VIP, Orçamento, Pós-venda"
+              autoFocus
             />
-          </div>
+          </Field>
+
           <div>
-            <label htmlFor="tag-color" className="block text-sm font-medium text-slate-700">Cor</label>
-            <div className="mt-1 flex flex-wrap gap-2" id="tag-color">
+            <p className="mb-1.5 text-[13px] font-medium text-ink">Cor</p>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Cor da etiqueta">
               {TAG_COLORS.map((option) => (
                 <button
                   key={option}
                   type="button"
                   onClick={() => setColor(option)}
                   aria-pressed={color === option}
-                  className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ${tagColorClass(option)} ${color === option ? "outline outline-2 outline-offset-1 outline-slate-400" : ""}`}
+                  title={COLOR_LABELS[option]}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium ring-1 ring-inset transition-transform hover:-translate-y-px",
+                    tagColorClass(option),
+                    color === option && "ring-2 ring-accent/50 ring-offset-1",
+                  )}
                 >
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
                   {COLOR_LABELS[option]}
                 </button>
               ))}
             </div>
           </div>
-          {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-          <div className="flex gap-2">
-            <Button type="submit" disabled={busy}>{editingId ? "Salvar alterações" : "Criar etiqueta"}</Button>
-            {editingId && <Button type="button" variant="ghost" onClick={resetForm}>Cancelar edição</Button>}
-          </div>
+
+          {editing && (
+            <p className="rounded-card bg-raised px-3 py-2 text-[11.5px] leading-5 text-ink-muted">
+              Alterar o nome ou a cor atualiza todas as conversas que usam esta etiqueta.
+            </p>
+          )}
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

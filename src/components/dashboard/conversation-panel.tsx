@@ -1,0 +1,450 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
+import {
+  ACCOUNT_TYPE_LABELS,
+  CONNECTION_STATUS_LABELS,
+  CONVERSATION_STATUS_LABELS,
+  MESSAGE_TYPE_LABELS,
+} from "@/lib/types";
+import { cn, formatBytes } from "@/lib/utils";
+import { prettyPhone } from "@/lib/design";
+import { formatDaySeparator, formatMessageTime } from "@/lib/format";
+import { connectionTone, conversationTone } from "@/lib/status";
+import { Avatar } from "@/components/ui/avatar";
+import { StatusPill } from "@/components/ui/badge";
+import { Button, IconButton } from "@/components/ui/button";
+import { EmptyState, Skeleton, Spinner } from "@/components/ui/feedback";
+import { DropdownMenu } from "@/components/ui/menu";
+import {
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  AudioIcon,
+  CheckCheckIcon,
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  FileIcon,
+  ImageIcon,
+  InfoIcon,
+  MessageSquareIcon,
+  PanelRightIcon,
+  PhoneIcon,
+  RefreshIcon,
+  VideoIcon,
+} from "@/components/ui/icons";
+import { MessageComposer } from "./message-composer";
+import { TagChips } from "./tag-chips";
+import type { ConversationTag } from "@/lib/types";
+
+interface ConversationPanelProps {
+  conversation: ConversationSummary;
+  messages: Message[];
+  tags: ConversationTag[];
+  quickReplies: QuickReply[];
+  loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
+  error: string | null;
+  mode: "supabase" | "demo";
+  infoOpen: boolean;
+  onBack: () => void;
+  onToggleInfo: () => void;
+  onLoadOlder: () => void;
+  onRetry: () => void;
+}
+
+const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
+
+function MessageText({ content }: { content: string }) {
+  const parts = content.split(URL_SPLIT);
+  return (
+    <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[1.55]">
+      {parts.map((part, index) =>
+        part.startsWith("http") ? (
+          <a
+            key={`${part}-${index}`}
+            href={part}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline decoration-current/40 underline-offset-2 transition-opacity hover:opacity-80"
+          >
+            {part}
+          </a>
+        ) : (
+          <span key={`text-${index}`}>{part}</span>
+        ),
+      )}
+    </p>
+  );
+}
+
+function AttachmentCard({ message, outbound }: { message: Message; outbound: boolean }) {
+  const Icon =
+    message.message_type === "image"
+      ? ImageIcon
+      : message.message_type === "audio"
+        ? AudioIcon
+        : message.message_type === "video"
+          ? VideoIcon
+          : FileIcon;
+
+  return (
+    <div
+      className={cn(
+        "mt-1.5 max-w-xs rounded-xl p-2.5",
+        outbound
+          ? "bg-white/12 ring-1 ring-inset ring-white/15"
+          : "bg-raised ring-1 ring-inset ring-line",
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        <span
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
+            outbound ? "bg-white/15 text-white" : "bg-surface text-ink-subtle ring-1 ring-line",
+          )}
+        >
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12.5px] font-medium">
+            {message.media_filename ?? MESSAGE_TYPE_LABELS[message.message_type]}
+          </p>
+          <p className={cn("text-[11px]", outbound ? "text-white/70" : "text-ink-faint")}>
+            {formatBytes(message.media_size_bytes) || MESSAGE_TYPE_LABELS[message.message_type]}
+          </p>
+        </div>
+        <span
+          title="Download indisponível nesta versão"
+          className={cn(
+            "flex h-7 w-7 items-center justify-center rounded-lg",
+            outbound ? "text-white/45" : "text-ink-faint",
+          )}
+        >
+          <DownloadIcon className="h-4 w-4" />
+        </span>
+      </div>
+      {message.message_type === "image" && (
+        <div
+          className={cn(
+            "mt-2 flex h-28 items-center justify-center rounded-lg",
+            outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
+          )}
+        >
+          <ImageIcon className="h-6 w-6" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageBubble({ message }: { message: Message }) {
+  const outbound = message.direction === "outbound";
+  const showStatus = outbound && message.status;
+
+  return (
+    <div className={cn("flex animate-fade-in", outbound ? "justify-end" : "justify-start")}>
+      <div
+        className={cn(
+          "bubble animate-slide-up",
+          outbound ? "bubble-outbound" : "bubble-inbound",
+        )}
+      >
+        {message.message_type !== "text" && message.content && (
+          <p className="mb-1 whitespace-pre-wrap break-words text-[13.5px] leading-[1.55]">
+            {message.content}
+          </p>
+        )}
+        {message.message_type === "text" ? (
+          <MessageText content={message.content ?? ""} />
+        ) : (
+          <AttachmentCard message={message} outbound={outbound} />
+        )}
+        <div
+          className={cn(
+            "mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums",
+            outbound ? "text-white/80" : "text-ink-subtle",
+          )}
+        >
+          <span>{formatMessageTime(message.sent_at)}</span>
+          {showStatus && (
+            <span title={message.status === "read" ? "Lida" : message.status === "failed" ? "Falha no envio" : "Enviada"}>
+              {message.status === "read" ? (
+                <CheckCheckIcon className="h-3.5 w-3.5" />
+              ) : (
+                <CheckIcon className="h-3.5 w-3.5" />
+              )}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MessageList({ messages }: { messages: Message[] }) {
+  let lastDay = "";
+  return (
+    <div className="space-y-2.5 px-4 pb-6 pt-4 sm:px-6">
+      {messages.map((message) => {
+        const day = message.sent_at.slice(0, 10);
+        const showSeparator = day !== lastDay;
+        lastDay = day;
+        return (
+          <div key={message.id} className="space-y-2.5">
+            {showSeparator && (
+              <div className="flex items-center gap-3 py-2">
+                <span className="h-px flex-1 bg-line/80" aria-hidden />
+                <span className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-subtle ring-1 ring-line first-letter:uppercase">
+                  {formatDaySeparator(message.sent_at)}
+                </span>
+                <span className="h-px flex-1 bg-line/80" aria-hidden />
+              </div>
+            )}
+            <MessageBubble message={message} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MessagesSkeleton() {
+  return (
+    <div className="space-y-4 px-4 py-6 sm:px-6" aria-hidden>
+      {[0, 1, 2, 3, 4].map((index) => (
+        <div key={index} className={cn("flex", index % 2 === 0 ? "justify-start" : "justify-end")}>
+          <Skeleton
+            className={cn(
+              "h-12 rounded-2xl",
+              index % 3 === 0 ? "w-3/5" : "w-2/5",
+              index % 2 === 0 ? "rounded-bl-md" : "rounded-br-md",
+            )}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ConversationPanel({
+  conversation,
+  messages,
+  tags,
+  quickReplies,
+  loading,
+  loadingOlder,
+  hasMore,
+  error,
+  mode,
+  infoOpen,
+  onBack,
+  onToggleInfo,
+  onLoadOlder,
+  onRetry,
+}: ConversationPanelProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  const [atBottom, setAtBottom] = useState(true);
+  const [hasNew, setHasNew] = useState(false);
+
+  useEffect(() => {
+    setAtBottom(true);
+    setHasNew(false);
+  }, [conversation.id]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    if (atBottom || lastMessageId === null) {
+      element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    } else {
+      setHasNew(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastMessageId, conversation.id, loading]);
+
+  const handleScroll = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const nearBottom = distance < 80;
+    setAtBottom(nearBottom);
+    if (nearBottom) setHasNew(false);
+  };
+
+  const scrollToBottom = () => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    setHasNew(false);
+  };
+
+  const copyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(conversation.customer_phone);
+    } catch {
+      // clipboard indisponível (permissão/navegador antigo): nada é prometido ao usuário
+    }
+  };
+
+  return (
+    <section
+      aria-label={`Conversa com ${conversation.customer_name}`}
+      className="flex h-full min-h-0 flex-col bg-canvas"
+    >
+      <header className="shrink-0 border-b border-line bg-surface/95 backdrop-blur">
+        <div className="flex items-center gap-3 px-3 py-2.5 sm:px-4">
+          <IconButton
+            label="Voltar ao quadro"
+            onClick={onBack}
+            variant="ghost"
+            className="lg:hidden"
+          >
+            <ArrowLeftIcon />
+          </IconButton>
+
+          <Avatar
+            name={conversation.customer_name}
+            src={conversation.customer_avatar}
+            size="md"
+            statusDot={conversation.connection_status === "connected" ? "online" : "offline"}
+          />
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-sm font-semibold tracking-tight text-ink">
+                {conversation.customer_name}
+              </h2>
+              <StatusPill
+                tone={conversationTone(conversation.status)}
+                label={CONVERSATION_STATUS_LABELS[conversation.status]}
+                className="hidden sm:inline-flex"
+              />
+              {mode === "demo" && (
+                <span className="hidden rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-semibold text-warning sm:inline">
+                  Demonstração
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-ink-subtle">
+              <PhoneIcon className="h-3 w-3 shrink-0" />
+              <span className="truncate tabular-nums">{prettyPhone(conversation.customer_phone)}</span>
+              <span className="text-ink-faint">·</span>
+              <span
+                className="inline-flex min-w-0 items-center gap-1"
+                title={`${conversation.connection_phone} · ${CONNECTION_STATUS_LABELS[conversation.connection_status]}`}
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    conversation.connection_status === "connected"
+                      ? "bg-success"
+                      : conversation.connection_status === "error"
+                        ? "bg-danger"
+                        : "bg-ink-faint",
+                  )}
+                />
+                <span className="truncate">
+                  {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {conversation.connection_phone}
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              label={infoOpen ? "Fechar informações do cliente" : "Informações do cliente"}
+              onClick={onToggleInfo}
+              variant={infoOpen ? "soft" : "ghost"}
+            >
+              <PanelRightIcon />
+            </IconButton>
+            <DropdownMenu
+              label="Ações da conversa"
+              items={[
+                {
+                  label: "Copiar telefone",
+                  icon: <CopyIcon />,
+                  onSelect: () => void copyPhone(),
+                },
+                {
+                  label: infoOpen ? "Fechar informações" : "Abrir informações do cliente",
+                  icon: <InfoIcon />,
+                  onSelect: onToggleInfo,
+                },
+              ]}
+            />
+          </div>
+        </div>
+
+        {(conversation.tag_ids?.length ?? 0) > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-2.5 sm:px-4 lg:pl-[3.75rem]">
+            <TagChips tags={tags} tagIds={conversation.tag_ids} max={4} />
+          </div>
+        )}
+      </header>
+
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto overscroll-contain"
+        >
+          {loading ? (
+            <MessagesSkeleton />
+          ) : error ? (
+            <div className="flex h-full items-center justify-center px-6">
+              <div className="max-w-sm rounded-panel border border-danger/20 bg-surface p-5 text-center shadow-card">
+                <p className="text-sm font-semibold text-ink">Não foi possível carregar as mensagens</p>
+                <p className="mt-1 text-[13px] leading-6 text-ink-muted">{error}</p>
+                <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                  Tentar novamente
+                </Button>
+              </div>
+            </div>
+          ) : messages.length === 0 ? (
+            <EmptyState
+              className="h-full"
+              icon={<MessageSquareIcon />}
+              title="Sem mensagens registradas"
+              description="Esta conversa ainda não tem mensagens. O histórico mostra apenas o que o WhatsApp entregou."
+            />
+          ) : (
+            <>
+              {hasMore && (
+                <div className="flex justify-center px-4 pt-4">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onLoadOlder}
+                    disabled={loadingOlder}
+                    className="rounded-full"
+                  >
+                    {loadingOlder ? <Spinner className="h-3.5 w-3.5" /> : <RefreshIcon className="h-3.5 w-3.5" />}
+                    {loadingOlder ? "Carregando histórico…" : "Carregar mensagens anteriores"}
+                  </Button>
+                </div>
+              )}
+              <MessageList messages={messages} />
+            </>
+          )}
+        </div>
+
+        {hasNew && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-[11.5px] font-medium text-white shadow-pop transition-transform hover:-translate-y-0.5"
+          >
+            <ArrowDownIcon className="h-3.5 w-3.5" />
+            Novas mensagens
+          </button>
+        )}
+      </div>
+
+      <MessageComposer quickReplies={quickReplies} disabledReason="O envio pelo app ainda não está habilitado" />
+    </section>
+  );
+}

@@ -2,7 +2,7 @@
   "name": "customer-conversations",
   "version": "0.1.0",
   "private": true,
-  "description": "M\u00f3dulo de visualiza\u00e7\u00e3o de conversas de clientes (WhatsApp) integrado ao Supabase.",
+  "description": "Módulo de visualização de conversas de clientes (WhatsApp) integrado ao Supabase.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -13,10 +13,12 @@
     "supabase:types": "supabase gen types typescript --linked > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.1.1",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
     "clsx": "2.1.1",
     "date-fns": "4.1.0",
+    "lucide-react": "^0.545.0",
     "next": "15.5.29",
     "react": "19.0.0",
     "react-dom": "19.0.0",

@@ -1,11 +1,15 @@
 import type { ConversationSummary, TagColor } from "@/lib/types";
 
+/**
+ * Paleta suave de etiquetas. A cor é persistida no banco (`conversation_tags.color`)
+ * e sempre renderizada pela mesma classe — nunca aleatória por renderização.
+ */
 export const TAG_COLOR_CLASSES: Record<TagColor, string> = {
-  slate: "bg-slate-100 text-slate-700 ring-slate-200",
-  brand: "bg-brand-50 text-brand-700 ring-brand-200",
-  emerald: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  amber: "bg-amber-50 text-amber-700 ring-amber-200",
-  rose: "bg-rose-50 text-rose-700 ring-rose-200",
+  slate: "bg-raised text-ink-muted ring-line",
+  brand: "bg-accent-soft text-accent-strong ring-accent-ring/70",
+  emerald: "bg-success-soft text-success ring-success/20",
+  amber: "bg-warning-soft text-warning ring-warning/20",
+  rose: "bg-danger-soft text-danger ring-danger/20",
   violet: "bg-violet-50 text-violet-700 ring-violet-200",
 };
 

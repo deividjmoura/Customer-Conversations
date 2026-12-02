@@ -9,20 +9,24 @@ import {
   type QuickReplyTrigger,
 } from "@/lib/quick-replies";
 import { cn } from "@/lib/utils";
-import { SendIcon } from "@/components/ui/icons";
+import { CornerDownLeftIcon, SendIcon, SparklesIcon } from "@/components/ui/icons";
 
 interface MessageComposerProps {
   quickReplies: QuickReply[];
+  disabledReason?: string;
 }
 
 /**
  * Campo de rascunho com sugestões de respostas rápidas.
  *
- * O produto continua somente leitura: não existe envio. Selecionar uma
- * sugestão apenas preenche o campo (nunca envia) e o botão de enviar fica
- * desabilitado com explicação.
+ * O produto continua sem envio: selecionar uma sugestão apenas preenche o
+ * campo (nunca envia) e o botão de envio permanece desabilitado, com motivo
+ * explícito no tooltip.
  */
-export function MessageComposer({ quickReplies }: MessageComposerProps) {
+export function MessageComposer({
+  quickReplies,
+  disabledReason = "Envio não disponível nesta versão",
+}: MessageComposerProps) {
   const [text, setText] = useState("");
   const [trigger, setTrigger] = useState<QuickReplyTrigger | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -33,11 +37,11 @@ export function MessageComposer({ quickReplies }: MessageComposerProps) {
     [quickReplies, trigger],
   );
 
-  const open = Boolean(trigger) && suggestions.length > 0;
+  const popoverOpen = Boolean(trigger);
+  const hasSuggestions = suggestions.length > 0;
 
   const updateTrigger = useCallback((value: string, caret: number) => {
-    const next = detectQuickReplyTrigger(value, caret);
-    setTrigger(next);
+    setTrigger(detectQuickReplyTrigger(value, caret));
     setActiveIndex(0);
   }, []);
 
@@ -57,11 +61,32 @@ export function MessageComposer({ quickReplies }: MessageComposerProps) {
     [text, trigger],
   );
 
+  /** Botão "/" do compositor: insere a barra e abre as sugestões. */
+  const openSuggestions = () => {
+    const separator = text.length > 0 && !/\s$/.test(text) ? " " : "";
+    const next = `${text}${separator}/`;
+    setText(next);
+    setTrigger(detectQuickReplyTrigger(next, next.length));
+    setActiveIndex(0);
+    window.requestAnimationFrame(() => {
+      const element = textareaRef.current;
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(next.length, next.length);
+    });
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open) {
+    if (!popoverOpen) {
       if (event.key === "Escape") setTrigger(null);
       return;
     }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setTrigger(null);
+      return;
+    }
+    if (!hasSuggestions) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((index) => (index + 1) % suggestions.length);
@@ -75,55 +100,113 @@ export function MessageComposer({ quickReplies }: MessageComposerProps) {
     if (event.key === "Enter" || event.key === "Tab") {
       event.preventDefault();
       insertSuggestion(suggestions[activeIndex]);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setTrigger(null);
     }
   };
 
   return (
-    <div className="relative border-t border-slate-200 bg-white px-4 py-3">
-      {open && (
+    <div className="relative shrink-0 border-t border-line bg-surface px-3 pb-3 pt-2.5 sm:px-4">
+      {popoverOpen && (
         <div
           role="listbox"
           aria-label="Sugestões de respostas rápidas"
-          className="absolute bottom-full left-4 right-4 z-20 mb-1 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl"
+          className="absolute bottom-full left-2 right-2 z-30 mb-2 overflow-hidden rounded-panel border border-line bg-surface shadow-pop animate-slide-up sm:left-4 sm:right-auto sm:w-[26rem]"
         >
-          <div className="border-b border-slate-100 px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            Respostas rápidas
+          <div className="flex items-center gap-2 border-b border-line bg-raised px-3 py-2">
+            <SparklesIcon className="h-3.5 w-3.5 text-accent" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+              Respostas rápidas
+            </span>
+            {trigger?.query && (
+              <span className="ml-auto rounded-full bg-surface px-2 py-0.5 font-mono text-[10.5px] text-ink-subtle ring-1 ring-line">
+                /{trigger.query}
+              </span>
+            )}
           </div>
-          {suggestions.map((reply, index) => (
-            <button
-              key={reply.id}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              onMouseDown={(event) => {
-                // Keep focus in the textarea so the selection is not lost.
-                event.preventDefault();
-                insertSuggestion(reply);
-              }}
-              onMouseEnter={() => setActiveIndex(index)}
-              className={cn(
-                "flex w-full flex-col gap-0.5 px-3 py-2 text-left text-sm",
-                index === activeIndex ? "bg-brand-50" : "hover:bg-slate-50",
-              )}
-            >
-              <span className="font-mono text-xs font-semibold text-brand-700">/{reply.shortcut}</span>
-              <span className="line-clamp-2 text-xs text-slate-600">{reply.content}</span>
-            </button>
-          ))}
+
+          {hasSuggestions ? (
+            <div className="max-h-64 overflow-y-auto p-1">
+              {suggestions.map((reply, index) => (
+                <button
+                  key={reply.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  onMouseDown={(event) => {
+                    // mantém o foco no textarea para preservar o cursor
+                    event.preventDefault();
+                    insertSuggestion(reply);
+                  }}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  className={cn(
+                    "flex w-full items-start gap-2.5 rounded-[0.6rem] px-2.5 py-2 text-left transition-colors",
+                    index === activeIndex ? "bg-accent-soft" : "hover:bg-raised",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold",
+                      index === activeIndex
+                        ? "bg-accent text-white"
+                        : "bg-raised text-ink-muted ring-1 ring-line",
+                    )}
+                  >
+                    /{reply.shortcut}
+                  </span>
+                  <span className="line-clamp-2 min-w-0 text-[12.5px] leading-[1.45] text-ink-muted">
+                    {reply.content}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="px-4 py-6 text-center">
+              <p className="text-[13px] font-medium text-ink">Nenhuma resposta encontrada</p>
+              <p className="mt-1 text-xs text-ink-subtle">
+                Ajuste o atalho digitado ou cadastre uma nova resposta rápida.
+              </p>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 border-t border-line bg-raised px-3 py-1.5 text-[10.5px] text-ink-subtle">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-line bg-surface px-1 font-sans">↑</kbd>
+              <kbd className="rounded border border-line bg-surface px-1 font-sans">↓</kbd>
+              navegar
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-line bg-surface px-1 font-sans">↵</kbd>
+              inserir
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-line bg-surface px-1 font-sans">esc</kbd>
+              fechar
+            </span>
+          </div>
         </div>
       )}
 
-      <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+      <div
+        className={cn(
+          "flex items-end gap-2 rounded-panel border border-line bg-raised/70 px-2.5 py-2",
+          "transition-[border-color,box-shadow] duration-150",
+          "focus-within:border-accent/40 focus-within:bg-surface focus-within:ring-2 focus-within:ring-accent/12",
+        )}
+      >
+        <button
+          type="button"
+          onClick={openSuggestions}
+          title="Inserir resposta rápida (/)"
+          aria-label="Inserir resposta rápida"
+          className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-surface hover:text-accent"
+        >
+          <span className="font-mono text-sm font-semibold">/</span>
+        </button>
+
         <textarea
           ref={textareaRef}
           value={text}
           rows={1}
-          placeholder="Escreva um rascunho… digite / para respostas rápidas"
+          placeholder="Escreva um rascunho… use / para respostas rápidas"
           aria-label="Rascunho de mensagem"
           onChange={(event) => {
             const { value, selectionStart } = event.target;
@@ -132,21 +215,31 @@ export function MessageComposer({ quickReplies }: MessageComposerProps) {
           }}
           onKeyDown={handleKeyDown}
           onBlur={() => setTrigger(null)}
-          className="max-h-32 min-h-[24px] flex-1 resize-y bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
+          className="max-h-36 min-h-[26px] flex-1 resize-y bg-transparent py-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink-faint"
         />
+
         <button
           type="button"
           disabled
-          title="O envio de mensagens ainda não está habilitado nesta versão."
-          aria-label="Envio indisponível"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-300"
+          title={disabledReason}
+          aria-label={disabledReason}
+          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ink/5 text-ink-faint"
         >
           <SendIcon className="h-4 w-4" />
         </button>
       </div>
-      <p className="mt-1.5 text-[11px] text-slate-400">
-        Rascunho local · o envio pelo app ainda não está habilitado. Use <span className="font-mono">/</span> para
-        inserir uma resposta rápida.
+
+      <p className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-ink-subtle">
+        <span>Rascunho local</span>
+        <span aria-hidden>·</span>
+        <span>envio desabilitado nesta versão</span>
+        <span aria-hidden>·</span>
+        <span className="inline-flex items-center gap-1">
+          <kbd className="inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1 py-0.5 text-[10px] text-ink-subtle">
+            <CornerDownLeftIcon className="h-2.5 w-2.5" />
+          </kbd>
+          nova linha
+        </span>
       </p>
     </div>
   );

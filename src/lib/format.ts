@@ -28,6 +28,15 @@ export function formatListTime(value: string | null): string {
   return format(d, "dd/MM HH:mm");
 }
 
+/** Hora compacta para cartões: 14:35 / Ontem / 03/12. */
+export function formatCardTime(value: string | null): string {
+  const d = toDate(value);
+  if (!d) return "";
+  if (isToday(d)) return format(d, "HH:mm");
+  if (isYesterday(d)) return "Ontem";
+  return format(d, "dd/MM");
+}
+
 /** Separador de dia: Hoje / Ontem / sexta-feira, 03 de dezembro */
 export function formatDaySeparator(value: string): string {
   const d = toDate(value);
