@@ -122,7 +122,9 @@ export function normalizeBaileysMessage(message) {
   const content = typeof payload.content === "string"
     ? payload.content.replace(/\u0000/g, "").slice(0, MAX_CONTENT_LENGTH)
     : null;
-  const pushName = normalizeBaileysContactName({ name: message.pushName });
+  const pushName =
+    normalizeBaileysContactName({ name: message.pushName }) ??
+    normalizeBaileysContactName({ name: message.verifiedBizName });
 
   return {
     external_message_id: key.id.slice(0, 200),
@@ -130,12 +132,8 @@ export function normalizeBaileysMessage(message) {
     message_type: payload.type,
     content,
     customer_phone: `+${phoneDigits}`,
-    customer_name: key.fromMe === true
-      ? null
-      : normalizeBaileysContactName({ name: message.pushName || message.verifiedBizName }),
-    sender_name: key.fromMe === true
-      ? null
-      : normalizeBaileysContactName({ name: message.pushName || message.verifiedBizName }),
+    customer_name: key.fromMe === true ? null : pushName,
+    sender_name: key.fromMe === true ? null : pushName,
     sent_at: sentAt,
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
