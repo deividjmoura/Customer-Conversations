@@ -1521,3 +1521,23 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   assert.equal(runtime.metrics.contactSyncFailed, 0);
   await runtime.shutdown();
 });
+
+
+test("limpa somente objetos órfãos listados pelo RPC privado", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  const deleted = [];
+  runtime.supabase.listOrphanedMedia = async () => [
+    { storage_path: `${SECOND_ID}/orphaned.pdf` },
+    { storage_path: "../../other-bucket/secret.pdf" },
+    { storage_path: null },
+  ];
+  runtime.supabase.deleteMediaObject = async (storagePath) => {
+    if (!/^[0-9a-f-]{36}\/[A-Za-z0-9_-]+\.[a-z0-9]+$/i.test(storagePath)) return false;
+    deleted.push(storagePath);
+    return true;
+  };
+
+  const count = await runtime.cleanupOrphanedMedia();
+  assert.equal(count, 1);
+  assert.deepEqual(deleted, [`${SECOND_ID}/orphaned.pdf`]);
+});
