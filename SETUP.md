@@ -93,7 +93,8 @@ para cada novo cadastro. O comportamento antigo de associar usuários
 Confirme que:
 - RLS está habilitado em todas as tabelas públicas.
 - `anon` não tem privilégios nas tabelas/views públicas.
-- `authenticated` tem leitura, mas não escrita direta.
+- `authenticated` tem leitura e apenas as escritas estreitas concedidas para workflow, notas, etiquetas, vínculos e respostas rápidas, sempre sob RLS do tenant.
+- Conversas e mensagens não permitem escrita direta geral; workflow só altera `status`, `unread_count` e `updated_at`.
 - Só `profiles.full_name` pode ser atualizado pelo próprio usuário.
 - `profiles.role` e `profiles.organization_id` não podem ser alterados
   pelo cliente.
@@ -112,8 +113,11 @@ npm run build
 ```
 
 Acesse `http://localhost:3000/login`, autentique-se e valide a
-interface. A lista de conversas permanecerá vazia até que dados
-válidos sejam importados por uma integração confiável.
+interface. A lista de conversas permanece vazia até que haja mensagens
+reais ou fixtures de teste. Para exercitar a integração WhatsApp, use o
+runbook multi-sessão; envio de texto exige admin e envio para uma conta
+conectada, enquanto upload de mídia depende do bucket privado e do serviço
+Baileys configurado.
 
 ## 9. Publicar no Railway
 
