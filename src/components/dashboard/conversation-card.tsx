@@ -5,7 +5,7 @@ import { ACCOUNT_TYPE_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { phoneTail, prettyPhone, previewTextOf } from "@/lib/design";
 import { formatRelative } from "@/lib/format";
-import { Avatar } from "@/components/ui/avatar";
+import { CustomerAvatar } from "./customer-avatar";
 import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
 import { TagChips } from "./tag-chips";
 
@@ -53,9 +53,10 @@ export function ConversationCard({
     >
       {/* Linha 1: Avatar 36px + nome em destaque + horário relativo + contador não lidas */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <Avatar
+        <CustomerAvatar
+          conversationId={conversation.id}
           name={conversation.customer_name}
-          src={conversation.customer_avatar}
+          fallbackSrc={conversation.customer_avatar}
           size="sm"
           statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
