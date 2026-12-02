@@ -1152,7 +1152,13 @@ export class WhatsAppSession {
         caption: media.caption || undefined,
       };
     } else if (media.kind === "audio") {
-      content = { audio: media.buffer, mimetype: media.mimeType, ptt: media.ptt === true };
+      content = {
+        audio: media.buffer,
+        mimetype: media.ptt === true && media.mimeType === "audio/ogg"
+          ? "audio/ogg; codecs=opus"
+          : media.mimeType,
+        ptt: media.ptt === true,
+      };
     } else {
       throw new PairingError("unsupported_media_type", "Este tipo de arquivo não é suportado.", 415);
     }
@@ -1422,9 +1428,6 @@ export class MultiSessionRuntime {
         mimeType: input?.mimeType,
         filename: input?.filename,
       });
-      if (input?.ptt === true && (metadata.mimeType !== "audio/ogg" || !buffer.includes(Buffer.from("OpusHead")))) {
-        throw new Error("unsupported_voice_note_format");
-      }
       if (metadata.mimeType === "audio/webm") {
         buffer = await transcodeWebmToOgg(buffer);
         metadata = {
@@ -1434,6 +1437,9 @@ export class MultiSessionRuntime {
           filename: metadata.filename.replace(/\.webm$/i, ".ogg"),
           sizeBytes: buffer.length,
         };
+      }
+      if (input?.ptt === true && (metadata.mimeType !== "audio/ogg" || !buffer.includes(Buffer.from("OpusHead")))) {
+        throw new Error("unsupported_voice_note_format");
       }
       const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
       return await this.getSession(connectionId).sendMedia(normalizedPhone, {
