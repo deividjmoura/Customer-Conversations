@@ -1,31 +1,101 @@
+// Acesso restrito ao Supabase com a service role do serviço Railway.
+// Todas as operações recebem o connection ID explicitamente: o serviço pode
+// atender várias conexões e nenhuma chamada pode herdar o ID de outra sessão.
+
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+function mediaExtension(mimeType) {
+  const known = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/heic": "heic",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/webm": "webm",
+    "video/mp4": "mp4",
+    "video/3gpp": "3gp",
+  };
+  return known[String(mimeType || "").toLowerCase()] ?? null;
+}
+
 export function createSupabaseRpc(config) {
-  async function rpc(name, payload) {
-    const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
-      method: "POST",
-      headers: {
-        apikey: config.serviceRoleKey,
-        Authorization: `Bearer ${config.serviceRoleKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    });
+  const MAX_ATTEMPTS = 4;
+  const BASE_DELAY_MS = 500;
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Erros transientes (servidor, limite de taxa, rede) são reensaiados com
+  // backoff exponencial. Erros de validação (4xx) não são reensaiados. A
+  // ingestão é idempotente (on conflict do nothing no RPC), então reensaiar
+  // é seguro e evita perder mensagens durante flutuações do Supabase.
+  function isTransient(error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+    const status = error.status;
+    if (status == null) return false;
+    return status === 429 || (status >= 500 && status < 600);
+  }
+
+  async function rpc(name, payload, attempt = 1) {
+    let response;
+    try {
+      response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
+        method: "POST",
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      // Falha de rede/timeout: reensaiar com backoff se ainda houver tentativas.
+      if (isTransient(error) && attempt < MAX_ATTEMPTS) {
+        await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        return rpc(name, payload, attempt + 1);
+      }
+      const wrapped = new Error(`Supabase RPC ${name} failed (network)`);
+      wrapped.cause = error;
+      wrapped.status = 502;
+      throw wrapped;
+    }
     if (!response.ok) {
       // Avoid echoing PostgREST error bodies, which may include submitted data.
-      throw new Error(`Supabase RPC ${name} failed (${response.status})`);
+      const error = new Error(`Supabase RPC ${name} failed (${response.status})`);
+      error.status = response.status;
+      if (name === "delete_unpaired_whatsapp_connection") {
+        const detail = await response.clone().json().catch(() => null);
+        const message = typeof detail?.message === "string" ? detail.message : "";
+        const knownCodes = [
+          "connection_has_conversations",
+          "connection_active",
+          "phone_confirmation_mismatch",
+          "connection_not_found",
+        ];
+        error.code = knownCodes.find((code) => message.includes(code)) ?? "connection_delete_failed";
+      }
+      if (isTransient(error) && attempt < MAX_ATTEMPTS) {
+        await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        return rpc(name, payload, attempt + 1);
+      }
+      throw error;
     }
     return response.status === 204 ? null : response.json();
   }
 
   return {
-    getConfiguredPhone() {
+    getConfiguredPhone(connectionId = config.connectionId) {
       return rpc("get_baileys_connection_identity", {
-        p_connection_id: config.connectionId,
+        p_connection_id: connectionId,
       });
     },
-    ingest(event) {
-      return rpc("ingest_baileys_message", {
-        p_connection_id: config.connectionId,
+    async ingest(connectionId, event) {
+      const payload = {
+        p_connection_id: connectionId,
         p_external_message_id: event.external_message_id,
         p_direction: event.direction,
         p_message_type: event.message_type,
@@ -37,11 +107,96 @@ export function createSupabaseRpc(config) {
         p_media_mime_type: event.media_mime_type,
         p_media_filename: event.media_filename,
         p_media_size_bytes: event.media_size_bytes,
+      };
+      try {
+        return await rpc("ingest_baileys_message_v2", {
+          ...payload,
+          p_source: event.source === "history" ? "history" : "live",
+        });
+      } catch (error) {
+        // Compatibilidade de rollout: se a migration 0021 ainda não foi
+        // aplicada, a RPC v2 não existe (404). Usar a v1 evita PERDER
+        // mensagens durante a janela entre deploy do serviço e do banco.
+        if (error.status !== 404) throw error;
+        return rpc("ingest_baileys_message", payload);
+      }
+    },
+    setStatus(connectionId, status) {
+      return rpc("set_baileys_connection_status", {
+        p_connection_id: connectionId,
+        p_status: status,
       });
     },
-    setStatus(status) {
-      return rpc("set_baileys_connection_status", {
-        p_connection_id: config.connectionId,
+    listConnections() {
+      return rpc("list_baileys_connections", {});
+    },
+    deleteUnpairedConnection(connectionId, expectedPhone) {
+      return rpc("delete_unpaired_whatsapp_connection", {
+        p_connection_id: connectionId,
+        p_expected_phone: expectedPhone,
+      });
+    },
+    async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
+      if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
+        throw new Error("invalid_media_size");
+      }
+      const mimeType = String(metadata?.mimeType || "").split(";")[0].trim().toLowerCase();
+      const extension = mediaExtension(mimeType);
+      if (!extension || !["image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))) {
+        throw new Error("unsupported_media_type");
+      }
+      const objectId = Buffer.from(String(externalMessageId)).toString("base64url").slice(0, 96);
+      const storagePath = `${connectionId}/${objectId}.${extension}`;
+      const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
+      const upload = await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
+        method: "POST",
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          "Content-Type": mimeType,
+          "Cache-Control": "max-age=3600",
+          "x-upsert": "true",
+        },
+        body: buffer,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!upload.ok) {
+        throw new Error(`media_upload_failed_${upload.status}`);
+      }
+      try {
+        await rpc("attach_baileys_message_media", {
+          p_connection_id: connectionId,
+          p_external_message_id: externalMessageId,
+          p_storage_path: storagePath,
+          p_media_mime_type: mimeType,
+          p_media_filename: metadata?.filename ?? null,
+          p_media_size_bytes: buffer.length,
+          p_media_is_gif: metadata?.isGif === true,
+          p_status: "ready",
+        });
+      } catch (error) {
+        // Não deixa um objeto órfão se a associação ao registro falhar.
+        await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
+          method: "DELETE",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => {});
+        throw error;
+      }
+      return { storagePath };
+    },
+    setMediaStatus(connectionId, externalMessageId, status, metadata = {}) {
+      return rpc("attach_baileys_message_media", {
+        p_connection_id: connectionId,
+        p_external_message_id: externalMessageId,
+        p_storage_path: null,
+        p_media_mime_type: metadata.mimeType ?? null,
+        p_media_filename: metadata.filename ?? null,
+        p_media_size_bytes: metadata.sizeBytes ?? null,
+        p_media_is_gif: metadata.isGif === true,
         p_status: status,
       });
     },

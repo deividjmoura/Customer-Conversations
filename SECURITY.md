@@ -3,8 +3,18 @@
 ## Escopo
 
 O Customer Conversations é um visualizador administrativo de conversas.
-O navegador não deve gravar mensagens, conversas ou cadastros de clientes.
-A ingestão ocorre por um serviço Baileys independente, fora do cliente web, usando RPCs restritas ao papel `service_role`.
+O navegador não grava mensagens, conversas ou cadastros de clientes.
+A ingestão ocorre por um serviço Baileys independente, fora do cliente web,
+usando RPCs restritas ao papel `service_role`.
+
+As únicas escritas permitidas ao cliente autenticado são de organização
+(meta-dados do próprio tenant) e não tocam no histórico:
+
+- etiquetas (`conversation_tags`) e vínculos conversa↔etiqueta
+  (`conversation_tag_links`), com RLS que valida organização da etiqueta,
+  da conversa e do usuário;
+- respostas rápidas (`quick_replies`) da própria organização;
+- leitura de conversa via RPC `mark_conversation_read` (zera contador).
 
 ## Fronteiras de segurança
 
@@ -25,6 +35,9 @@ A ingestão ocorre por um serviço Baileys independente, fora do cliente web, us
 | Ler tabelas/views públicas | Não | Sim, sujeito a RLS |
 | Inserir/alterar/excluir conversas | Não | Não |
 | Inserir/alterar/excluir mensagens | Não | Não |
+| Criar/editar/excluir etiquetas e vínculos | Não | Sim, apenas na própria organização (RLS) |
+| Criar/editar/excluir respostas rápidas | Não | Sim, apenas na própria organização (RLS) |
+| Zerar não lidas | Não | Sim, via RPC `mark_conversation_read` |
 | Alterar role ou organização do perfil | Não | Não |
 | Alterar `profiles.full_name` | Não | Sim, somente o próprio perfil via RLS |
 | Gravar auditoria | Não | Apenas via RPC `record_admin_access` |
@@ -34,7 +47,24 @@ O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas vari
 - A unicidade `(organization_id, customer_id, whatsapp_connection_id)` impede conversas duplicadas; `(conversation_id, external_message_id)` torna a ingestão idempotente.
 - A sessão Baileys é mantida em volume persistente privado na Railway. Nunca versionar credenciais, QR/códigos de pareamento ou o conteúdo do volume.
 
+## Dependências
+
+- `@supabase/supabase-js` 2.120.0 e `@supabase/ssr` 0.12.7 (atualizados para
+  corrigir GHSA-8r88-6cj9-9fh5, roteamento inseguro em `auth-js`). O middleware
+  passou a aplicar os cabeçalhos `Cache-Control`/`Pragma`/`Expires` devolvidos
+  por `setAll`, evitando cache compartilhado de respostas com cookie de sessão.
+- Vulnerabilidades restantes aceitas e documentadas: `postcss` empacotado pelo
+  Next 15 (correção exige Next 16; uso apenas em build, sem exposição a CSS de
+  terceiros em runtime) e `vitest`/`tinypool` (dependências de teste, não
+  executadas em produção). Reavaliar ao subir de Next major.
+
 ## Migrations de segurança e desempenho
+
+- `0016`–`0019`: ciclo de vida por conexão (`auto_connect`), RPCs
+  administrativas de desconectar/reconectar, listagem restrita ao
+  `service_role`, etiquetas, respostas rápidas, origem das mensagens
+  (`live`/`history`) e paginação por cursor. Todas aditivas; nenhuma apaga
+  dados. A RPC de ingestão anterior permanece para rollback.
 
 - `0006_security_hardening_readonly.sql`: isolamento de tenant,
   mensagens somente leitura, signup com organização exclusiva e

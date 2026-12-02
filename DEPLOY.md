@@ -1,4 +1,9 @@
-# Publicação na Vercel
+# Publicação na Vercel (histórico)
+
+> **Produção roda no Railway**, não na Vercel. Este documento é mantido apenas
+> como referência histórica do primeiro deploy. Para produção use
+> [docs/railway-operations.md](./docs/railway-operations.md) e
+> [whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md).
 
 Guia passo a passo para hospedar a aplicação no Vercel, conectar ao
 Supabase e fazer o deploy de produção. Você consegue realizar tudo

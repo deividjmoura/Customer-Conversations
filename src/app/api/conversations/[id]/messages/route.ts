@@ -1,22 +1,184 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 import { getConversationMessages } from "@/lib/data/conversations";
+import { isSameOriginRequest } from "@/lib/http/request-guards";
 
 export const dynamic = "force-dynamic";
 
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseBefore(value: string | null): { ok: true; value: string | null } | { ok: false } {
+  if (!value) return { ok: true, value: null };
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return { ok: false };
+  return { ok: true, value: new Date(parsed).toISOString() };
+}
+
+/**
+ * Histórico paginado, em ordem cronológica crescente.
+ *
+ * Query: `limit` (1..200), `before` (ISO de sent_at) e `beforeId` (uuid de
+ * desempate). `hasMore` e `nextBefore` permitem carregar as mensagens
+ * anteriores sem duplicar nem pular linhas.
+ */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  if (!id) {
-    return NextResponse.json({ error: "ID inválido." }, { status: 400 });
+  if (!CONVERSATION_ID.test(id)) {
+    return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
   }
 
-  const { messages, error } = await getConversationMessages(id);
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get("limit");
+  const limit = limitRaw === null ? undefined : Number(limitRaw);
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
+    return NextResponse.json({ error: "Limite de mensagens inválido." }, { status: 400 });
+  }
+
+  const before = parseBefore(url.searchParams.get("before"));
+  if (!before.ok) {
+    return NextResponse.json({ error: "Cursor de paginação inválido." }, { status: 400 });
+  }
+
+  const { messages, hasMore, nextBefore, nextBeforeId, error } = await getConversationMessages(id, {
+    limit,
+    before: before.value,
+    beforeId: url.searchParams.get("beforeId"),
+  });
 
   if (error) {
-    return NextResponse.json({ error }, { status: 500 });
+    const status = error === "Conversa não encontrada." ? 404 : 500;
+    return NextResponse.json({ error }, { status });
   }
 
-  return NextResponse.json({ messages });
+  return NextResponse.json({ messages, hasMore, nextBefore, nextBeforeId });
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  // Verificação de origem unificada (CSRF): rejeita cross-site antes de
+  // qualquer acesso a banco. O helper `isSameOriginRequest` aceita a origem
+  // configurada E o host que recebeu a requisição (Railway pode servir por
+  // domínio gerado, com terminação TLS/proxy). Mantém uma única fonte de
+  // verdade para a checagem e evita o falso 403 em ambientes com proxy.
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: "Origem da solicitação não autorizada." }, { status: 403 });
+  }
+
+  const { id } = await params;
+  if (!CONVERSATION_ID.test(id)) {
+    return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
+  }
+
+  const supabase = await createClient();
+  if (!supabase) return NextResponse.json({ error: "Supabase não configurado." }, { status: 503 });
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Faça login para enviar mensagens." }, { status: 401 });
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  if (profile?.role !== "admin") {
+    return NextResponse.json({ error: "Somente administradores podem enviar mensagens." }, { status: 403 });
+  }
+
+  let text: string;
+  try {
+    const body = await request.json();
+    text = typeof body.text === "string" ? body.text.replace(/\u0000/g, "").trim() : "";
+  } catch {
+    return NextResponse.json({ error: "Corpo da mensagem inválido." }, { status: 400 });
+  }
+  if (!text || text.length > 4096) {
+    return NextResponse.json({ error: "A mensagem deve conter entre 1 e 4096 caracteres." }, { status: 400 });
+  }
+
+  // Autorização de envio com escopo de organização (A2): o RPC valida, sob a
+  // org do usuário, que a conversa, o cliente e a conexão pertencem à mesma
+  // organização e libera apenas o connection_id e o telefone validados. Isso
+  // impede envio cross-tenant mesmo com UUID de outra organização.
+  const { data: sendScope, error: sendScopeError } = await supabase.rpc(
+    "send_outbound_message",
+    { p_conversation_id: id },
+  );
+  if (sendScopeError) {
+    const message = sendScopeError.message ?? "";
+    if (message.includes("conversation_not_found")) {
+      return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+    }
+    if (message.includes("customer_not_found")) {
+      return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
+    }
+    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+  }
+  if (!sendScope || typeof sendScope.connection_id !== "string" || typeof sendScope.phone !== "string") {
+    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+  }
+  const connectionId = sendScope.connection_id;
+  const phone = sendScope.phone;
+
+  const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
+  const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
+  if (!serviceUrl || !serviceToken) {
+    return NextResponse.json({ error: "O serviço WhatsApp ainda não está configurado." }, { status: 503 });
+  }
+
+  // A auditoria é fire-and-forget com timeout próprio: não deve atrasar nem
+  // bloquear a confirmação do envio se a RPC de auditoria travar. O sucesso
+  // do envio nunca depende da auditoria.
+  void (async () => {
+    try {
+      const { error: auditError } = await supabase.rpc("record_admin_access", {
+        p_conversation_id: id,
+        p_action: "send_message",
+      });
+      if (auditError) console.warn("Outbound message audit failed.");
+    } catch {
+      console.warn("Outbound message audit failed.");
+    }
+  })();
+
+  try {
+    const response = await fetch(`${serviceUrl}/send`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${serviceToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        connectionId,
+        phone,
+        text,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(35_000),
+    });
+    const result = await response.json().catch(() => ({})) as {
+      accepted?: unknown;
+      messageId?: unknown;
+      error?: unknown;
+    };
+    if (!response.ok || result.accepted !== true || typeof result.messageId !== "string") {
+      const error = typeof result.error === "string"
+        ? result.error
+        : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
+      return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
+    }
+
+    return NextResponse.json(
+      { accepted: true, messageId: result.messageId },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch {
+    return NextResponse.json({
+      error: "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.",
+    }, { status: 502 });
+  }
 }

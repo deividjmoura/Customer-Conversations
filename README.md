@@ -1,18 +1,17 @@
 # Customer-Conversations
 
-Módulo de **visualização de conversas de clientes** (WhatsApp) integrado
-ao **Supabase**, com arquitetura preparada para uma futura conexão
-real com o WhatsApp.
+Painel de atendimento WhatsApp integrado ao **Supabase**, com múltiplas
+conexões Baileys isoladas por telefone, histórico centralizado e envio de
+mensagens de texto pelo painel.
 
-> **Escopo:** apenas **visualização**. Não é um CRM, não é um Kanban e
-> não há funcionalidades comerciais adicionais. Também **não** há
-> conexão real com o WhatsApp nesta etapa — apenas a arquitetura e
-> os contratos estão prontos.
+O Supabase continua sendo a fonte de verdade para usuários, organizações,
+conexões, conversas e mensagens. O serviço Baileys mantém uma sessão e um
+diretório de credenciais independentes para cada telefone.
 
 ## Stack
 
 - **Frontend:** Next.js 15, TypeScript, Tailwind CSS, componentes
-  reutilizáveis — hospedagem na Vercel.
+  reutilizáveis — hospedada no **Railway** (produção).
 - **Backend:** Supabase, PostgreSQL, Supabase Auth, Realtime,
   Row Level Security (RLS).
 
@@ -27,10 +26,15 @@ Uma interface **SaaS profissional** com três áreas:
 - **B. Visualizador de mensagens** (centro): histórico completo,
   mensagens recebidas/enviadas, horários, separação por dia,
   indicadores de lida/enviada e arquivos (imagem, áudio, vídeo,
-  documento). **Somente leitura** — não há envio de mensagens.
+  documento). O painel permite enviar mensagens de texto pela conta WhatsApp associada à conversa.
 - **C. Informações do cliente** (lateral direita): nome, telefone,
-  vendedor, última interação, quantidade de mensagens e status,
-  preparada para dados futuros de CRM.
+  vendedor, última interação, quantidade de mensagens, status e
+  **etiquetas** da conversa.
+- **Conexões**: cada número WhatsApp tem sessão própria; o administrador
+  pode parear, desconectar (sem excluir nada) e reconectar um número sem
+  afetar os outros.
+- **Etiquetas** e **respostas rápidas**: CRUD por organização; `/` no campo
+  de rascunho abre sugestões (inserir nunca envia).
 
 ## Dois modos de funcionamento
 
@@ -48,7 +52,14 @@ O projeto roda automaticamente em um dos dois modos:
 - **[ENVIRONMENT.md](./ENVIRONMENT.md)** — variáveis de ambiente.
 - **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase,
   migrations, auth, RLS.
-- **[DEPLOY.md](./DEPLOY.md)** — publicação na Vercel.
+- **[docs/railway-operations.md](./docs/railway-operations.md)** — inventário da
+  produção no Railway, checklist de verificação e recomendação sobre o serviço
+  de referência `conversations`.
+- **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
+  — ordem de aplicação das migrações, deploy, verificação e rollback do
+  pareamento por número.
+- **[DEPLOY.md](./DEPLOY.md)** — histórico do primeiro deploy na Vercel (não é
+  o ambiente de produção).
 
 ## Começando
 
@@ -104,16 +115,17 @@ Estrutura em `supabase/migrations/`:
 | `0003_seed_demo.sql` | Dados **fictícios** de demonstração. |
 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
 | `0005_realtime.sql` | Publicação Realtime e índice. |
+| `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
+| `0016`–`0019` | Ciclo de vida por conexão, etiquetas, respostas rápidas, origem das mensagens e paginação do histórico. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
 
-## Preparação para o WhatsApp
+## Integração WhatsApp
 
-A integração é **desacopada** do provedor. A camada de contratos está
-em `src/lib/whatsapp/` (`types.ts`, `connector.ts`, `realtime.ts`).
-Nenhum conector (Baileys, WPPConnect, Cloud API) é implementado nem
-simulado nesta etapa. Veja as pendências no final do
-**[SETUP.md](./SETUP.md)**.
+O serviço Baileys independente está em `whatsapp-service/`. Ele mantém
+sessões isoladas por `whatsapp_connection_id`, persiste eventos inbound e
+outbound no Supabase e aceita solicitações autenticadas de envio do painel.
+O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
 
 ## Segurança
 
@@ -122,8 +134,8 @@ simulado nesta etapa. Veja as pendências no final do
 - Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
 - Acessos administrativos às conversas registrados em auditoria.
 
-## Escopo da etapa
+## Escopo atual
 
-Nesta etapa **não** foram implementados: CRM completo, Kanban,
-funcionalidades comerciais, envio de mensagens e conexão real com o
-WhatsApp.
+O foco é atendimento de conversas WhatsApp com múltiplos telefones e envio
+de texto. Kanban, agendamentos, respostas rápidas e envio de mídia do projeto
+de referência ainda não foram importados.

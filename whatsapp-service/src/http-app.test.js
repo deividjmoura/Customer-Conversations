@@ -1,0 +1,398 @@
+// Testes de integração da camada HTTP real do serviço Baileys.
+// O servidor criado aqui é o MESMO objeto usado em produção
+// (createWhatsAppServer), com o runtime substituído por um duplo
+// determinístico que segue o contrato de MultiSessionRuntime. Isso prova a
+// fronteira consumida pelo Next.js (rotas, bearer token, corpo, resposta e
+// mapeamento de erros) sem abrir socket real do WhatsApp.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createWhatsAppServer } from "./http-app.js";
+import { PairingError } from "./multi-session-helpers.js";
+
+const LEGACY_ID = "11111111-1111-4111-8111-111111111111";
+const SECOND_ID = "203311c6-34d2-49d0-a2f7-b8cd9b22f632";
+const THIRD_ID = "304411d7-45e3-49e4-8af5-a90cd0e3f743";
+const TOKEN = "secret-pairing-token";
+const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+
+function createFakeRuntime() {
+  const calls = { pairing: [], send: [], status: [] };
+  let pairingBehavior = async (connectionId, phone) => ({
+    code: `CODE-${phone.slice(-4)}`,
+    expiresInSeconds: 60,
+    connectionId,
+    reused: false,
+  });
+  const inFlight = new Map();
+  const runtime = {
+    calls,
+    sessions: new Map(),
+    setPairingBehavior(behavior) {
+      pairingBehavior = behavior;
+    },
+    requestPairing(connectionId, phone) {
+      calls.pairing.push({ connectionId, phone });
+      // Espelha o contrato real: dedup de solicitações simultâneas do
+      // mesmo telefone pela sessão (pairingInFlight), cooldown/reuso e
+      // mapeamento de erros ficam no runtime — a camada HTTP só transporta.
+      const key = `${connectionId}:${phone}`;
+      if (!inFlight.has(key)) {
+        inFlight.set(
+          key,
+          Promise.resolve(pairingBehavior(connectionId, phone)).finally(() => {
+            inFlight.delete(key);
+          }),
+        );
+      }
+      return inFlight.get(key);
+    },
+    async status(connectionId) {
+      calls.status.push(connectionId);
+      return { connectionId, status: "pending" };
+    },
+    async reconnect(connectionId) {
+      return { connectionId, queued: true };
+    },
+    async disconnect(connectionId) {
+      return { connectionId, disconnected: true };
+    },
+    async reset(connectionId, confirm) {
+      return { connectionId, reset: confirm === true };
+    },
+    async deleteUnpairedRegistration(connectionId, expectedPhone) {
+      return { connectionId, phone: expectedPhone, deleted: true };
+    },
+    async send(connectionId, phone, text) {
+      calls.send.push({ connectionId, phone, text });
+      return { messageId: `MSG-${calls.send.length}` };
+    },
+    async listStatus() {
+      return [];
+    },
+    health() {
+      return { sessions: 0, restoreSkipped: 0 };
+    },
+  };
+  return runtime;
+}
+
+function startServer(runtime, { enabled = true, connectionId = LEGACY_ID } = {}) {
+  const server = createWhatsAppServer({
+    config: {
+      enabled,
+      pairingToken: TOKEN,
+      connectionId,
+      multiSession: true,
+      managedConnectionIds: [],
+    },
+    runtime,
+    logger: { warn() {}, info() {}, error() {}, child() {
+      return this;
+    } },
+  });
+  server.listen(0, "127.0.0.1");
+  return new Promise((resolve) => server.once("listening", () => resolve(server)));
+}
+
+async function call(server, path, { method = "POST", headers = AUTH, body } = {}) {
+  const { port } = server.address();
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    payload = null;
+  }
+  return { status: response.status, payload };
+}
+
+test("health é público e não exige token", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, "/health", { method: "GET", headers: {} });
+    assert.equal(status, 200);
+    assert.deepEqual(payload, { sessions: 0, restoreSkipped: 0 });
+  } finally {
+    server.close();
+  }
+});
+
+test("rotas autenticadas rejeitam token ausente ou errado com 401", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const withoutToken = await call(server, "/connections", { method: "GET", headers: {} });
+    assert.equal(withoutToken.status, 401);
+    assert.equal(withoutToken.payload.code, "unauthorized");
+
+    const wrongToken = await call(server, "/connections", {
+      method: "GET",
+      headers: { authorization: "Bearer wrong-token" },
+    });
+    assert.equal(wrongToken.status, 401);
+
+    const withToken = await call(server, "/connections", { method: "GET" });
+    assert.equal(withToken.status, 200);
+    assert.equal(withToken.payload.configuredConnectionId, LEGACY_ID);
+  } finally {
+    server.close();
+  }
+});
+
+test("pareamento de um número novo devolve o código no contrato consumido pelo painel", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/pairing`, {
+      body: { phone: "5547992209877" },
+    });
+    assert.equal(status, 200);
+    assert.equal(payload.code, "CODE-9877");
+    assert.equal(payload.expiresInSeconds, 60);
+    assert.equal(payload.reused, false);
+    assert.deepEqual(runtime.calls.pairing, [{ connectionId: SECOND_ID, phone: "5547992209877" }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("telefone inválido é rejeitado antes de alcançar o runtime", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    for (const phone of ["", "123", "abc", null, undefined]) {
+      const { status, payload } = await call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone } });
+      assert.equal(status, 400, `telefone ${String(phone)} deveria virar 400`);
+      assert.equal(payload.code, "invalid_phone");
+    }
+    assert.equal(runtime.calls.pairing.length, 0, "runtime não deve ser acionado");
+  } finally {
+    server.close();
+  }
+});
+
+test("corpo malformado vira 400 sem quebrar o servidor", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { port } = server.address();
+    const response = await fetch(`http://127.0.0.1:${port}/connections/${SECOND_ID}/pairing`, {
+      method: "POST",
+      headers: AUTH,
+      body: "{not-json",
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 400);
+    assert.equal(payload.code, "invalid_body");
+
+    const healthy = await call(server, "/health", { method: "GET", headers: {} });
+    assert.equal(healthy.status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test("erros específicos do runtime chegam à interface com código e mensagem", async () => {
+  const runtime = createFakeRuntime();
+  runtime.setPairingBehavior(() => {
+    throw new PairingError(
+      "session_already_registered",
+      "Este número já possui uma sessão WhatsApp registrada.",
+      409,
+    );
+  });
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/pairing`, {
+      body: { phone: "5547992209877" },
+    });
+    assert.equal(status, 409);
+    assert.equal(payload.code, "session_already_registered");
+    assert.match(payload.error, /já possui uma sessão/);
+  } finally {
+    server.close();
+  }
+});
+
+test("erro inesperado vira 500 genérico sem vazar stack ou detalhes internos", async () => {
+  const runtime = createFakeRuntime();
+  runtime.setPairingBehavior(() => {
+    throw new TypeError("Cannot read properties of undefined (reading 'jid')");
+  });
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, `/connections/${SECOND_ID}/pairing`, {
+      body: { phone: "5547992209877" },
+    });
+    assert.equal(status, 500);
+    assert.equal(payload.code, "pairing_failed");
+    assert.equal(JSON.stringify(payload).includes("jid"), false, "não pode vazar detalhe interno");
+  } finally {
+    server.close();
+  }
+});
+
+test("números diferentes pareiam de forma independente na mesma instância", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const first = await call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } });
+    const second = await call(server, `/connections/${THIRD_ID}/pairing`, { body: { phone: "5547993333333" } });
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.notEqual(first.payload.code, second.payload.code);
+    assert.equal(first.payload.connectionId, SECOND_ID);
+    assert.equal(second.payload.connectionId, THIRD_ID);
+  } finally {
+    server.close();
+  }
+});
+
+test("solicitações simultâneas para o mesmo número compartilham a mesma geração de código", async () => {
+  const runtime = createFakeRuntime();
+  let generations = 0;
+  runtime.setPairingBehavior(async () => {
+    generations += 1;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { code: "SHARED-1", expiresInSeconds: 60, reused: false };
+  });
+  const server = await startServer(runtime);
+  try {
+    const [a, b] = await Promise.all([
+      call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } }),
+      call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } }),
+    ]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(a.payload.code, "SHARED-1");
+    assert.equal(b.payload.code, "SHARED-1");
+    assert.equal(generations, 1, "o código deve ser gerado uma única vez");
+  } finally {
+    server.close();
+  }
+});
+
+test("nova tentativa após falha não fica presa a estado da tentativa anterior", async () => {
+  const runtime = createFakeRuntime();
+  let attempt = 0;
+  runtime.setPairingBehavior(() => {
+    attempt += 1;
+    if (attempt === 1) {
+      throw new PairingError("socket_not_ready", "O serviço ainda está conectando.", 503);
+    }
+    return { code: "RETRY-OK", expiresInSeconds: 60, reused: false };
+  });
+  const server = await startServer(runtime);
+  try {
+    const failed = await call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } });
+    assert.equal(failed.status, 503);
+    assert.equal(failed.payload.code, "socket_not_ready");
+
+    const retried = await call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } });
+    assert.equal(retried.status, 200);
+    assert.equal(retried.payload.code, "RETRY-OK");
+  } finally {
+    server.close();
+  }
+});
+
+test("método ou ação incorretos respondem 405/404 sem tocar o runtime", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const wrongMethod = await call(server, `/connections/${SECOND_ID}/pairing`, { method: "GET" });
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.payload.code, "method_not_allowed");
+
+    const unknownAction = await call(server, `/connections/${SECOND_ID}/remover`, {});
+    assert.equal(unknownAction.status, 404);
+
+    const malformedId = await call(server, "/connections/nao-e-uuid/pairing", { body: { phone: "5547992209877" } });
+    assert.equal(malformedId.status, 404);
+
+    const noAction = await call(server, `/connections/${SECOND_ID}`, { method: "GET" });
+    assert.equal(noAction.status, 404);
+
+    assert.equal(runtime.calls.pairing.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("rotas legadas de conexão única usam WHATSAPP_CONNECTION_ID", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const pairing = await call(server, "/pairing", { body: { phone: "5547996162721" } });
+    assert.equal(pairing.status, 200);
+    assert.deepEqual(runtime.calls.pairing, [{ connectionId: LEGACY_ID, phone: "5547996162721" }]);
+
+    const status = await call(server, "/status", { method: "GET" });
+    assert.equal(status.status, 200);
+    assert.deepEqual(runtime.calls.status, [LEGACY_ID]);
+  } finally {
+    server.close();
+  }
+});
+
+test("envio por rota com escopo e por rota legada chegam ao runtime com a conexão correta", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const scoped = await call(server, `/connections/${SECOND_ID}/send`, {
+      body: { phone: "5547991234567", text: "Olá!" },
+    });
+    assert.equal(scoped.status, 200);
+    assert.equal(scoped.payload.accepted, true);
+    assert.equal(scoped.payload.messageId, "MSG-1");
+
+    const legacy = await call(server, "/send", {
+      body: { connectionId: LEGACY_ID, phone: "5547991234567", text: "Olá de novo!" },
+    });
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.payload.messageId, "MSG-2");
+    assert.deepEqual(runtime.calls.send, [
+      { connectionId: SECOND_ID, phone: "5547991234567", text: "Olá!" },
+      { connectionId: LEGACY_ID, phone: "5547991234567", text: "Olá de novo!" },
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("serviço desabilitado responde 503 connect_disabled em ações, mas health segue ativo", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime, { enabled: false, connectionId: undefined });
+  try {
+    const pairing = await call(server, `/connections/${SECOND_ID}/pairing`, { body: { phone: "5547992209877" } });
+    assert.equal(pairing.status, 503);
+    assert.equal(pairing.payload.code, "connect_disabled");
+
+    const legacyPairing = await call(server, "/pairing", { body: { phone: "5547996162721" } });
+    assert.equal(legacyPairing.status, 503);
+
+    const health = await call(server, "/health", { method: "GET", headers: {} });
+    assert.equal(health.status, 200);
+    assert.equal(runtime.calls.pairing.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("rota legada sem WHATSAPP_CONNECTION_ID configurado responde 400 claro", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime, { connectionId: null });
+  try {
+    const legacy = await call(server, "/pairing", { body: { phone: "5547996162721" } });
+    assert.equal(legacy.status, 400);
+    assert.equal(legacy.payload.code, "legacy_connection_missing");
+  } finally {
+    server.close();
+  }
+});

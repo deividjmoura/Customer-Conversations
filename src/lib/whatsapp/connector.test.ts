@@ -111,4 +111,21 @@ describe("SupabaseIngestConnector", () => {
       "Ingestão no Supabase falhou",
     );
   });
+
+  it("deriva a organização no servidor e nunca envia JID/cliente arbitrário", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: { message_id: "m-9", conversation_id: "c-9" },
+      error: null,
+    });
+    const connector = new SupabaseIngestConnector(makeSupabase(rpc), CONNECTION_ID);
+
+    await connector.handleInbound(makeEvent({ customer_phone: "+5521900000001" }));
+
+    const payload = rpc.mock.calls[0]![1] as Record<string, unknown>;
+    // A organização vem do banco (RPC), não do evento: só o connection_id é enviado.
+    expect(payload.p_connection_id).toBe(CONNECTION_ID);
+    expect(payload.p_direction).toBe("inbound");
+    expect(payload.p_customer_phone).toBe("+5521900000001");
+    expect(payload).not.toHaveProperty("organization_id");
+  });
 });

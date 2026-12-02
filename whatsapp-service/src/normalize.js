@@ -42,14 +42,28 @@ function extractPayload(message) {
   for (const [key, type] of candidates) {
     const media = node[key];
     if (!media) continue;
+    const filename = typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null;
+    const suppliedMimeType = typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null;
+    const isGif = (key === "videoMessage" && media.gifPlayback === true)
+      || suppliedMimeType?.split(";")[0].trim().toLowerCase() === "image/gif"
+      || /\.gif$/i.test(filename ?? "");
+    // WhatsApp may wrap an animated GIF as documentMessage. Treat it as an
+    // image attachment so it enters the media download queue and the chat can
+    // render the original animation instead of an inert document card.
+    const normalizedType = type === "document" && isGif ? "image" : type;
+    const normalizedMimeType = suppliedMimeType?.split(";")[0].trim().toLowerCase();
+    const mimeType = isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
+      ? "image/gif"
+      : suppliedMimeType;
     return {
-      type,
+      type: normalizedType,
       content: typeof media.caption === "string" ? media.caption : null,
       media: {
-        mime_type: typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null,
-        filename: typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null,
+        mime_type: mimeType,
+        filename,
         size_bytes: Number.isSafeInteger(Number(media.fileLength))
           ? Number(media.fileLength) : null,
+        is_gif: isGif,
       },
     };
   }
@@ -60,8 +74,8 @@ export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
   // Persist both directions. For fromMe messages Baileys' remoteJid is the
-  // customer/recipient, so it remains the conversation identity. The service
-  // never sends messages itself; these are WhatsApp-originated account sends.
+  // customer/recipient, so it remains the conversation identity. This includes
+  // panel sends and messages sent from another linked WhatsApp device.
   const remoteJid = typeof key.remoteJid === "string" ? key.remoteJid : "";
   const remoteJidAlt = typeof key.remoteJidAlt === "string" ? key.remoteJidAlt : "";
   if (
@@ -107,5 +121,6 @@ export function normalizeBaileysMessage(message) {
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
     media_size_bytes: payload.media?.size_bytes ?? null,
+    media_is_gif: payload.media?.is_gif === true,
   };
 }
