@@ -74,3 +74,21 @@ test("sanitizes path separators and control characters in filenames", () => {
   });
   assert.equal(result.filename.includes("/"), false);
 });
+
+test("accepts WebM browser recordings for Ogg/Opus transcoding", () => {
+  const webm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x00, 0x01]);
+  const result = validateOutboundMedia({ buffer: webm, mimeType: "audio/webm", filename: "gravacao.webm" });
+  assert.equal(result.kind, "audio");
+  assert.equal(result.extension, "webm");
+});
+
+test("rejects a ZIP renamed as an Office document without the expected internal entry", () => {
+  assert.throws(
+    () => validateOutboundMedia({
+      buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.from("not-an-office-file")]),
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      filename: "contrato.docx",
+    }),
+    { message: "media_mime_mismatch" },
+  );
+});
