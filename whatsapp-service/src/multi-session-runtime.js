@@ -166,6 +166,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
   async function connectSession(session) {
     if (stopping || session.connecting || session.socket) return;
     session.connecting = true;
+    session.status = "pending";
     clearTimeout(session.reconnectTimer);
     try {
       await mkdir(session.authDir, { recursive: true });
@@ -266,7 +267,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
       });
     } catch (error) {
       session.connecting = false;
-      session.status = "error";
+      await persistStatus(session, "error");
       console.error("WhatsApp connection initialization failed.", {
         connectionId: session.id,
         error: error instanceof Error ? error.message : "unknown",
