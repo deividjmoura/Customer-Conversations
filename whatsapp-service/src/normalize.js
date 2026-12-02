@@ -11,6 +11,24 @@ function timestampToIso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+export function normalizeBaileysContactName(contact) {
+  if (!contact || typeof contact !== "object") return null;
+
+  // "name" is the saved contact label when WhatsApp supplies it.
+  // "verifiedName" and "notify" are fallbacks; notify is the remote
+  // user's public WhatsApp display name, not the local phonebook label.
+  for (const value of [contact.name, contact.verifiedName, contact.notify]) {
+    if (typeof value !== "string") continue;
+    const name = value.replace(/\u0000/g, "").trim().slice(0, 120);
+    if (!name) continue;
+    // Never promote a phone number or a formatted phone number to a name.
+    if (/^[+\d\s().-]+$/.test(name)) continue;
+    return name;
+  }
+
+  return null;
+}
+
 function extractPayload(message) {
   let node = message?.message;
   if (!node || typeof node !== "object") return null;
