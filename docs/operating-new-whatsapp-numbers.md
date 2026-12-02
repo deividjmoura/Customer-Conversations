@@ -59,6 +59,13 @@ token e URL ficam só no servidor.
 | `connection_disabled` (409) | Conexão desconectada | **Reconectar** antes de gerar código. |
 | Serviço indisponível (502) | Railway fora / timeout / DNS | O cadastro foi feito; tente novamente com o mesmo número. |
 
+
+### Diagnóstico: `Invalid buffer` ao gerar/vincular o código
+
+Se o log do serviço registrar `unexpected error in 'handling notification'` com stack em `toRequiredBuffer` / `processNotification` dentro de `link_code_companion_reg`, a notificação pode ser apenas um evento preliminar sem os campos criptográficos do pareamento. O Baileys `7.0.0` não valida esse payload antes de ler os buffers. O serviço aplica um guard local em `postinstall`: ignora apenas notificações sem `primary_identity_pub`, sem registrar o conteúdo do nó; notificações com o campo continuam pelo fluxo original.
+
+O patch não equivale a suporte a passkeys nem corrige rejeições posteriores do servidor (por exemplo, um `stream:error 516`). Depois do deploy, gere um código novo uma vez para a mesma conexão e valide o estado. Se o WhatsApp ainda rejeitar, preserve a sessão/volume e analise o novo log; não exclua nem recadastre o número como tentativa de correção.
+
 ## 3. Administrar conexões (por número)
 
 Na lista **Conexões WhatsApp**, cada número oferece:
@@ -112,7 +119,17 @@ o navegador nunca delete diretamente.
 - **Unicidade global de telefone:** índice único (0026) impede o mesmo número em
   duas conexões, mesmo de orgs diferentes.
 
-## 7. Não fazer
+## 7. Nomes exibidos nas conversas
+
+O serviço sincroniza os nomes que o Baileys disponibiliza em `messaging-history.set.contacts`, `contacts.upsert` e `contacts.update`. A prioridade é o nome salvo (`name`), depois o nome verificado (`verifiedName`) e, por fim, o nome público do perfil (`notify`). Mensagens recebidas também continuam fornecendo `pushName` como fallback.
+
+Na versão 7 do Baileys, os identificadores podem vir como PN (`@s.whatsapp.net`) ou LID (`@lid`). O serviço só sincroniza o nome quando consegue resolver o LID para um telefone real por meio do mapeamento da própria sessão; nunca usa um LID como se fosse número de telefone.
+
+**Limitação do WhatsApp/Baileys:** o campo `name` da agenda do aparelho nem sempre é entregue pelo protocolo. Em alguns casos, só existe `notify`, que é o nome público escolhido pela outra pessoa no WhatsApp, e não o apelido que o operador salvou na agenda do celular. Quando a agenda local não é fornecida, o sistema não inventa nem tenta adivinhar esse nome.
+
+A sincronização é limitada à organização e à conexão que originou o evento. Nomes marcados como `manual` no banco são preservados e não são substituídos por atualizações automáticas.
+
+## 8. Não fazer
 
 - Não altere números já cadastrados (a troca de número não é suportada por
   reescrita — cadastre pelo telefone).

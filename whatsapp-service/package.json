@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "postinstall": "node scripts/patch-baileys-pairing-notification.mjs"
   },
   "engines": {
     "node": ">=22.0.0"

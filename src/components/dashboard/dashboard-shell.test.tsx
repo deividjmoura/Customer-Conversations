@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { getDemoDashboardData } from "@/lib/data/demo-data";
+import { prettyPhone } from "@/lib/design";
 import { DashboardShell } from "./dashboard-shell";
 import LoginPage from "@/app/login/page";
 
@@ -43,6 +44,12 @@ describe("DashboardShell", () => {
     for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
       expect(html).toContain(lane);
     }
+
+    // Os cartões do quadro expõem o atalho de informações no avatar e
+    // mantêm nome/telefone visíveis na apresentação compacta.
+    const first = data.conversations[0];
+    expect(html).toContain("Abrir informações de " + first.customer_name);
+    expect(html).toContain(prettyPhone(first.customer_phone));
   });
 
   it("não renderiza controles administrativos no modo demonstração", () => {

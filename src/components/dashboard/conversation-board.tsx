@@ -10,6 +10,7 @@ interface ConversationBoardProps {
   tags: ConversationTag[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onOpenContactInfo: (id: string) => void;
   mobileLane: LaneId;
   onMobileLaneChange: (lane: LaneId) => void;
 }
@@ -33,35 +34,40 @@ function LaneColumn({
   tags,
   selectedId,
   onSelect,
+  onOpenContactInfo,
 }: {
   group: LaneGroup;
   tags: ConversationTag[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onOpenContactInfo: (id: string) => void;
 }) {
   const { lane, conversations } = group;
 
   return (
     <section
       aria-label={lane.title}
-      className="flex h-full min-h-0 min-w-[280px] snap-start flex-col overflow-hidden rounded-lg border border-line bg-surface-2 p-2.5"
+      className="flex h-full min-h-0 min-w-[280px] snap-start flex-col overflow-hidden rounded-xl border border-line bg-surface"
     >
-      <header className="flex items-center justify-between gap-2 px-1.5 py-1.5" title={lane.hint}>
+      <header
+        className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-line px-3"
+        title={lane.hint}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={cn("h-2 w-2 shrink-0 rounded-full", LANE_DOT[lane.id])}
             aria-hidden="true"
           />
-          <h2 className="truncate text-body font-semibold tracking-tight text-ink">
+          <h2 className="truncate text-[13px] font-semibold tracking-tight text-ink">
             {lane.title}
           </h2>
         </div>
-        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-line bg-surface px-2 text-caption font-semibold tabular-nums text-ink-2">
+        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-2 px-1.5 text-[11px] font-semibold tabular-nums text-ink-2">
           {conversations.length}
         </span>
       </header>
 
-      <div className="mt-1 min-h-0 flex-1 space-y-2 overflow-y-auto px-0.5 pb-1 [scrollbar-gutter:stable]">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {conversations.length === 0 ? (
           <div className="flex h-32 items-center justify-center px-4 text-center">
             <p className="text-aux text-ink-3">{LANE_EMPTY[lane.id]}</p>
@@ -74,6 +80,7 @@ function LaneColumn({
               tags={tags}
               selected={conversation.id === selectedId}
               onSelect={() => onSelect(conversation.id)}
+              onOpenInfo={() => onOpenContactInfo(conversation.id)}
             />
           ))
         )}
@@ -87,6 +94,7 @@ export function ConversationBoard({
   tags,
   selectedId,
   onSelect,
+  onOpenContactInfo,
   mobileLane,
   onMobileLaneChange,
 }: ConversationBoardProps) {
@@ -124,8 +132,8 @@ export function ConversationBoard({
         })}
       </div>
 
-      {/* Colunas (tablet e desktop): 4 colunas reais de min 280px com rolagem horizontal suave */}
-      <div className="hidden min-h-0 flex-1 grid-flow-col auto-cols-[minmax(280px,1fr)] gap-4 overflow-x-auto snap-x px-4 pb-2 pt-4 md:grid md:px-6 [scrollbar-gutter:stable]">
+      {/* Quatro colunas compactas, mantendo as etapas e a navegação atuais. */}
+      <div className="hidden min-h-0 flex-1 grid-flow-col auto-cols-[minmax(280px,1fr)] gap-3 overflow-x-auto snap-x px-3 pb-3 pt-3 md:grid md:px-4 [scrollbar-gutter:stable]">
         {groups.map((group) => (
           <LaneColumn
             key={group.lane.id}
@@ -133,6 +141,7 @@ export function ConversationBoard({
             tags={tags}
             selectedId={selectedId}
             onSelect={onSelect}
+            onOpenContactInfo={onOpenContactInfo}
           />
         ))}
       </div>
@@ -145,6 +154,7 @@ export function ConversationBoard({
             tags={tags}
             selectedId={selectedId}
             onSelect={onSelect}
+            onOpenContactInfo={onOpenContactInfo}
           />
         </div>
       )}

@@ -10,7 +10,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { normalizeBaileysMessage } from "./normalize.js";
+import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
@@ -42,7 +42,7 @@ import {
  */
 function logPairingStageFailure(logger, connectionId, stage, error) {
   const cause = error instanceof Error ? error.cause : null;
-  logger.warn("WhatsApp pairing stage failed.", {
+  logger.warn({
     connectionId,
     stage,
     errorName: error instanceof Error ? error.name : typeof error,
@@ -50,7 +50,7 @@ function logPairingStageFailure(logger, connectionId, stage, error) {
       (cause && typeof cause === "object" && typeof cause.code === "string" && cause.code) ||
       (error && typeof error === "object" && typeof error.code === "string" && error.code) ||
       "",
-  });
+  }, "WhatsApp pairing stage failed.");
 }
 
 const VERSION_FETCH_TIMEOUT_MS = 10_000;
@@ -149,6 +149,39 @@ function naiveLogger() {
  * Completa os métodos ausentes com no-ops, preservando os originais por
  * delegação. Não altera o comportamento do cache nem a persistência das chaves.
  */
+function contactPhoneFromValue(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let candidate = value.trim();
+  if (candidate.endsWith("@s.whatsapp.net")) {
+    candidate = candidate.slice(0, -"@s.whatsapp.net".length).split(":")[0];
+  } else if (candidate.includes("@")) {
+    return null;
+  }
+  const digits = candidate.replace(/\D/g, "");
+  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+}
+
+async function resolveBaileysContactPhone(contact, lidMapping) {
+  for (const value of [contact?.phoneNumber, contact?.id, contact?.lid]) {
+    const phone = contactPhoneFromValue(value);
+    if (phone) return phone;
+  }
+
+  if (typeof lidMapping?.getPNForLID !== "function") return null;
+  const lids = [contact?.id, contact?.lid].filter(
+    (value) => typeof value === "string" && value.endsWith("@lid"),
+  );
+  for (const lid of lids) {
+    try {
+      const phone = contactPhoneFromValue(await lidMapping.getPNForLID(lid));
+      if (phone) return phone;
+    } catch {
+      // A missing LID mapping is normal during partial history sync.
+    }
+  }
+  return null;
+}
+
 const BAILEYS_LOGGER_METHODS = ["trace", "debug", "info", "warn", "error", "fatal"];
 
 export function baileysCompatibleLogger(logger) {
@@ -215,6 +248,7 @@ export class WhatsAppSession {
     this.authResetInProgress = false;
     this.pendingNewLoginRestart = false;
     this.lastCloseCode = null;
+    this.lastPairingIsNewLogin = false;
     this.lastConnectedAt = null;
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
@@ -362,7 +396,15 @@ export class WhatsAppSession {
           keys: makeCacheableSignalKeyStore(state.keys, this.logger),
         },
         logger: this.logger,
-        browser: Browsers.ubuntu("Desktop"),
+        // O WhatsApp exige uma identidade de navegador reconhecível durante
+        // o fluxo de vinculação por código. "Ubuntu/Desktop" funciona para
+        // sessões já autenticadas, mas não é uma identidade de navegador
+        // suficientemente específica para o handshake de pairing code.
+        // Novas sessões usam Chrome desktop; sessões registradas preservam
+        // a identidade anterior para manter o comportamento de histórico.
+        browser: state.creds?.registered
+          ? Browsers.ubuntu("Desktop")
+          : Browsers.macOS("Chrome"),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
         syncFullHistory: true,
@@ -394,14 +436,20 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("connection.update", async ({ connection, qr, isNewLogin, lastDisconnect }) => {
+    socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect, isNewLogin }) => {
       // Ignore events from sockets that were already replaced or closed by
       // this session. This is what prevents an old secondary socket from
       // changing the status of the active session.
       if (socket !== this.socket) return;
 
       if (isNewLogin) {
+        this.lastPairingIsNewLogin = true;
         this.pendingNewLoginRestart = true;
+        this.logger.info({
+          connectionId: this.connectionId,
+          registered: Boolean(state.creds?.registered),
+          hasIdentity: Boolean(state.creds?.me),
+        }, "WhatsApp reported a new paired login.");
       }
 
       // Em sockets reais do Baileys (`socket.ws` presente), `connection === "connecting"`
@@ -425,7 +473,8 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("messaging-history.set", async ({ messages, syncType, isLatest, progress }) => {
+    socket.ev.on("messaging-history.set", async ({ messages, contacts, syncType, isLatest, progress }) => {
+      if (socket !== this.socket) return;
       const count = Array.isArray(messages) ? messages.length : 0;
       this.historyMessages += count;
       this.runtime.metrics.historyBatches += 1;
@@ -437,7 +486,20 @@ export class WhatsAppSession {
         isLatest: isLatest ?? null,
         progress: progress ?? null,
       });
+      // A lista de contatos faz parte do próprio evento de histórico. Ela deve
+      // ser processada junto com as mensagens, não descartada silenciosamente.
       await this.runtime.ingest(this, messages, "history");
+      await this.runtime.syncContacts(this, contacts);
+    });
+
+    socket.ev.on("contacts.upsert", async (contacts) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, contacts);
+    });
+
+    socket.ev.on("contacts.update", async (contacts) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, contacts);
     });
 
     socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
@@ -541,14 +603,23 @@ export class WhatsAppSession {
     this.socketPairingReady = false;
     this.registered = Boolean(state.creds.registered);
 
-    const statusCode = lastDisconnect?.error?.output?.statusCode;
-    this.lastCloseCode = Number.isInteger(statusCode) ? statusCode : null;
+    const disconnectError = lastDisconnect?.error;
+    const statusCandidates = [
+      disconnectError?.output?.statusCode,
+      disconnectError?.statusCode,
+    ];
+    const statusCode = statusCandidates.find((value) => Number.isInteger(value)) ?? null;
+    this.lastCloseCode = statusCode;
     const loggedOut = statusCode === DisconnectReason.loggedOut;
     this.clearPairingCode();
-    this.logger.error("WhatsApp connection closed.", {
+    this.logger.error({
       connectionId: this.connectionId,
       statusCode: this.lastCloseCode,
-    });
+      registered: Boolean(state.creds?.registered),
+      hasIdentity: Boolean(state.creds?.me),
+      isNewLogin: this.lastPairingIsNewLogin,
+      disconnectErrorName: disconnectError instanceof Error ? disconnectError.name : typeof disconnectError,
+    }, "WhatsApp connection closed.");
 
     if (this.disabled) {
       // Explicit disconnect: never reconnect and never rewrite the status
@@ -556,11 +627,33 @@ export class WhatsAppSession {
       return;
     }
 
-    if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode })) {
-      this.logger.warn("Unregistered WhatsApp pairing state expired or rejected; resetting auth data.", {
+    // WhatsApp Business accounts have a known 516 rejection after pair-success
+    // in a current server-side rollout. Repeatedly clearing partial credentials
+    // loses the evidence needed to recover and loops forever. Preserve the
+    // secondary session's auth directory and stop automatic retries until an
+    // operator explicitly retries/resets it after the upstream issue is fixed.
+    if (statusCode === 516 && state.creds?.registered !== true) {
+      this.disabled = true;
+      this.clearReconnectTimer();
+      await this.writeMarker(SESSION_MARKERS.disabled);
+      await this.setStatus("error");
+      this.logger.error({
         connectionId: this.connectionId,
         statusCode,
-      });
+        registered: false,
+        hasIdentity: Boolean(state.creds?.me),
+        authPreserved: true,
+      }, "WhatsApp rejected the unregistered Business pairing handshake; auth state preserved and automatic retries stopped.");
+      return;
+    }
+
+    if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode })) {
+      this.logger.warn({
+        connectionId: this.connectionId,
+        statusCode,
+        registered: false,
+        hasIdentity: Boolean(state.creds?.me),
+      }, "Unregistered WhatsApp pairing state expired; resetting auth data.");
       await this.resetUnregisteredAuthAndReconnect();
       return;
     }
@@ -1179,6 +1272,10 @@ export class MultiSessionRuntime {
       ingestionSkipped: 0,
       historyBatches: 0,
       historyMessagesReceived: 0,
+      contactsReceived: 0,
+      contactSyncBatches: 0,
+      contactNamesUpdated: 0,
+      contactSyncFailed: 0,
       liveBatches: 0,
       liveMessagesReceived: 0,
       liveNotifyBatches: 0,
@@ -1368,6 +1465,55 @@ export class MultiSessionRuntime {
       throw new PairingError("supabase_unavailable", "Serviço sem acesso ao Supabase.", 503);
     }
     return this.supabase.getConfiguredPhone(connectionId);
+  }
+
+  async syncContacts(session, contacts) {
+    if (
+      !Array.isArray(contacts) ||
+      contacts.length === 0 ||
+      typeof this.supabase?.syncContactNames !== "function"
+    ) return 0;
+
+    this.metrics.contactsReceived += contacts.length;
+    const lidMapping = session.socket?.signalRepository?.lidMapping;
+    const byPhone = new Map();
+
+    for (const contact of contacts) {
+      const name = normalizeBaileysContactName(contact);
+      if (!name) continue;
+      const phone = await resolveBaileysContactPhone(contact, lidMapping);
+      if (!phone) continue;
+
+      // Vários identificadores/eventos podem apontar para o mesmo telefone.
+      // O último contato válido do lote vence, sem duplicar a chamada ao banco.
+      byPhone.set(phone, name);
+    }
+
+    const entries = [...byPhone].map(([phone, name]) => ({
+      phone_number: phone,
+      display_name: name,
+    }));
+    let updatedTotal = 0;
+
+    for (let offset = 0; offset < entries.length; offset += 100) {
+      const batch = entries.slice(offset, offset + 100);
+      try {
+        const result = await this.supabase.syncContactNames(session.connectionId, batch);
+        const updated = Number(result);
+        updatedTotal += Number.isSafeInteger(updated) && updated >= 0 ? updated : batch.length;
+        this.metrics.contactSyncBatches += 1;
+      } catch {
+        this.metrics.contactSyncFailed += 1;
+        // Não registrar telefone, nome nem payload do contato.
+        this.logger.warn("WhatsApp contact name sync failed.", {
+          connectionId: session.connectionId,
+          contacts: batch.length,
+        });
+      }
+    }
+
+    this.metrics.contactNamesUpdated += updatedTotal;
+    return updatedTotal;
   }
 
   async ingest(session, messages, source) {
@@ -1629,6 +1775,10 @@ export class MultiSessionRuntime {
       ingestionSkipped: this.metrics.ingestionSkipped,
       historyBatches: this.metrics.historyBatches,
       historyMessagesReceived: this.metrics.historyMessagesReceived,
+      contactsReceived: this.metrics.contactsReceived,
+      contactSyncBatches: this.metrics.contactSyncBatches,
+      contactNamesUpdated: this.metrics.contactNamesUpdated,
+      contactSyncFailed: this.metrics.contactSyncFailed,
       liveBatches: this.metrics.liveBatches,
       liveMessagesReceived: this.metrics.liveMessagesReceived,
       liveNotifyBatches: this.metrics.liveNotifyBatches,

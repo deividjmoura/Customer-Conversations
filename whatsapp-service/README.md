@@ -133,3 +133,9 @@ npm test
 ```
 
 Os testes não conectam ao WhatsApp nem ao Supabase: sockets, Supabase e sistema de arquivos são substituídos por dublês (incluindo os testes de restauração, concorrência de pareamento, isolamento entre conexões e desconexão).
+
+## Nomes de contatos
+
+O serviço sincroniza nomes recebidos nos eventos `messaging-history.set`, `contacts.upsert` e `contacts.update`, resolvendo LIDs para PN quando o mapeamento está disponível. A sincronização é escopada por conexão e organização; nomes CRM marcados como manuais não são sobrescritos.
+
+O WhatsApp nem sempre disponibiliza o nome salvo na agenda do aparelho. Quando `name` não vem no evento, o serviço usa `verifiedName` ou `notify` (nome público do perfil), sem tentar inferir o nome local.

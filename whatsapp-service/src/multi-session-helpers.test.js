@@ -198,6 +198,16 @@ test("resolveCloseOutcome limpa apenas estado parcial não registrado", () => {
   assert.equal(partial.status, "pending");
   assert.equal(partial.reconnect, false);
 
+  const businessPairingRejected = resolveCloseOutcome({
+    statusCode: 516,
+    registered: false,
+    attempts: 0,
+    maxAttempts: 8,
+  });
+  assert.equal(businessPairingRejected.shouldResetPartial, false);
+  assert.equal(businessPairingRejected.status, "disconnected");
+  // O runtime trata 516 antes deste helper, marca error/disabled e preserva auth.
+
   const loggedOut = resolveCloseOutcome({ statusCode: 401, registered: true, loggedOut: true, attempts: 0, maxAttempts: 8 });
   assert.equal(loggedOut.status, "error");
   assert.equal(loggedOut.reconnect, false);
