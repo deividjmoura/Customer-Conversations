@@ -25,12 +25,17 @@ test("aceita JID de telefone quando o alias alternativo é LID", () => {
   assert.equal(event.customer_phone, "+5511999999999");
 });
 
-test("descarta mensagens enviadas pela própria conta", () => {
+test("normaliza mensagens enviadas pela própria conta como outbound", () => {
   const event = normalizeBaileysMessage({
     ...base,
     key: { ...base.key, fromMe: true },
+    pushName: "Minha conta",
   });
-  assert.equal(event, null);
+  assert.equal(event.direction, "outbound");
+  assert.equal(event.customer_phone, "+5511999999999");
+  assert.equal(event.customer_name, null);
+  assert.equal(event.sender_name, null);
+  assert.equal(event.content, "Olá");
 });
 
 test("usa remoteJidAlt para resolver histórico endereçado por LID", () => {
