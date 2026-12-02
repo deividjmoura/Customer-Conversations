@@ -5,6 +5,7 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   downloadMediaMessage,
+  makeCacheableSignalKeyStore,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -237,7 +238,12 @@ export class WhatsAppSession {
       const version = await this.runtime.resolveVersion();
       const socket = this.makeSocket({
         ...(version ? { version } : {}),
-        auth: state,
+        // Cache apenas em memória as leituras repetidas das chaves Signal.
+        // O store original continua responsável por persistir cada escrita no volume.
+        auth: {
+          creds: state.creds,
+          keys: makeCacheableSignalKeyStore(state.keys, this.logger),
+        },
         logger: this.logger,
         browser: Browsers.ubuntu("Desktop"),
         connectTimeoutMs: 60_000,
