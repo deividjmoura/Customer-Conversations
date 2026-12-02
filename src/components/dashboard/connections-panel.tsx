@@ -12,6 +12,7 @@ import { Modal } from "@/components/ui/overlay";
 import { StatusPill } from "@/components/ui/badge";
 import { PhoneIcon, PlugIcon, PlusIcon, WifiIcon, WifiOffIcon } from "@/components/ui/icons";
 import { ConnectionDeleteControl } from "./connection-delete-control";
+import { ConnectionResetControl } from "./connection-reset-control";
 
 interface ConnectionsPanelProps {
   open: boolean;
@@ -251,6 +252,7 @@ export function ConnectionsContent({
                     {reconnecting && <Spinner className="h-3.5 w-3.5" />}
                     Reconectar
                   </Button>
+                  <ConnectionResetControl connection={connection} onReset={onChanged} />
                   <ConnectionDeleteControl connection={connection} onDeleted={onChanged} />
                 </div>
               </div>
