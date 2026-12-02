@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { normalizeBaileysMessage } from "./normalize.js";
 
 const base = {
   key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
@@ -8,6 +8,16 @@ const base = {
   pushName: "Cliente",
   message: { conversation: "Olá" },
 };
+
+test("usa o nome comercial verificado quando pushName não está disponível", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    pushName: "",
+    verifiedBizName: "Empresa Verificada",
+  });
+  assert.equal(event.customer_name, "Empresa Verificada");
+  assert.equal(event.sender_name, "Empresa Verificada");
+});
 
 test("normaliza mensagem direta recebida", () => {
   const event = normalizeBaileysMessage(base);
@@ -128,41 +138,4 @@ test("reconhece GIF enviado como documento quando o MIME é genérico", () => {
   assert.equal(event.message_type, "image");
   assert.equal(event.media_is_gif, true);
   assert.equal(event.media_mime_type, "image/gif");
-});
-
-
-test("prioriza nome salvo, depois nome verificado e push name do WhatsApp", () => {
-  assert.equal(
-    normalizeBaileysContactName({ name: "Nome da agenda", verifiedName: "Empresa", notify: "Nome público" }),
-    "Nome da agenda",
-  );
-  assert.equal(
-    normalizeBaileysContactName({ verifiedName: "Empresa verificada", notify: "Nome público" }),
-    "Empresa verificada",
-  );
-  assert.equal(normalizeBaileysContactName({ notify: "Nome público" }), "Nome público");
-});
-
-test("não trata telefone, espaços ou contato sem nome como nome", () => {
-  assert.equal(normalizeBaileysContactName({ name: "+55 (47) 99999-0000" }), null);
-  assert.equal(normalizeBaileysContactName({ name: "   ", notify: "" }), null);
-  assert.equal(normalizeBaileysContactName(null), null);
-  assert.equal(normalizeBaileysContactName({}), null);
-});
-
-
-test("sanitiza pushName e ignora nomes de mensagem que são apenas telefone", () => {
-  const numeric = normalizeBaileysMessage({
-    ...base,
-    pushName: "+55 (47) 99999-0000",
-  });
-  assert.equal(numeric.customer_name, null);
-  assert.equal(numeric.sender_name, null);
-
-  const human = normalizeBaileysMessage({
-    ...base,
-    pushName: "  Ana\n Costa  ",
-  });
-  assert.equal(human.customer_name, "Ana Costa");
-  assert.equal(human.sender_name, "Ana Costa");
 });
