@@ -1109,10 +1109,30 @@ export class WhatsAppSession {
       throw new PairingError("media_idempotency_unavailable", "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.", 503);
     }
     if (claim?.status === "sent" && typeof claim.messageId === "string") {
+      let mediaStored = claim.mediaStored === true;
+      if (!mediaStored) {
+        try {
+          await this.supabase.uploadMedia(
+            this.connectionId,
+            claim.messageId,
+            media.buffer,
+            { mimeType: media.mimeType, filename: media.filename },
+          );
+          await this.supabase.completeOutboundMediaRequest(
+            this.connectionId,
+            media.requestId,
+            claim.messageId,
+            true,
+          );
+          mediaStored = true;
+        } catch {
+          mediaStored = false;
+        }
+      }
       return {
         messageId: claim.messageId,
         conversationPhone: phone,
-        mediaStored: claim.mediaStored === true,
+        mediaStored,
         duplicate: true,
       };
     }
@@ -1140,7 +1160,13 @@ export class WhatsAppSession {
     let result;
     try {
       result = await promiseWithTimeout(this.socket.sendMessage(jid, content), 60_000);
-    } catch {
+    } catch (error) {
+      // A timeout is ambiguous: Baileys may still complete delivery in the
+      // background, so retain the claim and block a duplicate retry. A
+      // definite rejection releases the claim and allows a safe retry.
+      if (error?.message !== "operation_timeout") {
+        await this.supabase.releaseOutboundMediaRequest(this.connectionId, media.requestId).catch(() => {});
+      }
       this.logger.warn("WhatsApp outbound media request failed or timed out.", {
         connectionId: this.connectionId,
         mediaType: media.kind,
