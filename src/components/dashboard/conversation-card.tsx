@@ -72,15 +72,15 @@ export function ConversationCard({
         className="flex min-h-[58px] min-w-0 flex-1 items-center gap-2 text-left"
       >
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-          <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="flex min-w-0 flex-col gap-0">
             <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
               {conversation.customer_name}
             </span>
             <time
               dateTime={conversation.last_message_at ?? undefined}
               className={cn(
-                "shrink-0 text-[10px] leading-4 tabular-nums",
-                unread ? "font-semibold text-primary" : "text-ink-3",
+                "text-[10px] leading-4 tabular-nums",
+                unread ? "font-medium text-primary" : "text-ink-3",
               )}
             >
               {formatRelative(conversation.last_message_at)}
