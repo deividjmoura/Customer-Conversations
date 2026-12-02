@@ -20,8 +20,8 @@ begin
 
   if p_connection_id is null
      or p_customer_phone is null
-     or p_customer_phone !~ '^\\+[1-9][0-9]{7,14}$'
-     or (p_avatar_url is not null and p_avatar_url !~* '^https://([a-z0-9-]+\\.)*whatsapp\\.net(/|[?#]|$)') then
+     or p_customer_phone !~ '^\+[1-9][0-9]{7,14}$'
+     or (p_avatar_url is not null and p_avatar_url !~* '^https://([a-z0-9-]+\.)*whatsapp\.net(/|[?#]|$)') then
     raise exception 'invalid_customer_profile' using errcode = '22023';
   end if;
 
