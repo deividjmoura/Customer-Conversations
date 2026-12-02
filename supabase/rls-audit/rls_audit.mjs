@@ -245,7 +245,6 @@ async function main() {
     // The browser role intentionally has no direct table write grants.
     // Exercise the trigger using the audit DB owner with a non-service role
     // context, which is the behavior expected from a CRM-side write path.
-    await auditReader.query("set local role none").catch(() => {});
     const manualUpdate = await auditReader.query(
       "update customers set name = 'Nome manual do CRM' where id = $1 returning name_source",
       [F.custA],
