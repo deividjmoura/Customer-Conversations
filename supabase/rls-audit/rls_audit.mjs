@@ -206,11 +206,15 @@ async function main() {
         ]),
       ],
     );
-    const syncedCustomerA = await sc.query(
+    // The test DB owner reads fixture rows directly; service_role is intentionally
+    // not granted direct SELECT/UPDATE on customers and must use only the RPC.
+    const auditReader = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await auditReader.connect();
+    const syncedCustomerA = await auditReader.query(
       "select name, name_source from customers where id = $1",
       [F.custA],
     );
-    const untouchedCustomerB = await sc.query(
+    const untouchedCustomerB = await auditReader.query(
       "select name from customers where id = $1",
       [F.custB],
     );
@@ -223,7 +227,7 @@ async function main() {
     );
 
     // A manual CRM label is never overwritten by later WhatsApp metadata.
-    await sc.query(
+    await auditReader.query(
       "update customers set name = 'Nome manual do CRM', name_source = 'manual' where id = $1",
       [F.custA],
     );
@@ -231,7 +235,7 @@ async function main() {
       "select sync_baileys_contact_names($1,$2::jsonb) as updated",
       [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Novo push name" }])],
     );
-    const manualCustomer = await sc.query(
+    const manualCustomer = await auditReader.query(
       "select name, name_source from customers where id = $1",
       [F.custA],
     );
@@ -241,6 +245,7 @@ async function main() {
         manualCustomer.rows[0]?.name === "Nome manual do CRM" &&
         manualCustomer.rows[0]?.name_source === "manual",
     );
+    await auditReader.end();
 
     // set_baileys_connection_status: service_role altera status.
     const st = await sc.query("select * from set_baileys_connection_status($1,'disconnected')", [F.connA]);
