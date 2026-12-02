@@ -78,7 +78,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 > As migrações `0016`–`0028` são **aditivas** (nenhuma apaga dados, credenciais
 > ou mensagens) e necessárias para o pareamento de um segundo número, para as
 > etiquetas/respostas rápidas, para a paginação do histórico e para o endureci-
-> mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app.
+> mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app. A migration de idempotência também instala a RPC de varredura de objetos órfãos do bucket privado (objetos sem mensagem associada e com mais de uma hora).
 > Atenção: a `0018` recria `list_baileys_connections` descartando a versão da
 > `0016` de produção — mas a nova assinatura é um **superconjunto** que
 > preserva `id` e `account_type`, então o serviço Baileys antigo (runtime em
