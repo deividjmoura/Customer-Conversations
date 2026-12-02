@@ -1,207 +1,146 @@
-import type { SVGProps } from "react";
+import type { ComponentProps } from "react";
+import {
+  Archive,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  AtSign,
+  Bell,
+  CalendarDays,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDot,
+  CircleSlash,
+  Clock,
+  Copy,
+  Download,
+  FileText,
+  Filter,
+  Inbox,
+  Info,
+  LayoutGrid,
+  Link2,
+  List,
+  Loader2,
+  LogOut,
+  Menu,
+  MessageSquare,
+  MoreHorizontal,
+  PanelRight,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Settings2,
+  Smartphone,
+  Sparkles,
+  Tag,
+  Trash2,
+  TriangleAlert,
+  User,
+  Users,
+  Video,
+  Wifi,
+  WifiOff,
+  X,
+  Image as ImageGlyph,
+  Mic,
+  Unplug,
+  CornerDownLeft,
+  SlidersHorizontal,
+  Bookmark,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
-type IconProps = SVGProps<SVGSVGElement>;
+/**
+ * Única fonte de ícones da aplicação (Lucide).
+ *
+ * Todos os ícones usam o mesmo traço (1,75), o mesmo grid de 24px e o mesmo
+ * tratamento de pontas — evita mistura de bibliotecas e mantém consistência
+ * óptica entre lista, conversa e diálogos.
+ */
+const STROKE = 1.75;
 
-const base = {
-  width: 20,
-  height: 20,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 2,
-  strokeLinecap: "round" as const,
-  strokeLinejoin: "round" as const,
-};
-
-export function SearchIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <circle cx="11" cy="11" r="7" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
+function createIcon(Icon: LucideIcon, displayName: string) {
+  const Component = ({ strokeWidth = STROKE, ...props }: ComponentProps<LucideIcon>) => (
+    <Icon strokeWidth={strokeWidth} aria-hidden="true" focusable="false" {...props} />
   );
+  Component.displayName = displayName;
+  return Component;
 }
 
-export function PhoneIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z" />
-    </svg>
-  );
-}
+/* Navegação e ações */
+export const SearchIcon = createIcon(Search, "SearchIcon");
+export const FilterIcon = createIcon(Filter, "FilterIcon");
+export const SlidersIcon = createIcon(SlidersHorizontal, "SlidersIcon");
+export const ChevronLeftIcon = createIcon(ChevronLeft, "ChevronLeftIcon");
+export const ChevronRightIcon = createIcon(ChevronRight, "ChevronRightIcon");
+export const ChevronDownIcon = createIcon(ChevronDown, "ChevronDownIcon");
+export const ArrowDownIcon = createIcon(ArrowDown, "ArrowDownIcon");
+export const ArrowLeftIcon = createIcon(ArrowLeft, "ArrowLeftIcon");
+export const ArrowRightIcon = createIcon(ArrowRight, "ArrowRightIcon");
+export const ArrowUpRightIcon = createIcon(ArrowUpRight, "ArrowUpRightIcon");
+export const MoreIcon = createIcon(MoreHorizontal, "MoreIcon");
+export const MenuIcon = createIcon(Menu, "MenuIcon");
+export const XIcon = createIcon(X, "XIcon");
+export const PlusIcon = createIcon(Plus, "PlusIcon");
+export const PencilIcon = createIcon(Pencil, "PencilIcon");
+export const TrashIcon = createIcon(Trash2, "TrashIcon");
+export const CopyIcon = createIcon(Copy, "CopyIcon");
+export const CheckIcon = createIcon(Check, "CheckIcon");
+export const CheckCheckIcon = createIcon(CheckCheck, "CheckCheckIcon");
+export const LogoutIcon = createIcon(LogOut, "LogoutIcon");
+export const SettingsIcon = createIcon(Settings2, "SettingsIcon");
+export const CornerDownLeftIcon = createIcon(CornerDownLeft, "CornerDownLeftIcon");
+export const BookmarkIcon = createIcon(Bookmark, "BookmarkIcon");
 
-export function FilterIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-    </svg>
-  );
-}
+/* Comunicação */
+export const MessageSquareIcon = createIcon(MessageSquare, "MessageSquareIcon");
+export const InboxIcon = createIcon(Inbox, "InboxIcon");
+export const SendIcon = createIcon(Send, "SendIcon");
+export const PhoneIcon = createIcon(Phone, "PhoneIcon");
+export const SmartphoneIcon = createIcon(Smartphone, "SmartphoneIcon");
+export const AtIcon = createIcon(AtSign, "AtIcon");
+export const UsersIcon = createIcon(Users, "UsersIcon");
+export const UserIcon = createIcon(User, "UserIcon");
 
-export function CalendarIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <rect x="3" y="4" width="18" height="18" rx="2" />
-      <path d="M16 2v4M8 2v4M3 10h18" />
-    </svg>
-  );
-}
+/* Mídia */
+export const ImageIcon = createIcon(ImageGlyph, "ImageIcon");
+export const VideoIcon = createIcon(Video, "VideoIcon");
+export const AudioIcon = createIcon(Mic, "AudioIcon");
+export const FileIcon = createIcon(FileText, "FileIcon");
+export const DownloadIcon = createIcon(Download, "DownloadIcon");
 
-export function ChevronLeftIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="m15 18-6-6 6-6" />
-    </svg>
-  );
-}
+/* Estados */
+export const AlertIcon = createIcon(TriangleAlert, "AlertIcon");
+export const InfoIcon = createIcon(Info, "InfoIcon");
+export const LoaderIcon = createIcon(Loader2, "LoaderIcon");
+export const CircleCheckIcon = createIcon(CircleCheck, "CircleCheckIcon");
+export const CircleAlertIcon = createIcon(CircleAlert, "CircleAlertIcon");
+export const CircleDotIcon = createIcon(CircleDot, "CircleDotIcon");
+export const CircleSlashIcon = createIcon(CircleSlash, "CircleSlashIcon");
+export const WifiIcon = createIcon(Wifi, "WifiIcon");
+export const WifiOffIcon = createIcon(WifiOff, "WifiOffIcon");
+export const RefreshIcon = createIcon(RefreshCw, "RefreshIcon");
+export const ClockIcon = createIcon(Clock, "ClockIcon");
+export const CalendarIcon = createIcon(CalendarDays, "CalendarIcon");
+export const UnplugIcon = createIcon(Unplug, "UnplugIcon");
+export const PlugIcon = createIcon(Unplug, "PlugIcon");
+export const LinkIcon = createIcon(Link2, "LinkIcon");
+export const BellIcon = createIcon(Bell, "BellIcon");
 
-export function ChevronDownIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
-
-export function ImageIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <circle cx="9" cy="9" r="2" />
-      <path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" />
-    </svg>
-  );
-}
-
-export function VideoIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="m22 8-6 4 6 4V8Z" />
-      <rect x="2" y="6" width="14" height="12" rx="2" />
-    </svg>
-  );
-}
-
-export function AudioIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M9 18V5l12-2v13" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="16" r="3" />
-    </svg>
-  );
-}
-
-export function FileIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-      <path d="M14 2v6h6" />
-    </svg>
-  );
-}
-
-export function DownloadIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <path d="M7 10l5 5 5-5M12 15V3" />
-    </svg>
-  );
-}
-
-export function CheckIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
-
-export function CheckCheckIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M18 6 7 17l-5-5" />
-      <path d="m22 10-7.5 7.5L11 14" />
-    </svg>
-  );
-}
-
-export function MessageSquareIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
-    </svg>
-  );
-}
-
-export function UsersIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-      <circle cx="9" cy="7" r="4" />
-      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-    </svg>
-  );
-}
-
-export function InfoIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 16v-4M12 8h.01" />
-    </svg>
-  );
-}
-
-export function InboxIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
-      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z" />
-    </svg>
-  );
-}
-
-export function AlertIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-      <path d="M12 9v4M12 17h.01" />
-    </svg>
-  );
-}
-
-export function LoaderIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props} className={`animate-spin ${props.className ?? ""}`}>
-      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-    </svg>
-  );
-}
-
-export function SendIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="m22 2-7 20-4-9-9-4Z" />
-      <path d="M22 2 11 13" />
-    </svg>
-  );
-}
-
-export function XIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M18 6 6 18M6 6l12 12" />
-    </svg>
-  );
-}
-
-export function LogoutIcon(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-      <path d="m16 17 5-5-5-5M21 12H9" />
-    </svg>
-  );
-}
+/* Estrutura */
+export const TagIcon = createIcon(Tag, "TagIcon");
+export const PanelRightIcon = createIcon(PanelRight, "PanelRightIcon");
+export const LayoutGridIcon = createIcon(LayoutGrid, "LayoutGridIcon");
+export const ListIcon = createIcon(List, "ListIcon");
+export const SparklesIcon = createIcon(Sparkles, "SparklesIcon");
+export const ArchiveIcon = createIcon(Archive, "ArchiveIcon");

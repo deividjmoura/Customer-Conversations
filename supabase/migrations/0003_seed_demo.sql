@@ -16,6 +16,26 @@
 
 begin;
 
+-- Trava de segurança: esta seed NUNCA pode rodar sobre uma base com dados
+-- reais (conexões/conversas/mensagens fora da organização de demonstração).
+-- Falhar aqui é preferível a injetar conversas fictícias em produção.
+do $$
+begin
+  if exists (
+    select 1
+    from public.whatsapp_connections wc
+    join public.organizations o on o.id = wc.organization_id
+    where o.slug <> 'organizacao-demonstracao'
+  ) or exists (
+    select 1
+    from public.customers c
+    join public.organizations o on o.id = c.organization_id
+    where o.slug <> 'organizacao-demonstracao'
+  ) then
+    raise exception 'demo_seed_blocked: existem dados reais nesta base; a seed 0003 não deve ser aplicada';
+  end if;
+end $$;
+
 -- Remove dados de demonstração anteriores (cascade apaga filhos).
 delete from public.organizations where slug = 'organizacao-demonstracao';
 
@@ -43,7 +63,7 @@ ins_sellers as (
 ins_conn as (
   insert into public.whatsapp_connections
     (organization_id, seller_id, phone_number, account_type, connection_status)
-  select org.id, s.id, c.phone, c.atype, 'connected'
+  select org.id, s.id, c.phone, c.atype::public.whatsapp_account_type, 'connected'::public.whatsapp_connection_status
   from org
   cross join ins_sellers s
   cross join lateral (
@@ -78,7 +98,7 @@ ins_customers as (
 ins_conv as (
   insert into public.conversations
     (organization_id, customer_id, seller_id, whatsapp_connection_id, status, unread_count, last_message_at)
-  select org.id, cust.id, sell.id, conn.id, m.status, m.unread, m.last_at
+  select org.id, cust.id, sell.id, conn.id, m.status::public.conversation_status, m.unread, la.last_at
   from org
   cross join ins_customers cust
   cross join lateral (
@@ -109,7 +129,7 @@ ins_conv as (
 insert into public.messages
   (organization_id, conversation_id, external_message_id, direction, message_type,
    content, media_filename, media_mime_type, status, sender_name, sent_at)
-select org.id, conv.id, m.ext, m.dir, m.mtype, m.content, m.fname, m.mime, m.status, m.sender, m.sent_at
+select org.id, conv.id, m.ext, m.dir::public.message_direction, m.mtype::public.message_type, m.content, m.fname, m.mime, m.status::public.message_status, m.sender, m.sent_at
 from org
 cross join ins_conv conv
 cross join lateral (
@@ -151,6 +171,7 @@ cross join lateral (
     ('Beatriz Almeida', 'demo-beatriz-2', 'outbound','text','Cancelamento concluído, Beatriz. Estorno em até 5 dias.', null, null, 'read', 'Carla Mendes', now() - interval '8 days' + interval '01:00')
   ) as v(cname, ext, dir, mtype, content, fname, mime, status, sender, sent_at)
   where v.cname = cn.name
+) m
 ;
 
 commit;

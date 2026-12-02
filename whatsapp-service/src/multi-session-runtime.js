@@ -1,5 +1,5 @@
-import { createServer } from "node:http";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -8,188 +8,234 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { normalizeBaileysMessage } from "./normalize.js";
+import { ownerIdentityMatchesPhone } from "./identity.js";
+import { promiseWithTimeout } from "./http-helpers.js";
 import {
   buildIdentityDecision,
   identityIsVerified,
   reconnectDelayMs,
-  resolveCloseStatus,
   settleInBatches,
   shouldReconnect,
+  shouldResetUnregisteredAuth,
+  requiresResetConfirmation,
+  MAX_RECONNECT_ATTEMPTS,
 } from "./lifecycle.js";
-import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
-import { ownerIdentityMatchesPhone } from "./identity.js";
-import { isSafeConnectionId, normalizePairingPhone, resolveConnectionAuthDirectory } from "./multi-session-helpers.js";
+import {
+  PairingError,
+  SESSION_MARKERS,
+  decideRestore,
+  isConnectionId,
+  pairingCodeReusable,
+  parseCredsRegistered,
+  resolveAuthDir,
+  resolveCloseOutcome,
+} from "./multi-session-helpers.js";
 
-const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
-const PAIRING_CODE_TTL_MS = 60_000;
 const PAIRING_CODE_COOLDOWN_MS = 45_000;
+const PAIRING_CODE_TTL_MS = 60_000;
+const PAIRING_SOCKET_WAIT_MS = 10_000;
+const PAIRING_REQUEST_TIMEOUT_MS = 15_000;
 
-function sendJson(response, status, payload) {
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-  });
-  response.end(JSON.stringify(payload));
+export const defaultFsOps = {
+  readFile,
+  stat,
+  writeFile,
+  rm,
+  mkdir,
+  existsSync: fsExistsSync,
+};
+
+function naiveLogger() {
+  return pino({ level: process.env.LOG_LEVEL || "warn" });
 }
 
-async function readJson(request) {
-  let body = "";
-  for await (const chunk of request) {
-    body += chunk;
-    if (body.length > 20_000) throw new Error("request_too_large");
+/**
+ * Uma conexão WhatsApp: socket, credenciais, contadores e fila de reconexão.
+ * Cada instância é totalmente isolada: diretório de autenticação, socket,
+ * timers, código de pareamento e tentativas de reconexão. Uma falha em uma
+ * sessão secundária nunca altera o estado da sessão principal.
+ */
+export class WhatsAppSession {
+  constructor({
+    connectionId,
+    authDir,
+    legacy = false,
+    runtime,
+    logger,
+    supabase,
+    fsOps = defaultFsOps,
+    makeSocket = makeWASocket,
+  }) {
+    if (!isConnectionId(connectionId)) throw new Error("invalid_connection_id");
+    this.connectionId = connectionId;
+    this.authDir = authDir;
+    this.legacy = legacy;
+    this.runtime = runtime;
+    this.logger = logger;
+    this.supabase = supabase;
+    this.fsOps = fsOps;
+    this.makeSocket = makeSocket;
+
+    this.socket = null;
+    this.authState = null;
+    this.saveCreds = null;
+    this.socketPairingReady = false;
+    this.connecting = false;
+    this.connectPromise = null;
+    this.stopping = false;
+    this.disabled = false;
+    this.identityRejected = false;
+    this.loggedOut = false;
+    this.registered = false;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.codeState = null;
+    this.codeTimer = null;
+    this.authResetInProgress = false;
+    this.lastCloseCode = null;
+    this.lastConnectedAt = null;
+    this.lastIngestionAt = null;
+    this.pairingInFlight = new Map();
+    this.historyMessages = 0;
+    this.liveMessages = 0;
+    this.ignoredHistoryEvents = 0;
   }
-  return body ? JSON.parse(body) : {};
-}
 
-export function createMultiSessionRuntime({
-  config,
-  supabase,
-  dependencies = {},
-  port = Number(process.env.PORT || 8080),
-}) {
-  const makeSocket = dependencies.makeWASocket || makeWASocket;
-  const useAuthState = dependencies.useMultiFileAuthState || useMultiFileAuthState;
-  const fetchVersion = dependencies.fetchLatestBaileysVersion || fetchLatestBaileysVersion;
-  const makeServer = dependencies.createServer || createServer;
-  const makeDirectory = dependencies.mkdir || mkdir;
-  const removePath = dependencies.rm || rm;
-  const browsers = dependencies.Browsers || Browsers;
-  const disconnectReason = dependencies.DisconnectReason || DisconnectReason;
-  const sessions = new Map();
-  let stopping = false;
-  let server;
-
-  function authDirectory(connectionId) {
-    // Preserve the original production credentials directory for the
-    // connection already configured in Railway. New phones get isolated
-    // sibling directories and can never overwrite the original session.
-    return resolveConnectionAuthDirectory(config.authDir, config.connectionId, connectionId);
+  authFile(name) {
+    return `${this.authDir}/${name}`;
   }
 
-  function getSession(connectionId) {
-    return sessions.get(connectionId) || null;
-  }
-
-  function publicStatus(session) {
-    return {
-      id: session.id,
-      phoneNumber: session.phoneNumber,
-      accountType: session.accountType,
-      status: session.status,
-      connected: Boolean(session.socket?.user && session.identityVerified),
-      registered: Boolean(session.authState?.creds?.registered),
-      reconnectAttempts: session.reconnectAttempts,
-      pairingPending: Boolean(session.pairingCode && session.pairingCode.expiresAt > Date.now()),
-    };
-  }
-
-  async function persistStatus(session, status) {
-    session.status = status;
+  async readMarker(name) {
     try {
-      await supabase.setStatus(status, session.id);
+      await this.fsOps.stat(this.authFile(name));
+      return true;
     } catch {
-      console.error("Could not update a WhatsApp connection status.");
+      return false;
     }
   }
 
-  async function ingestMessages(session, messages, source) {
-    if (!Array.isArray(messages) || messages.length === 0) return;
-    const events = [];
-    const lidMapping = session.socket?.signalRepository?.lidMapping;
-
-    for (const message of messages) {
-      try {
-        let candidate = message;
-        const key = message?.key;
-        const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
-        const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
-        if (remoteJid.endsWith("@lid") && !remoteJidAlt && lidMapping?.getPNForLID) {
-          try {
-            const phoneJid = await lidMapping.getPNForLID(remoteJid);
-            if (typeof phoneJid === "string" && phoneJid.endsWith("@s.whatsapp.net")) {
-              candidate = { ...message, key: { ...key, remoteJidAlt: phoneJid } };
-            }
-          } catch {
-            console.warn("WhatsApp LID mapping lookup failed.");
-          }
-        }
-        const event = normalizeBaileysMessage(candidate);
-        if (event) events.push(event);
-      } catch {
-        session.metrics.ingestionFailed += 1;
-      }
-    }
-
-    const outcomes = await settleInBatches(
-      events,
-      event => supabase.ingest(event, session.id),
-      5,
-    );
-    for (const outcome of outcomes) {
-      if (outcome.status === "fulfilled") session.metrics.ingestionSucceeded += 1;
-      else session.metrics.ingestionFailed += 1;
-    }
-    if (events.length) {
-      console.log("WhatsApp connection ingestion batch processed.", {
-        connectionId: session.id,
-        source,
-        received: messages.length,
-        eligible: events.length,
-        succeeded: outcomes.filter(item => item.status === "fulfilled").length,
-        failed: outcomes.filter(item => item.status === "rejected").length,
-      });
-    }
-  }
-
-  function scheduleReconnect(session) {
-    if (!shouldReconnect({
-      loggedOut: session.loggedOut,
-      identityRejected: session.identityRejected,
-      stopping,
-      attempts: session.reconnectAttempts,
-    })) {
-      if (!stopping && !session.loggedOut && !session.identityRejected) {
-        void persistStatus(session, "error");
-        console.error("WhatsApp connection reconnect limit reached.", { connectionId: session.id });
-      }
-      return;
-    }
-
-    session.reconnectAttempts += 1;
-    const delay = reconnectDelayMs(session.reconnectAttempts);
-    clearTimeout(session.reconnectTimer);
-    session.reconnectTimer = setTimeout(() => {
-      void connectSession(session).catch(() => {
-        console.error("WhatsApp reconnection attempt failed.", { connectionId: session.id });
-        scheduleReconnect(session);
-      });
-    }, delay);
-  }
-
-  async function connectSession(session) {
-    if (stopping || session.connecting || session.socket) return;
-    session.connecting = true;
-    session.status = "pending";
-    clearTimeout(session.reconnectTimer);
+  async writeMarker(name) {
     try {
-      await makeDirectory(session.authDir, { recursive: true });
-      const { state, saveCreds } = await useAuthState(session.authDir);
-      session.authState = state;
-      session.loggedOut = false;
+      await this.fsOps.mkdir(this.authDir, { recursive: true });
+      await this.fsOps.writeFile(this.authFile(name), new Date().toISOString(), "utf8");
+    } catch {
+      this.logger.warn("Could not persist WhatsApp session marker.", { marker: name });
+    }
+  }
 
-      let version;
-      try {
-        const latest = await fetchVersion();
-        if (Array.isArray(latest?.version)) version = latest.version;
-      } catch {
-        console.warn("Could not resolve latest WhatsApp Web version; using Baileys bundled version.");
+  async removeMarker(name) {
+    try {
+      await this.fsOps.rm(this.authFile(name), { force: true });
+    } catch {
+      this.logger.warn("Could not remove WhatsApp session marker.", { marker: name });
+    }
+  }
+
+  async hasCredentials() {
+    try {
+      await this.fsOps.stat(this.authFile("creds.json"));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async readRegisteredFlag() {
+    try {
+      const raw = await this.fsOps.readFile(this.authFile("creds.json"), "utf8");
+      return parseCredsRegistered(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async inspect() {
+    const [hasCredentials, disabled, loggedOut, identityRejected] = await Promise.all([
+      this.hasCredentials(),
+      this.readMarker(SESSION_MARKERS.disabled),
+      this.readMarker(SESSION_MARKERS.loggedOut),
+      this.readMarker(SESSION_MARKERS.identityRejected),
+    ]);
+    const registered = hasCredentials ? await this.readRegisteredFlag() : false;
+    return { hasCredentials, registered, disabled, loggedOut, identityRejected };
+  }
+
+  clearPairingCode() {
+    this.codeState = null;
+    clearTimeout(this.codeTimer);
+    this.codeTimer = null;
+  }
+
+  clearReconnectTimer() {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  async clearAuthDirectory() {
+    await this.fsOps.rm(this.authDir, { recursive: true, force: true });
+    await this.fsOps.mkdir(this.authDir, { recursive: true });
+  }
+
+  async setStatus(status) {
+    if (!this.supabase?.setStatus) return;
+    try {
+      await this.supabase.setStatus(this.connectionId, status);
+    } catch {
+      this.logger.error("Could not update WhatsApp connection status.", { status });
+    }
+  }
+
+  async waitForPairingSocket(timeoutMs = PAIRING_SOCKET_WAIT_MS) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (this.disabled || this.stopping) return null;
+      if (this.socket?.requestPairingCode && this.socketPairingReady) return this.socket;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return null;
+  }
+
+  /**
+   * Inicializa o socket uma única vez por conexão. Chamadas concorrentes
+   * (restauração + pareamento manual) compartilham a mesma promise, então
+   * nunca existem dois `connect()` simultâneos para o mesmo número.
+   */
+  async connect() {
+    if (this.stopping || this.disabled) return null;
+    if (this.connectPromise) return this.connectPromise;
+    this.connectPromise = this.startSocket().finally(() => {
+      this.connectPromise = null;
+    });
+    return this.connectPromise;
+  }
+
+  async startSocket() {
+    if (this.connecting || this.stopping) return null;
+    this.connecting = true;
+    try {
+      this.clearReconnectTimer();
+      const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
+      this.authState = state;
+      this.saveCreds = saveCreds;
+      this.registered = Boolean(state.creds?.registered);
+
+      if (this.socket) {
+        const previous = this.socket;
+        this.socket = null;
+        this.socketPairingReady = false;
+        try {
+          previous.end(new Error("Replacing stale WhatsApp socket"));
+        } catch {
+          // Socket already closed.
+        }
       }
 
-      const socket = makeSocket({
+      const version = await this.runtime.resolveVersion();
+      const socket = this.makeSocket({
         ...(version ? { version } : {}),
         auth: state,
-        logger,
-        browser: browsers.ubuntu("Desktop"),
+        logger: this.logger,
+        browser: Browsers.ubuntu("Desktop"),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
         syncFullHistory: true,
@@ -197,398 +243,999 @@ export function createMultiSessionRuntime({
         markOnlineOnConnect: false,
         emitOwnEvents: true,
       });
-      session.socket = socket;
-      session.pairingReady = false;
-      session.identityVerified = false;
-      session.status = state.creds.registered ? "disconnected" : "pending";
-      session.connecting = false;
 
-      socket.ev.on("creds.update", async () => {
-        try { await saveCreds(); } catch {
-          console.error("WhatsApp credentials could not be persisted.", { connectionId: session.id });
-        }
+      this.socket = socket;
+      this.socketPairingReady = false;
+      this.attach(socket, state, saveCreds);
+      this.logger.info("WhatsApp socket started.", { connectionId: this.connectionId, legacy: this.legacy });
+      return socket;
+    } catch (error) {
+      this.logger.error("WhatsApp socket start failed.", { connectionId: this.connectionId });
+      throw error;
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  attach(socket, state, saveCreds) {
+    socket.ev.on("creds.update", async () => {
+      this.registered = Boolean(state.creds.registered);
+      try {
+        await saveCreds();
+      } catch {
+        this.logger.error("WhatsApp credential persistence failed.");
+      }
+    });
+
+    socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect }) => {
+      // Ignore events from sockets that were already replaced or closed by
+      // this session. This is what prevents an old secondary socket from
+      // changing the status of the active session.
+      if (socket !== this.socket) return;
+
+      if (connection === "connecting" || qr) this.socketPairingReady = true;
+
+      if (connection === "open") {
+        await this.handleOpen(socket);
+        return;
+      }
+
+      if (connection === "close") {
+        await this.handleClose(socket, state, lastDisconnect);
+      }
+    });
+
+    socket.ev.on("messaging-history.set", async ({ messages, syncType, isLatest, progress }) => {
+      const count = Array.isArray(messages) ? messages.length : 0;
+      this.historyMessages += count;
+      this.runtime.metrics.historyBatches += 1;
+      this.runtime.metrics.historyMessagesReceived += count;
+      this.logger.info("WhatsApp history sync received.", {
+        connectionId: this.connectionId,
+        messages: count,
+        syncType: syncType ?? null,
+        isLatest: isLatest ?? null,
+        progress: progress ?? null,
       });
+      await this.runtime.ingest(this, messages, "history");
+    });
 
-      socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect }) => {
-        if (socket !== session.socket) return;
-        if (connection === "connecting" || qr) session.pairingReady = true;
+    socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      const batch = Array.isArray(messages) ? messages : [];
+      const fromMeCount = batch.filter((message) => message?.key?.fromMe === true).length;
+      this.runtime.metrics.liveBatches += 1;
+      this.runtime.metrics.liveMessagesReceived += batch.length;
+      if (type === "notify") this.runtime.metrics.liveNotifyBatches += 1;
+      if (type === "append") this.runtime.metrics.liveAppendBatches += 1;
+      this.runtime.metrics.liveFromMeMessages += fromMeCount;
+      this.runtime.metrics.liveInboundMessages += batch.length - fromMeCount;
+      if (requestId) this.runtime.metrics.liveRequestIdBatches += 1;
+      this.runtime.metrics.lastUpsertAt = new Date().toISOString();
+      this.runtime.metrics.lastUpsertType = type ?? null;
+      this.runtime.metrics.lastUpsertCount = batch.length;
+      this.runtime.metrics.lastUpsertFromMeCount = fromMeCount;
+      this.runtime.metrics.lastUpsertRequestId = Boolean(requestId);
+      this.liveMessages += batch.length;
+      // Placeholders sem conteúdo não viram mensagens: extractPayload falha e
+      // o normalizador descarta. Mantém a mesma proteção do runtime legado.
+      if (!["notify", "append"].includes(type) && !requestId) return;
+      if (requestId) {
+        // Upserts com requestId são resends solicitados pelo aparelho. Os
+        // placeholders devem ser ignorados, mas mensagens reais enviadas por
+        // esta conta (fromMe) precisam chegar ao banco — inclusive mensagens
+        // enviadas de outro dispositivo vinculado. A RPC de ingestão é
+        // idempotente pela chave (conversation_id, external_message_id), então
+        // a duplicidade com o caminho de confirmação de envio é inofensiva.
+        const ownMessages = batch.filter((message) => message?.key?.fromMe === true);
+        this.runtime.metrics.liveRequestIdFromMeMessages += ownMessages.length;
+        if (ownMessages.length) {
+          await this.runtime.ingest(this, ownMessages, "live");
+        }
+        return;
+      }
+      await this.runtime.ingest(this, batch, "live");
+    });
+  }
 
-        if (connection === "open") {
+  async handleOpen(socket) {
+    clearTimeout(this.codeTimer);
+    try {
+      const configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
+      const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
+      const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
+      if (!decision.verified) {
+        this.identityRejected = decision.reason === "identity_mismatch";
+        if (this.identityRejected) {
+          this.logger.error("WhatsApp session rejected: account does not match configured connection.", {
+            connectionId: this.connectionId,
+          });
+          // Persistir a rejeição evita reiniciar o socket a cada boot com as
+          // mesmas credenciais divergentes (sem apagar nada). A conexão
+          // legada fica de fora: o número principal nunca deve deixar de ser
+          // restaurado por um cadastro divergente.
+          if (!this.legacy) {
+            await this.writeMarker(SESSION_MARKERS.identityRejected);
+          }
+          await this.setStatus("error");
+        } else {
+          this.logger.error("WhatsApp identity unavailable; connection will retry.", {
+            connectionId: this.connectionId,
+          });
+        }
+        try {
+          socket.end(new Error("WhatsApp identity verification failed"));
+        } catch {
+          // Already closed.
+        }
+        return;
+      }
+      if (identityIsVerified(decision)) {
+        this.identityRejected = false;
+        await this.removeMarker(SESSION_MARKERS.identityRejected);
+      }
+      this.loggedOut = false;
+      this.reconnectAttempts = 0;
+      this.lastConnectedAt = new Date().toISOString();
+      this.runtime.metrics.lastConnectedAt = this.lastConnectedAt;
+      await this.removeMarker(SESSION_MARKERS.loggedOut);
+      this.logger.info("WhatsApp session connected and identity verified.", {
+        connectionId: this.connectionId,
+      });
+      await this.setStatus("connected");
+    } catch {
+      this.logger.error("Could not verify WhatsApp connection identity.", {
+        connectionId: this.connectionId,
+      });
+      try {
+        socket.end(new Error("WhatsApp identity verification failed"));
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  async handleClose(socket, state, lastDisconnect) {
+    if (socket !== this.socket) return;
+    clearTimeout(this.codeTimer);
+    this.socket = null;
+    this.socketPairingReady = false;
+    this.registered = Boolean(state.creds.registered);
+
+    const statusCode = lastDisconnect?.error?.output?.statusCode;
+    this.lastCloseCode = Number.isInteger(statusCode) ? statusCode : null;
+    const loggedOut = statusCode === DisconnectReason.loggedOut;
+    this.clearPairingCode();
+    this.logger.error("WhatsApp connection closed.", {
+      connectionId: this.connectionId,
+      statusCode: this.lastCloseCode,
+    });
+
+    if (this.disabled) {
+      // Explicit disconnect: never reconnect and never rewrite the status
+      // chosen by the operator.
+      return;
+    }
+
+    if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode })) {
+      this.logger.warn("Unregistered WhatsApp pairing state expired or rejected; resetting auth data.", {
+        connectionId: this.connectionId,
+        statusCode,
+      });
+      await this.resetUnregisteredAuthAndReconnect();
+      return;
+    }
+
+    if (loggedOut) {
+      this.loggedOut = true;
+      // Credentials are preserved on purpose. The marker keeps the service
+      // from resurrecting an invalidated session on the next boot.
+      await this.writeMarker(SESSION_MARKERS.loggedOut);
+    }
+
+    const outcome = resolveCloseOutcome({
+      statusCode: this.lastCloseCode,
+      registered: state.creds.registered,
+      loggedOut,
+      identityRejected: this.identityRejected,
+      attempts: this.reconnectAttempts,
+      stopping: this.stopping,
+      maxAttempts: MAX_RECONNECT_ATTEMPTS,
+    });
+
+    await this.setStatus(outcome.status);
+
+    if (outcome.reconnect && shouldReconnect({
+      loggedOut,
+      identityRejected: this.identityRejected,
+      stopping: this.stopping,
+      attempts: this.reconnectAttempts,
+    })) {
+      this.scheduleReconnect();
+    } else if (!this.stopping) {
+      this.logger.error("WhatsApp reconnect limit reached; manual reconnect required.", {
+        connectionId: this.connectionId,
+      });
+      await this.setStatus("error");
+    }
+  }
+
+  scheduleReconnect() {
+    if (this.disabled || this.stopping) return;
+    if (!shouldReconnect({
+      loggedOut: this.loggedOut,
+      identityRejected: this.identityRejected,
+      stopping: this.stopping,
+      attempts: this.reconnectAttempts,
+    })) {
+      return;
+    }
+    this.reconnectAttempts += 1;
+    this.runtime.metrics.reconnects += 1;
+    const delay = reconnectDelayMs(this.reconnectAttempts);
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      void this.connect().catch(async () => {
+        this.logger.error("WhatsApp reconnect attempt failed.", { connectionId: this.connectionId });
+        await this.setStatus("error");
+        this.scheduleReconnect();
+      });
+    }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  async resetUnregisteredAuthAndReconnect() {
+    if (this.authResetInProgress || this.stopping || this.disabled) return false;
+    if (this.registered || this.authState?.creds?.registered === true) return false;
+    this.authResetInProgress = true;
+    const previousSocket = this.socket;
+    this.socket = null;
+    this.socketPairingReady = false;
+    this.authState = null;
+    this.registered = false;
+    this.clearPairingCode();
+    this.reconnectAttempts = 0;
+    try {
+      try {
+        previousSocket?.end(new Error("Resetting incomplete WhatsApp pairing state"));
+      } catch {
+        // Already closed.
+      }
+      await this.clearAuthDirectory();
+      await this.setStatus("pending");
+    } catch {
+      this.logger.error("Could not reset incomplete WhatsApp authentication state.");
+      return false;
+    } finally {
+      this.authResetInProgress = false;
+    }
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      void this.connect().catch(() => {
+        this.logger.error("Clean WhatsApp reconnect failed.", { connectionId: this.connectionId });
+        this.scheduleReconnect();
+      });
+    }, 250);
+    this.reconnectTimer.unref?.();
+    return true;
+  }
+
+  async requestPairing(phone) {
+    if (!phone) {
+      throw new PairingError("invalid_phone", "Informe um telefone válido com DDD e código do país.", 400);
+    }
+    if (this.stopping) {
+      throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
+    }
+    if (this.disabled) {
+      throw new PairingError(
+        "connection_disabled",
+        "Esta conexão está desconectada. Use reconectar antes de gerar um novo código.",
+        409,
+      );
+    }
+    if (this.pairingInFlight.has(phone)) return this.pairingInFlight.get(phone);
+    const promise = this.performPairing(phone).finally(() => {
+      this.pairingInFlight.delete(phone);
+    });
+    this.pairingInFlight.set(phone, promise);
+    return promise;
+  }
+
+  async performPairing(phone) {
+    if (this.registered || this.authState?.creds?.registered === true) {
+      throw new PairingError(
+        "session_already_registered",
+        "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
+        409,
+      );
+    }
+
+    let configuredPhone;
+    try {
+      configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
+    } catch (error) {
+      if (error instanceof PairingError) throw error;
+      throw new PairingError(
+        "identity_lookup_failed",
+        "Não foi possível confirmar o número cadastrado para esta conexão.",
+        503,
+      );
+    }
+    // Um pareamento explícito supersede marcadores antigos de desconexão /
+    // logout / identidade divergente. Sem isso, uma conexão desconectada e
+    // depois pareada não voltaria sozinha no próximo boot.
+    await this.removeMarker(SESSION_MARKERS.disabled);
+    await this.removeMarker(SESSION_MARKERS.loggedOut);
+    await this.removeMarker(SESSION_MARKERS.identityRejected);
+
+    if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
+      throw new PairingError(
+        "phone_mismatch",
+        "O telefone informado não corresponde ao número cadastrado para esta conexão. Atualize o cadastro ou use a conexão correta.",
+        400,
+      );
+    }
+
+    const reusable = pairingCodeReusable({
+      state: this.codeState,
+      phone,
+      now: Date.now(),
+      cooldownMs: PAIRING_CODE_COOLDOWN_MS,
+    });
+    if (reusable) return { ...reusable, connectionId: this.connectionId, reused: true };
+
+    if (!this.socket || !this.socketPairingReady) {
+      await this.connect();
+    }
+
+    // O socket pode ter carregado credenciais registradas ao conectar (ex.:
+    // sessão restaurada em paralelo). Nunca pedir um código que invalidaria
+    // uma sessão já pareada.
+    if (this.registered || this.authState?.creds?.registered === true) {
+      throw new PairingError(
+        "session_already_registered",
+        "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
+        409,
+      );
+    }
+
+    let socket = this.socket?.requestPairingCode && this.socketPairingReady
+      ? this.socket
+      : await this.waitForPairingSocket(PAIRING_SOCKET_WAIT_MS);
+
+    if (this.authState?.creds?.registered !== true && this.authState?.creds?.me) {
+      const reset = await this.resetUnregisteredAuthAndReconnect();
+      if (!reset) {
+        throw new PairingError(
+          "partial_reset_failed",
+          "Não foi possível limpar a tentativa de pareamento anterior. Use redefinir sessão para recuperação manual.",
+          503,
+        );
+      }
+      socket = await this.waitForPairingSocket(PAIRING_SOCKET_WAIT_MS);
+      if (!socket) {
+        throw new PairingError(
+          "socket_not_ready",
+          "A conexão limpa ainda está iniciando. Tente novamente em alguns segundos.",
+          503,
+        );
+      }
+    }
+
+    if (!socket) {
+      throw new PairingError(
+        "socket_not_ready",
+        "O serviço WhatsApp ainda está conectando. Aguarde alguns segundos e tente novamente.",
+        503,
+      );
+    }
+
+    let code;
+    try {
+      code = await promiseWithTimeout(socket.requestPairingCode(phone), PAIRING_REQUEST_TIMEOUT_MS);
+    } catch {
+      throw new PairingError(
+        "pairing_request_failed",
+        "Não foi possível gerar o código de pareamento agora. Tente novamente.",
+        502,
+      );
+    }
+    if (typeof code !== "string" || code.trim() === "") {
+      throw new PairingError(
+        "pairing_code_missing",
+        "O WhatsApp não devolveu um código de pareamento.",
+        502,
+      );
+    }
+
+    const generatedAt = Date.now();
+    const expiresAt = generatedAt + PAIRING_CODE_TTL_MS;
+    this.codeState = { phone, code, generatedAt, expiresAt };
+    this.codeTimer = setTimeout(() => {
+      this.codeState = null;
+    }, PAIRING_CODE_TTL_MS);
+    // Timers de estado não devem impedir o encerramento do processo.
+    this.codeTimer.unref?.();
+    this.runtime.metrics.pairingCodes += 1;
+    return {
+      code,
+      expiresInSeconds: Math.ceil(PAIRING_CODE_TTL_MS / 1000),
+      connectionId: this.connectionId,
+      reused: false,
+    };
+  }
+
+  async disconnect() {
+    this.disabled = true;
+    this.loggedOut = false;
+    this.identityRejected = false;
+    this.reconnectAttempts = 0;
+    clearTimeout(this.codeTimer);
+    this.clearPairingCode();
+    this.clearReconnectTimer();
+
+    const socket = this.socket;
+    this.socket = null;
+    this.socketPairingReady = false;
+    try {
+      socket?.end(new Error("WhatsApp connection disconnected by operator"));
+    } catch {
+      // Already closed.
+    }
+
+    // Never remove credentials here: disconnect is not delete.
+    await this.writeMarker(SESSION_MARKERS.disabled);
+    await this.setStatus("disconnected");
+
+    return {
+      connectionId: this.connectionId,
+      status: "disconnected",
+      credentialsPreserved: await this.hasCredentials(),
+    };
+  }
+
+  async reconnect() {
+    if (this.stopping) {
+      throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
+    }
+    this.disabled = false;
+    this.loggedOut = false;
+    this.identityRejected = false;
+    this.reconnectAttempts = 0;
+    this.lastCloseCode = null;
+    await this.removeMarker(SESSION_MARKERS.disabled);
+    await this.removeMarker(SESSION_MARKERS.loggedOut);
+    await this.removeMarker(SESSION_MARKERS.identityRejected);
+    if (this.socket) {
+      const previous = this.socket;
+      this.socket = null;
+      try {
+        previous.end(new Error("WhatsApp reconnect requested"));
+      } catch {
+        // Already closed.
+      }
+    }
+    await this.setStatus("pending");
+    const socket = await this.connect();
+    return {
+      connectionId: this.connectionId,
+      accepted: true,
+      connected: Boolean(socket?.user),
+      registered: this.registered,
+    };
+  }
+
+  async reset({ confirm = false } = {}) {
+    if (this.connecting || this.authResetInProgress) {
+      throw new PairingError(
+        "service_busy",
+        "O serviço está iniciando ou reiniciando. Tente novamente em alguns segundos.",
+        409,
+      );
+    }
+    const registered = Boolean(this.authState?.creds?.registered || this.registered);
+    const connected = Boolean(this.socket?.user);
+    if (requiresResetConfirmation({ registered, connected, confirm })) {
+      throw new PairingError(
+        "reset_confirmation_required",
+        "A sessão WhatsApp está registrada e conectada. Envie confirm:true para autorizar o reset.",
+        409,
+      );
+    }
+
+    const previous = this.socket;
+    this.socket = null;
+    this.socketPairingReady = false;
+    this.authState = null;
+    this.registered = false;
+    this.identityRejected = false;
+    this.loggedOut = false;
+    this.disabled = false;
+    this.reconnectAttempts = 0;
+    this.lastCloseCode = null;
+    this.clearPairingCode();
+    this.clearReconnectTimer();
+    try {
+      try {
+        previous?.end(new Error("Manual WhatsApp authentication reset"));
+      } catch {
+        // Already closed.
+      }
+      await this.clearAuthDirectory();
+      await this.removeMarker(SESSION_MARKERS.loggedOut);
+      await this.removeMarker(SESSION_MARKERS.disabled);
+      await this.removeMarker(SESSION_MARKERS.identityRejected);
+      await this.setStatus("pending");
+    } catch {
+      this.logger.error("Manual WhatsApp authentication reset failed.", {
+        connectionId: this.connectionId,
+      });
+      throw new PairingError("auth_reset_failed", "Não foi possível reiniciar o estado de autenticação.", 500);
+    }
+    void this.connect().catch(() => {
+      this.logger.error("WhatsApp reconnect after manual reset failed.", {
+        connectionId: this.connectionId,
+      });
+      this.scheduleReconnect();
+    });
+    return { connectionId: this.connectionId, accepted: true };
+  }
+
+  /**
+   * Envia texto pela SESSÃO desta conexão e persiste a mensagem outbound antes
+   * de confirmar o aceite. Nunca usa o socket de outra conta: o chamador só
+   * chega aqui depois que o runtime resolveu a sessão pelo connectionId.
+   * A persistência é idempotente: o listener messages.upsert também recebe o
+   * evento com requestId e a RPC deduplica por (conversation_id,
+   * external_message_id).
+   */
+  async sendText(phone, text) {
+    if (this.stopping) {
+      throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
+    }
+    if (this.disabled) {
+      throw new PairingError(
+        "connection_disabled",
+        "Esta conexão está desconectada. Reconecte antes de enviar mensagens.",
+        409,
+      );
+    }
+    if (!this.socket?.user) {
+      throw new PairingError(
+        "session_not_connected",
+        "A conta WhatsApp selecionada não está conectada e verificada.",
+        409,
+      );
+    }
+
+    let result;
+    try {
+      result = await promiseWithTimeout(
+        this.socket.sendMessage(`${phone}@s.whatsapp.net`, { text }),
+        30_000,
+      );
+    } catch {
+      this.logger.warn("WhatsApp outbound message request failed or timed out.", {
+        connectionId: this.connectionId,
+      });
+      throw new PairingError(
+        "send_failed",
+        "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
+    if (!messageId) {
+      throw new PairingError(
+        "send_message_id_missing",
+        "O WhatsApp não confirmou o identificador da mensagem enviada.",
+        502,
+      );
+    }
+
+    const event = normalizeBaileysMessage(result);
+    if (!event) {
+      throw new PairingError(
+        "send_persist_unverified",
+        "A mensagem pode ter sido enviada, mas não foi possível confirmar sua persistência. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    try {
+      // Persistência síncrona antes do aceite. O listener messages.upsert
+      // também pode ingerir este evento; a RPC deduplica IDs estáveis.
+      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
+      this.runtime.metrics.outboundSent += 1;
+    } catch {
+      this.runtime.metrics.outboundPersistFailures += 1;
+      this.logger.warn("Outbound WhatsApp message persistence failed.", {
+        connectionId: this.connectionId,
+      });
+      throw new PairingError(
+        "send_persist_failed",
+        "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    return { messageId, conversationPhone: event.customer_phone };
+  }
+
+  status() {
+    return {
+      connectionId: this.connectionId,
+      legacy: this.legacy,
+      connected: Boolean(this.socket?.user),
+      registered: Boolean(this.authState?.creds?.registered || this.registered),
+      ready: Boolean(this.socket && !this.registered),
+      lastCloseCode: this.lastCloseCode,
+      reconnectAttempts: this.reconnectAttempts,
+      pairingPending: Boolean(this.codeState && this.codeState.expiresAt > Date.now()),
+      explicitlyDisconnected: this.disabled,
+      loggedOut: this.loggedOut,
+      identityRejected: this.identityRejected,
+      lastConnectedAt: this.lastConnectedAt,
+      historyMessages: this.historyMessages,
+      liveMessages: this.liveMessages,
+    };
+  }
+
+  async shutdown() {
+    this.stopping = true;
+    this.clearReconnectTimer();
+    clearTimeout(this.codeTimer);
+    this.clearPairingCode();
+    try {
+      this.socket?.end(undefined);
+    } catch {
+      // Already closed.
+    }
+    this.socket = null;
+  }
+}
+
+/**
+ * Orquestra N sessões isoladas. Mantém as rotas legadas funcionando para a
+ * conexão configurada por `WHATSAPP_CONNECTION_ID`, cujo diretório de
+ * autenticação continua sendo a raiz do volume (preserva o número principal).
+ */
+export class MultiSessionRuntime {
+  constructor({
+    config,
+    supabase,
+    logger = naiveLogger(),
+    makeSocket = makeWASocket,
+    fsOps = defaultFsOps,
+    resolveVersion = null,
+  }) {
+    this.config = config;
+    this.supabase = supabase;
+    this.logger = logger;
+    this.makeSocket = makeSocket;
+    this.fsOps = fsOps;
+    this.resolveVersionImpl = resolveVersion;
+    this.sessions = new Map();
+    this.stopping = false;
+    this.versionPromise = null;
+    this.metrics = {
+      reconnects: 0,
+      ingestionSucceeded: 0,
+      ingestionFailed: 0,
+      ingestionSkipped: 0,
+      historyBatches: 0,
+      historyMessagesReceived: 0,
+      liveBatches: 0,
+      liveMessagesReceived: 0,
+      liveNotifyBatches: 0,
+      liveAppendBatches: 0,
+      liveFromMeMessages: 0,
+      liveInboundMessages: 0,
+      liveRequestIdBatches: 0,
+      liveRequestIdFromMeMessages: 0,
+      outboundSent: 0,
+      outboundPersistFailures: 0,
+      lastUpsertAt: null,
+      lastUpsertType: null,
+      lastUpsertCount: 0,
+      lastUpsertFromMeCount: 0,
+      lastUpsertRequestId: false,
+      lastIngestionAt: null,
+      lastConnectedAt: null,
+      pairingCodes: 0,
+      restoreSkipped: 0,
+    };
+  }
+
+  async resolveVersion() {
+    if (this.resolveVersionImpl) return this.resolveVersionImpl();
+    if (!this.versionPromise) {
+      this.versionPromise = (async () => {
+        try {
+          const latest = await fetchLatestBaileysVersion();
+          if (Array.isArray(latest?.version)) return latest.version;
+          this.logger.warn("Could not resolve latest WhatsApp Web version; using bundled version.");
+        } catch {
+          this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled version.");
+        }
+        return null;
+      })();
+    }
+    return this.versionPromise;
+  }
+
+  /** Uma conexão só pode ser gerenciada por um deployment (evita split-brain). */
+  isManaged(connectionId) {
+    if (!isConnectionId(connectionId)) return false;
+    const allowlist = this.config.managedConnectionIds ?? [];
+    if (allowlist.length === 0) return true;
+    return allowlist.includes(connectionId) || connectionId === this.config.connectionId;
+  }
+
+  authDirFor(connectionId) {
+    return resolveAuthDir(
+      this.config.authDir,
+      connectionId,
+      this.config.connectionId ?? null,
+      { probe: this.fsOps.existsSync },
+    );
+  }
+
+  /**
+   * Valida e entrega a solicitação de envio para a SESSÃO correta.
+   *
+   * `getSession` já impede IDs inválidos, conexões fora do escopo do
+   * deployment e cria a sessão isolada quando necessário — nunca uma sessão
+   * emprestada de outra conexão. A validação do telefone/texto acontece aqui
+   * para que tanto `/send` quanto `/connections/<id>/send` compartilhem o
+   * mesmo contrato.
+   */
+  async send(connectionId, phone, text) {
+    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+    const message = typeof text === "string" ? text.replace(/\u0000/g, "").trim() : "";
+    if (
+      !isConnectionId(connectionId) ||
+      !/^[1-9]\d{9,14}$/.test(normalizedPhone) ||
+      !message ||
+      message.length > 4096
+    ) {
+      throw new PairingError(
+        "invalid_send_request",
+        "Informe uma conexão, destinatário e mensagem válidos.",
+        400,
+      );
+    }
+    const session = this.getSession(connectionId);
+    const outcome = await session.sendText(normalizedPhone, message);
+    return { connectionId: session.connectionId, ...outcome };
+  }
+
+  getSession(connectionId) {
+    if (!isConnectionId(connectionId)) {
+      throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
+    }
+    if (!this.config.multiSession && connectionId !== this.config.connectionId) {
+      throw new PairingError(
+        "connection_not_managed",
+        "Este serviço está configurado para uma única conexão. Ative WHATSAPP_MULTI_SESSION para gerenciar várias.",
+        409,
+      );
+    }
+    if (!this.isManaged(connectionId)) {
+      throw new PairingError(
+        "connection_not_managed",
+        "Esta conexão não é gerenciada por este deployment. Ajuste WHATSAPP_MANAGED_CONNECTION_IDS no serviço correto.",
+        409,
+      );
+    }
+    let session = this.sessions.get(connectionId);
+    if (!session) {
+      session = new WhatsAppSession({
+        connectionId,
+        authDir: this.authDirFor(connectionId),
+        legacy: connectionId === this.config.connectionId,
+        runtime: this,
+        logger: this.logger.child?.({ connectionId }) ?? this.logger,
+        supabase: this.supabase,
+        fsOps: this.fsOps,
+        makeSocket: this.makeSocket,
+      });
+      this.sessions.set(connectionId, session);
+    }
+    return session;
+  }
+
+  legacyConnectionId() {
+    return this.config.connectionId ?? null;
+  }
+
+  /**
+   * Decide quais sessões voltam sozinhas no boot. Sessão desconectada
+   * explicitamente, inválida (logout) ou sem credenciais nunca é restaurada.
+   */
+  async restoreTargets() {
+    let rows = [];
+    if (this.supabase?.listConnections) {
+      try {
+        const result = await this.supabase.listConnections();
+        if (Array.isArray(result)) rows = result;
+      } catch {
+        this.logger.error("Could not list WhatsApp connections for restore.");
+      }
+    }
+    const byId = new Map(rows.map((row) => [row.connection_id ?? row.id, row]));
+    const targets = new Map();
+    const legacy = this.config.connectionId;
+    if (isConnectionId(legacy)) targets.set(legacy, byId.get(legacy) ?? null);
+    if (this.config.multiSession) {
+      for (const row of rows) {
+        const id = row.connection_id ?? row.id;
+        if (isConnectionId(id) && this.isManaged(id)) targets.set(id, row);
+      }
+    }
+    return { targets, byId };
+  }
+
+  async init() {
+    const { targets } = await this.restoreTargets();
+    for (const [connectionId, row] of targets) {
+      const session = this.getSession(connectionId);
+      const inspection = await session.inspect();
+      const decision = decideRestore({
+        autoConnect: row?.auto_connect !== false,
+        hasCredentials: inspection.hasCredentials,
+        registered: inspection.registered,
+        disabled: inspection.disabled,
+        loggedOut: inspection.loggedOut,
+        identityRejected: inspection.identityRejected,
+        legacy: connectionId === this.config.connectionId,
+      });
+      if (!decision.restore) {
+        this.metrics.restoreSkipped += 1;
+        this.logger.info("WhatsApp session restore skipped.", {
+          connectionId,
+          reason: decision.reason,
+        });
+        continue;
+      }
+      this.logger.info("Restoring WhatsApp session.", { connectionId, reason: decision.reason });
+      void session.connect().catch(async () => {
+        this.logger.error("WhatsApp session restore failed.", { connectionId });
+        await session.setStatus("error");
+        session.scheduleReconnect();
+      });
+    }
+    return this.listStatus();
+  }
+
+  async getConfiguredPhone(connectionId) {
+    if (!this.supabase?.getConfiguredPhone) {
+      throw new PairingError("supabase_unavailable", "Serviço sem acesso ao Supabase.", 503);
+    }
+    return this.supabase.getConfiguredPhone(connectionId);
+  }
+
+  async ingest(session, messages, source) {
+    if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
+    const events = [];
+    const lidMapping = session.socket?.signalRepository?.lidMapping;
+    for (const message of messages) {
+      try {
+        let candidate = message;
+        const key = message?.key;
+        const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
+        const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+
+        // Baileys v7 may deliver a direct conversation using only its LID.
+        // Resolve it through the session's own mapping store instead of
+        // dropping a valid customer message because remoteJidAlt is absent.
+        if (remoteJid.endsWith("@lid") && !remoteJidAlt && lidMapping?.getPNForLID) {
           try {
-            const configuredPhone = await supabase.getConfiguredPhone(session.id);
-            const jids = [socket.user?.id, socket.user?.lid].filter(Boolean);
-            const decision = buildIdentityDecision({ jids, configuredPhone });
-            if (!identityIsVerified(decision)) {
-              session.identityRejected = decision.reason === "identity_mismatch";
-              console.error("WhatsApp session identity verification failed.", {
-                connectionId: session.id,
-                reason: decision.reason,
-              });
-              await persistStatus(session, "error");
-              socket.end(new Error("WhatsApp connection identity verification failed"));
-              return;
+            const phoneJid = await lidMapping.getPNForLID(remoteJid);
+            if (typeof phoneJid === "string" && phoneJid.endsWith("@s.whatsapp.net")) {
+              candidate = { ...message, key: { ...key, remoteJidAlt: phoneJid } };
             }
-            session.identityRejected = false;
-            session.identityVerified = true;
-            session.loggedOut = false;
-            session.reconnectAttempts = 0;
-            await persistStatus(session, "connected");
-            console.log("WhatsApp session connected and identity verified.", {
-              connectionId: session.id,
-            });
           } catch {
-            console.error("Could not verify WhatsApp connection identity.", {
-              connectionId: session.id,
-            });
-            socket.end(new Error("WhatsApp identity verification failed"));
+            this.logger.warn("Inbound LID-to-phone lookup failed.");
           }
         }
 
-        if (connection === "close") {
-          if (socket !== session.socket) return;
-          session.socket = null;
-          session.pairingReady = false;
-          session.pairingCode = null;
-          const status = lastDisconnect?.error?.output?.statusCode;
-          const loggedOut = status === disconnectReason.loggedOut;
-          session.loggedOut = loggedOut;
-          session.identityVerified = false;
-          await persistStatus(session, resolveCloseStatus({
-            loggedOut,
-            identityRejected: session.identityRejected,
-          }));
-          if (!loggedOut && !session.identityRejected) scheduleReconnect(session);
-        }
-      });
-
-      socket.ev.on("messaging-history.set", async ({ messages }) => {
-        await ingestMessages(session, messages, "history");
-      });
-      socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
-        const batch = Array.isArray(messages) ? messages : [];
-        if (requestId) {
-          // Phone-requested resends are placeholders, but a real message sent
-          // by this account must still reach the database. The SQL ingestion
-          // RPC deduplicates stable Baileys message IDs.
-          const ownMessages = batch.filter(message => message?.key?.fromMe === true);
-          if (ownMessages.length) await ingestMessages(session, ownMessages, "live-outbound");
-          return;
-        }
-        if (!["notify", "append"].includes(type)) return;
-        await ingestMessages(session, batch, "live");
-      });
-    } catch (error) {
-      session.connecting = false;
-      await persistStatus(session, "error");
-      console.error("WhatsApp connection initialization failed.", {
-        connectionId: session.id,
-        error: error instanceof Error ? error.message : "unknown",
-      });
-      throw error;
-    }
-  }
-
-  async function requestPairingCode(body) {
-    const connectionId = body.connectionId;
-    const phone = normalizePairingPhone(body.phone);
-    if (!isSafeConnectionId(connectionId) || !/^\d{10,15}$/.test(phone)) {
-      return { status: 400, body: { error: "Informe uma conexão e um telefone válidos." } };
-    }
-
-    const connections = await supabase.listConnections();
-    const connection = Array.isArray(connections)
-      ? connections.find(item => item.id === connectionId)
-      : null;
-    if (!connection) {
-      return { status: 404, body: { error: "Conexão WhatsApp não encontrada no cadastro." } };
-    }
-    const configuredPhone = connection.phone_number;
-    if (!ownerIdentityMatchesPhone([phone + "@s.whatsapp.net"], configuredPhone)) {
-      return { status: 400, body: { error: "O telefone não corresponde ao cadastro desta conexão." } };
-    }
-
-    let session = getSession(connectionId);
-    if (!session) {
-      session = {
-        id: connectionId,
-        phoneNumber: configuredPhone,
-        accountType: connection.account_type,
-        authDir: authDirectory(connectionId),
-        socket: null,
-        authState: null,
-        connecting: false,
-        pairingReady: false,
-        pairingCode: null,
-        identityVerified: false,
-        identityRejected: false,
-        loggedOut: false,
-        status: "pending",
-        reconnectAttempts: 0,
-        reconnectTimer: null,
-        metrics: { ingestionSucceeded: 0, ingestionFailed: 0 },
-      };
-      sessions.set(connectionId, session);
-      void connectSession(session).catch(() => scheduleReconnect(session));
-    }
-    if (session.authState?.creds?.registered) {
-      return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
-    }
-
-    const now = Date.now();
-    if (session.pairingCode?.phone === phone &&
-        session.pairingCode.expiresAt > now &&
-        now - session.pairingCode.generatedAt < PAIRING_CODE_COOLDOWN_MS) {
-      return {
-        status: 200,
-        body: {
-          code: session.pairingCode.code,
-          expiresInSeconds: Math.max(1, Math.ceil((session.pairingCode.expiresAt - now) / 1000)),
-        },
-      };
-    }
-    if (session.pairingInFlight) {
-      return { status: 409, body: { error: "Já existe uma solicitação de pareamento em andamento para este telefone." } };
-    }
-
-    session.pairingInFlight = true;
-    try {
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline && !(session.socket?.requestPairingCode && session.pairingReady)) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      if (!(session.socket?.requestPairingCode && session.pairingReady)) {
-        return { status: 503, body: { error: "A conexão WhatsApp ainda está inicializando. Tente novamente em alguns segundos." } };
-      }
-      if (session.authState?.creds?.registered) {
-        return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
-      }
-
-      const code = await promiseWithTimeout(session.socket.requestPairingCode(phone), 15_000);
-      const generatedAt = Date.now();
-      session.pairingCode = {
-        phone,
-        code,
-        generatedAt,
-        expiresAt: generatedAt + PAIRING_CODE_TTL_MS,
-      };
-      return { status: 200, body: { code, expiresInSeconds: 60 } };
-    } catch {
-      console.warn("WhatsApp pairing code generation failed.", { connectionId });
-      return { status: 502, body: { error: "Não foi possível gerar o código de pareamento agora." } };
-    } finally {
-      session.pairingInFlight = false;
-    }
-  }
-
-  async function sendText(body) {
-    const connectionId = body?.connectionId;
-    const phone = normalizePairingPhone(body?.phone);
-    const text = typeof body?.text === "string" ? body.text.replace(/\u0000/g, "").trim() : "";
-    if (!isSafeConnectionId(connectionId) || !/^\d{10,15}$/.test(phone) || !text || text.length > 4096) {
-      return { status: 400, body: { error: "Informe uma conexão, destinatário e mensagem válidos." } };
-    }
-
-    const session = getSession(connectionId);
-    if (!session || !session.socket?.user || !session.identityVerified) {
-      return { status: 409, body: { error: "A conta WhatsApp selecionada não está conectada e verificada." } };
-    }
-
-    try {
-      const result = await promiseWithTimeout(
-        session.socket.sendMessage(`${phone}@s.whatsapp.net`, { text }),
-        30_000,
-      );
-      const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
-      if (!messageId) {
-        return { status: 502, body: { error: "O WhatsApp não confirmou o identificador da mensagem enviada." } };
-      }
-      const normalized = normalizeBaileysMessage(result);
-      if (!normalized) {
-        return {
-          status: 502,
-          body: { error: "A mensagem pode ter sido enviada, mas não foi possível confirmar sua persistência. Confira a conversa antes de tentar novamente." },
-        };
-      }
-      try {
-        // Persist synchronously before reporting success. The messages.upsert
-        // listener may also ingest this event; the database unique key makes
-        // that duplicate delivery harmless.
-        await supabase.ingest(normalized, session.id);
+        const event = normalizeBaileysMessage(candidate);
+        if (event) events.push(event);
+        else this.metrics.ingestionSkipped += 1;
       } catch {
-        console.warn("Outbound WhatsApp message persistence failed.", { connectionId });
-        return {
-          status: 502,
-          body: { error: "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente." },
-        };
+        this.metrics.ingestionFailed += 1;
+        this.logger.warn(`Inbound ${source} message normalization failed.`);
       }
-      return { status: 200, body: { accepted: true, messageId } };
-    } catch {
-      console.warn("WhatsApp outbound message request failed or timed out.", { connectionId });
-      return {
-        status: 502,
-        body: { error: "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente." },
-      };
     }
-  }
 
-  async function handleRequest(request, response) {
-    const path = new URL(request.url || "/", "http://localhost").pathname;
-    if (request.method === "GET" && path === "/health") {
-      const list = [...sessions.values()];
-      return sendJson(response, 200, {
-        ok: true,
-        connectionCount: list.length,
-        connectedCount: list.filter(item => Boolean(item.socket?.user && item.identityVerified)).length,
+    const outcomes = await settleInBatches(
+      events,
+      (event) => this.supabase.ingest(session.connectionId, { ...event, source }),
+      5,
+    );
+    for (const outcome of outcomes) {
+      if (outcome.status === "fulfilled") this.metrics.ingestionSucceeded += 1;
+      else {
+        this.metrics.ingestionFailed += 1;
+        this.logger.warn(`Inbound ${source} message persistence failed.`);
+      }
+    }
+    if (messages.length) {
+      session.lastIngestionAt = new Date().toISOString();
+      this.metrics.lastIngestionAt = session.lastIngestionAt;
+    }
+    if (events.length) {
+      this.logger.info(`WhatsApp ${source} ingestion batch processed.`, {
+        connectionId: session.connectionId,
+        received: messages.length,
+        eligible: events.length,
+        succeeded: outcomes.filter((item) => item.status === "fulfilled").length,
+        failed: outcomes.filter((item) => item.status === "rejected").length,
       });
     }
-    if (!matchesBearerToken(request.headers.authorization, config.pairingToken)) {
-      return sendJson(response, 401, { error: "unauthorized" });
-    }
-
-    if (request.method === "GET" && path === "/status") {
-      const connectionId = new URL(request.url || "/", "http://localhost").searchParams.get("connectionId");
-      if (connectionId) {
-        const session = getSession(connectionId);
-        return session
-          ? sendJson(response, 200, publicStatus(session))
-          : sendJson(response, 404, { error: "connection_not_found" });
-      }
-      return sendJson(response, 200, [...sessions.values()].map(publicStatus));
-    }
-
-    let body;
-    if (["POST"].includes(request.method)) {
-      try { body = await readJson(request); } catch {
-        return sendJson(response, 400, { error: "Corpo da solicitação inválido." });
-      }
-    }
-
-    if (request.method === "POST" && path === "/pairing") {
-      const result = await requestPairingCode(body || {});
-      return sendJson(response, result.status, result.body);
-    }
-
-    if (request.method === "POST" && path === "/send") {
-      const result = await sendText(body || {});
-      return sendJson(response, result.status, result.body);
-    }
-
-    if (request.method === "POST" && path === "/reconnect") {
-      const session = getSession(body?.connectionId);
-      if (!session) return sendJson(response, 404, { error: "connection_not_found" });
-      if (session.socket || session.connecting) return sendJson(response, 409, { error: "connection_already_active" });
-      session.identityRejected = false;
-      session.loggedOut = false;
-      session.reconnectAttempts = 0;
-      void connectSession(session).catch(() => scheduleReconnect(session));
-      return sendJson(response, 202, { accepted: true });
-    }
-
-    if (request.method === "POST" && path === "/reset") {
-      const session = getSession(body?.connectionId);
-      if (!session) return sendJson(response, 404, { error: "connection_not_found" });
-      const registered = Boolean(session.authState?.creds?.registered);
-      if (registered && body?.confirm !== true) {
-        return sendJson(response, 409, { error: "A sessão está registrada. Confirme explicitamente o reset para apagar as credenciais deste telefone." });
-      }
-      try {
-        const oldSocket = session.socket;
-        session.socket = null;
-        clearTimeout(session.reconnectTimer);
-        try { oldSocket?.end(new Error("Confirmed WhatsApp session reset")); } catch {}
-        await removePath(session.authDir, { recursive: true, force: true });
-        await makeDirectory(session.authDir, { recursive: true });
-        session.authState = null;
-        session.pairingCode = null;
-        session.identityRejected = false;
-        session.loggedOut = false;
-        session.reconnectAttempts = 0;
-        void connectSession(session).catch(() => scheduleReconnect(session));
-        return sendJson(response, 202, { accepted: true });
-      } catch {
-        return sendJson(response, 500, { error: "Não foi possível reiniciar esta sessão." });
-      }
-    }
-
-    return sendJson(response, 404, { error: "not_found" });
   }
 
-  async function start() {
-    const connections = await supabase.listConnections();
-    if (!Array.isArray(connections)) throw new Error("Invalid WhatsApp connection inventory.");
-
-    for (const connection of connections) {
-      if (!isSafeConnectionId(connection.id)) continue;
-      const session = {
-        id: connection.id,
-        phoneNumber: connection.phone_number,
-        accountType: connection.account_type,
-        authDir: authDirectory(connection.id),
-        socket: null,
-        authState: null,
-        connecting: false,
-        pairingReady: false,
-        pairingCode: null,
-        identityVerified: false,
-        identityRejected: false,
-        loggedOut: false,
-        status: connection.connection_status || "pending",
-        reconnectAttempts: 0,
-        reconnectTimer: null,
-        metrics: { ingestionSucceeded: 0, ingestionFailed: 0 },
-      };
-      sessions.set(session.id, session);
-    }
-
-    if (!sessions.has(config.connectionId)) {
-      throw new Error("The configured legacy WhatsApp connection is missing from the database inventory.");
-    }
-
-    server = makeServer((request, response) => {
-      void handleRequest(request, response).catch(() => {
-        sendJson(response, 500, { error: "internal_error" });
-      });
-    });
-    server.requestTimeout = 20_000;
-    server.headersTimeout = 10_000;
-    server.keepAliveTimeout = 5_000;
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "0.0.0.0", resolve);
-    });
-    console.log("WhatsApp multi-session control API listening.", {
-      connectionCount: sessions.size,
-    });
-
-    for (const session of sessions.values()) {
-      try {
-        await connectSession(session);
-      } catch {
-        scheduleReconnect(session);
-      }
-    }
-    return server.address()?.port ?? port;
+  async requestPairing(connectionId, phone) {
+    return this.getSession(connectionId).requestPairing(phone);
   }
 
-  async function close() {
-    if (stopping) return;
-    stopping = true;
-    for (const session of sessions.values()) {
-      clearTimeout(session.reconnectTimer);
-      try { session.socket?.end(undefined); } catch {}
-      try { await supabase.setStatus("disconnected", session.id); } catch {}
-    }
-    if (server?.listening) {
-      await new Promise(resolve => server.close(resolve));
-    }
+  async status(connectionId) {
+    return this.getSession(connectionId).status();
   }
 
-  async function shutdown(signal) {
-    if (stopping) return;
-    console.log(`Received ${signal}; shutting down WhatsApp sessions.`);
-    await close();
-    process.exit(0);
+  async disconnect(connectionId) {
+    return this.getSession(connectionId).disconnect();
   }
 
-  return { start, shutdown, close };
+  async reconnect(connectionId) {
+    return this.getSession(connectionId).reconnect();
+  }
+
+  async reset(connectionId, confirm = false) {
+    return this.getSession(connectionId).reset({ confirm });
+  }
+
+  async listStatus() {
+    return [...this.sessions.values()].map((session) => session.status());
+  }
+
+  async shutdown() {
+    this.stopping = true;
+    await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
+  }
+
+  health() {
+    return {
+      ok: true,
+      multiSession: this.config.multiSession,
+      connections: this.sessions.size,
+      reconnects: this.metrics.reconnects,
+      ingestionSucceeded: this.metrics.ingestionSucceeded,
+      ingestionFailed: this.metrics.ingestionFailed,
+      ingestionSkipped: this.metrics.ingestionSkipped,
+      historyBatches: this.metrics.historyBatches,
+      historyMessagesReceived: this.metrics.historyMessagesReceived,
+      liveBatches: this.metrics.liveBatches,
+      liveMessagesReceived: this.metrics.liveMessagesReceived,
+      liveNotifyBatches: this.metrics.liveNotifyBatches,
+      liveAppendBatches: this.metrics.liveAppendBatches,
+      liveFromMeMessages: this.metrics.liveFromMeMessages,
+      liveInboundMessages: this.metrics.liveInboundMessages,
+      liveRequestIdBatches: this.metrics.liveRequestIdBatches,
+      liveRequestIdFromMeMessages: this.metrics.liveRequestIdFromMeMessages,
+      outboundSent: this.metrics.outboundSent,
+      outboundPersistFailures: this.metrics.outboundPersistFailures,
+      lastUpsertAt: this.metrics.lastUpsertAt,
+      lastUpsertType: this.metrics.lastUpsertType,
+      lastUpsertCount: this.metrics.lastUpsertCount,
+      lastUpsertFromMeCount: this.metrics.lastUpsertFromMeCount,
+      lastUpsertRequestId: this.metrics.lastUpsertRequestId,
+      lastIngestionAt: this.metrics.lastIngestionAt,
+      lastConnectedAt: this.metrics.lastConnectedAt,
+      pairingCodes: this.metrics.pairingCodes,
+      restoreSkipped: this.metrics.restoreSkipped,
+    };
+  }
 }

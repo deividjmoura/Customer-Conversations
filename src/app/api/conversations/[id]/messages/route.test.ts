@@ -1,19 +1,93 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 
-const { createClientMock, supabaseMock } = vi.hoisted(() => {
+const { getMessagesMock, createClientMock, supabaseMock } = vi.hoisted(() => {
   const supabase = {
     auth: { getUser: vi.fn() },
     from: vi.fn(),
     rpc: vi.fn(),
   };
-  return { createClientMock: vi.fn(), supabaseMock: supabase };
+  return {
+    getMessagesMock: vi.fn(),
+    createClientMock: vi.fn(),
+    supabaseMock: supabase,
+  };
 });
 
+vi.mock("@/lib/data/conversations", () => ({ getConversationMessages: getMessagesMock }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
 vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://customer-conversations.vercel.app" }));
 
-import { NextRequest } from "next/server";
-import { POST } from "./route";
+import { GET, POST } from "./route";
+
+const SITE = "https://customer-conversations.vercel.app";
+
+function call(query: string, id = "conversation-1") {
+  return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`), {
+    params: Promise.resolve({ id }),
+  });
+}
+
+describe("GET /api/conversations/[id]/messages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getMessagesMock.mockResolvedValue({
+      messages: [],
+      hasMore: false,
+      nextBefore: null,
+      nextBeforeId: null,
+      error: null,
+    });
+  });
+
+  it("repassa cursor e limite para a consulta paginada", async () => {
+    const before = "2026-01-02T10:00:00.000Z";
+    const beforeId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const response = await call(`?limit=25&before=${encodeURIComponent(before)}&beforeId=${beforeId}`);
+
+    expect(response.status).toBe(200);
+    expect(getMessagesMock).toHaveBeenCalledWith("conversation-1", {
+      limit: 25,
+      before,
+      beforeId,
+    });
+  });
+
+  it("rejeita limite e cursor inválidos", async () => {
+    expect((await call("?limit=0")).status).toBe(400);
+    expect((await call("?limit=abc")).status).toBe(400);
+    expect((await call("?before=ontem")).status).toBe(400);
+    expect(getMessagesMock).not.toHaveBeenCalled();
+  });
+
+  it("retorna 404 quando a conversa não existe", async () => {
+    getMessagesMock.mockResolvedValue({
+      messages: [],
+      hasMore: false,
+      nextBefore: null,
+      nextBeforeId: null,
+      error: "Conversa não encontrada.",
+    });
+    expect((await call("")).status).toBe(404);
+  });
+
+  it("devolve metadados de paginação", async () => {
+    getMessagesMock.mockResolvedValue({
+      messages: [{ id: "m1" }],
+      hasMore: true,
+      nextBefore: "2026-01-01T00:00:00.000Z",
+      nextBeforeId: "m1",
+      error: null,
+    });
+    const response = await call("");
+    expect(await response.json()).toEqual({
+      messages: [{ id: "m1" }],
+      hasMore: true,
+      nextBefore: "2026-01-01T00:00:00.000Z",
+      nextBeforeId: "m1",
+    });
+  });
+});
 
 describe("POST /api/conversations/[id]/messages", () => {
   beforeEach(() => {
@@ -64,7 +138,7 @@ describe("POST /api/conversations/[id]/messages", () => {
   });
 
   it("rejects cross-site requests before accessing Supabase", async () => {
-    const request = new NextRequest("https://customer-conversations.vercel.app/api/conversations/conversation-1/messages", {
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
       method: "POST",
       headers: { origin: "https://attacker.example", "content-type": "application/json" },
       body: JSON.stringify({ text: "Olá" }),
@@ -78,9 +152,9 @@ describe("POST /api/conversations/[id]/messages", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ accepted: true, messageId: "outbound-1" }), { status: 200 }),
     );
-    const request = new NextRequest("https://customer-conversations.vercel.app/api/conversations/conversation-1/messages", {
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
       method: "POST",
-      headers: { origin: "https://customer-conversations.vercel.app", "content-type": "application/json" },
+      headers: { origin: SITE, "content-type": "application/json" },
       body: JSON.stringify({ text: "  Olá, tudo bem?  ", phone: "+5511999999999", connectionId: "attacker-controlled" }),
     });
     const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
@@ -104,6 +178,40 @@ describe("POST /api/conversations/[id]/messages", () => {
       p_conversation_id: "conversation-1",
       p_action: "send_message",
     });
+    fetchMock.mockRestore();
+  });
+
+  it("repassa o erro específico do serviço sem substituir por mensagem genérica", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: "A conta WhatsApp selecionada não está conectada e verificada." }),
+        { status: 409 },
+      ),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(payload.error).toContain("não está conectada");
+    fetchMock.mockRestore();
+  });
+
+  it("valida o conteúdo antes de chamar o serviço", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "   " }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
 });

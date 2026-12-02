@@ -2,102 +2,126 @@
 
 Serviço privado de ingestão de mensagens recebidas via sessão WhatsApp Web vinculada. Usa Baileys, não usa WhatsApp Cloud API e não envia mensagens, respostas ou comandos.
 
-## Arquitetura e limite de conexão
+## Arquitetura: uma sessão por número, isoladas no mesmo serviço
 
-- Cada deployment do serviço suporta **uma única conexão WhatsApp**, definida por `WHATSAPP_CONNECTION_ID`.
-- O proxy da aplicação Vercel também usa um único `WHATSAPP_CONNECTION_ID` por deployment. Portanto, a arquitetura atual é de uma conexão por conjunto Vercel + Railway. Para vários vendedores/conexões no mesmo app, será necessário redesenhar o roteamento para resolver o connection ID pelo tenant autenticado e manter sessões isoladas por ID, ou separar também o deployment da aplicação.
-- O mesmo processo, socket, volume de autenticação e conjunto de métricas pertencem exclusivamente a esse ID.
-- Para operar vários vendedores/conexões, crie um deployment Railway separado para cada conexão, com `WHATSAPP_CONNECTION_ID`, volume de autenticação e token próprios. Não compartilhe o volume entre deployments.
-- O endpoint `/pairing` só gera código para o telefone cadastrado na conexão configurada. A rota administrativa do app registra/atualiza a conexão antes de solicitar o código.
+- O deployment atende **várias conexões** (`whatsapp_connections`), cada uma com:
+  - socket Baileys próprio;
+  - diretório de autenticação próprio dentro do volume;
+  - código de pareamento, contadores de reconexão e timers próprios.
+- A **conexão legada** (`WHATSAPP_CONNECTION_ID`) continua usando a **raiz** do volume (`WHATSAPP_AUTH_DIR`), exatamente como antes. Nada é movido, recriado ou reemparelhado: a sessão do número principal permanece intacta.
+- Conexões adicionais usam `WHATSAPP_AUTH_DIR/connections/<connection-id>`.
+- Endpoints são endereçados por conexão: `/connections/<id>/pairing`, `/status`, `/reconnect`, `/disconnect`, `/reset`.
+- As rotas antigas (`/pairing`, `/status`, `/reconnect`, `/reset`) continuam válidas e operam sobre a conexão de `WHATSAPP_CONNECTION_ID` (compatibilidade e rollback).
+- `WHATSAPP_MULTI_SESSION=false` restaura o modo estritamente de conexão única. Em cenários com mais de um deployment Railway, use `WHATSAPP_MANAGED_CONNECTION_IDS` para declarar quais conexões cada deployment gerencia (impede dois sockets do mesmo número).
 
-## Fluxo de pareamento e retentativa
+## Fluxo de pareamento por número
 
-1. O administrador informa o número no app.
-2. O app normaliza o telefone e registra ou atualiza a conexão existente, preservando o ID e o vendedor.
-3. O app solicita o código ao endpoint privado `POST /pairing`.
-4. O serviço valida o token, a identidade do telefone configurado e solicita o código ao Baileys, com timeout de 15 segundos.
-5. O administrador informa o código no WhatsApp em **Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone**.
+1. O administrador escolhe a conexão no app (ou informa um telefone novo).
+2. O app resolve o registro **pelo telefone dentro da organização** (`ensure_whatsapp_connection`), reutilizando a conexão existente — inclusive uma conexão com status `error`. Não cria duplicata e **não reescreve o telefone de outra conexão**.
+3. O app chama `POST /connections/<id>/pairing` com o telefone.
+4. O serviço valida:
+   - telefone do corpo = telefone cadastrado na conexão (identidade);
+   - sessão ainda não registrada;
+   - socket pronto para `requestPairingCode` (aguarda o handshake, não apenas a existência do socket).
+5. Código de 8 dígitos é devolvido com `expiresInSeconds` (60s) e reaproveitado por 45s, para não invalidar o código que o usuário está digitando.
+6. O administrador informa o código no WhatsApp em **Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone**.
 
-Se o Railway estiver indisponível, ainda iniciando ou não devolver o código, o app informa que **a conexão foi registrada, mas o pareamento falhou**. A conexão permanece cadastrada com estado pendente para permitir retentativa. O administrador deve repetir o fluxo com o **mesmo número e a mesma conexão**. Não exclua o registro, não crie outro ID e não apague o volume para contornar uma falha transitória.
+### Códigos de erro do pareamento (repassados à interface)
 
-A repetição do registro é idempotente para o mesmo `WHATSAPP_CONNECTION_ID`: atualiza telefone/tipo na conexão da organização autorizada e preserva o vendedor. Números já vinculados a outra conexão continuam bloqueados.
+| `code` | HTTP | Significado / ação |
+| --- | --- | --- |
+| `session_already_registered` | 409 | A conexão já tem sessão registrada. Use reconectar ou redefinir a sessão. Não gere outro código. |
+| `phone_mismatch` | 400 | O telefone enviado não é o telefone cadastrado naquela conexão. Selecione a conexão correta. |
+| `connection_disabled` | 409 | A conexão foi desconectada explicitamente. Use reconectar antes de parear. |
+| `connection_not_managed` | 409 | O deployment não gerencia essa conexão (`WHATSAPP_MULTI_SESSION`/`WHATSAPP_MANAGED_CONNECTION_IDS`). |
+| `socket_not_ready` | 503 | O socket ainda está conectando. Aguarde alguns segundos. |
+| `pairing_request_failed` | 502 | O WhatsApp não devolveu código a tempo. Repita com o mesmo número e a mesma conexão. |
+| `partial_reset_failed` | 503 | Estado parcial de pareamento não pôde ser limpo. Use `POST /connections/<id>/reset`. |
+| `connect_disabled` | 503 | `WHATSAPP_CONNECT_ENABLED` não é `true`. |
 
-## Porta HTTP e domínio Railway
+## Restauração no boot (o que volta sozinho)
 
-- O servidor escuta em `process.env.PORT`; o Railway injeta `PORT=8080`. O fallback local também é `8080`.
-- O domínio público do serviço deve apontar para a **mesma porta** configurada em `PORT` (em produção, normalmente target port `8080`). Não fixe o domínio em `3001` quando o processo está escutando em `8080`.
-- Sintoma típico de porta divergente: `POST /pairing` retorna **502 em aproximadamente 1 ms**, sem qualquer log correspondente no processo. Nesse caso, confira primeiro o target port do domínio e o valor de `PORT`; não é uma falha de pareamento do WhatsApp.
+Uma sessão **só** é restaurada automaticamente quando **todas** as condições valem:
+
+1. `auto_connect = true` no banco;
+2. não existe o marcador `session.disabled` (desconexão explícita);
+3. não existe o marcador `session.logged-out` (WhatsApp invalidou a sessão);
+3b. não existe o marcador `session.identity-rejected` (sessão autenticada com
+    telefone diferente do cadastrado — gravado somente em conexões secundárias);
+4. existe `creds.json` no diretório da conexão;
+5. `creds.json` indica `registered: true` (para conexão secundária; a legada aceita arquivo presente mesmo se ilegível, para não derrubar o número principal).
+
+Consequências garantidas:
+
+- conexão recém-cadastrada, sem credenciais, **não** abre socket nem gera QR espontaneamente;
+- conexão desconectada pelo operador **não** volta ao reiniciar o serviço;
+- logout não é reconectado em loop e **não** apaga credenciais;
+- uma falha na sessão secundária não altera status, socket ou contadores da principal.
+
+## Desconectar ≠ excluir
+
+`POST /connections/<id>/disconnect`:
+
+- encerra o socket;
+- grava `auto_connect = false` e `connection_status = 'disconnected'`;
+- cria o marcador `session.disabled` no diretório da conexão;
+- **preserva** credenciais, mensagens, conversas e o registro da conexão;
+- não afeta as outras conexões.
+
+`POST /connections/<id>/reconnect` limpa o marcador de desconexão, reabilita `auto_connect` e reabre o socket sem apagar credenciais. A contradição é explícita: se o serviço estiver indisponível, o app informa que a intenção ficou registrada no banco e será aplicada no próximo boot.
+
+O reset (`POST /connections/<id>/reset`) é a única operação que apaga o diretório de autenticação e continua exigindo `{"confirm":true}` quando a sessão está registrada e conectada.
+
+## Histórico e mensagens
+
+- Cada sessão assina `messaging-history.set` e `messages.upsert` (`notify` e `append`).
+- Mensagens são normalizadas com identificador estável (`key.id`) e persistidas via `ingest_baileys_message_v2`, que diferencia `source = 'live' | 'history'`.
+- A ingestão é idempotente por `(conversation_id, external_message_id)`; a ordem cronológica vem de `sent_at` + `id`.
+- **Sincronização de histórico não incrementa o contador de não lidas** — só mensagens ao vivo recebidas (`direction = 'inbound'`, `source = 'live'`).
+- O serviço não inventa histórico: sem evento do WhatsApp, não há mensagem.
+- Mídias não são baixadas; apenas metadados.
 
 ## Códigos de fechamento e recuperação
 
-| Código | Significado | Comportamento e ação |
+| Código | Significado | Comportamento |
 | --- | --- | --- |
-| `405` | O WhatsApp Web rejeitou a versão do cliente/IP usada na conexão. | O serviço consulta `fetchLatestBaileysVersion()` antes de criar o socket e passa `version` ao Baileys. Se a consulta falhar, usa a versão embutida no pacote. Verifique também bloqueios/reputação do IP do Railway se persistir. |
-| `408` | O pareamento expirou porque o código não foi digitado a tempo. | Se a sessão ainda não está registrada, o serviço limpa automaticamente o estado parcial em `WHATSAPP_AUTH_DIR` e reconecta sem consumir uma tentativa permanente. Solicite um código novo e conclua o pareamento dentro da validade. |
-| `401` antes do pareamento | O Baileys pode ter persistido `creds.me` parcial após `requestPairingCode`; a próxima conexão tenta usar credenciais incompletas. | Se `registered=false`, o serviço limpa automaticamente o diretório de autenticação e reconecta. |
-| `401` com sessão registrada | A sessão registrada foi invalidada pelo WhatsApp. | O serviço grava status `error` e **não apaga** as credenciais automaticamente. Faça diagnóstico e use o reset manual somente quando decidir refazer o pareamento. |
+| `405` | Versão de cliente rejeitada. | Consulta `fetchLatestBaileysVersion()` por processo; usa a versão embutida se falhar. |
+| `401/408/516` antes do pareamento | Estado parcial após `requestPairingCode`. | Limpa **apenas** o diretório daquela conexão e reconecta. Nunca ocorre com sessão registrada. |
+| `401` com sessão registrada | Sessão invalidada. | Status `error`, marcador `session.logged-out`, credenciais preservadas. |
 
-O reset manual é autenticado pelo mesmo Bearer token de pareamento:
+Reconexão exponencial com jitter (5s…5min), máximo de 8 tentativas consecutivas; ao atingir o limite o status vira `error` e o serviço aguarda ação manual.
 
-```bash
-curl -X POST "$WHATSAPP_SERVICE_URL/reset" \
-  -H "Authorization: Bearer $WHATSAPP_PAIRING_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{}'
-```
+## Contrato HTTP
 
-Se a sessão estiver registrada **e conectada**, o endpoint responde `409` por segurança. Para autorizar explicitamente a perda da sessão registrada:
+Autenticação: `Authorization: Bearer <WHATSAPP_PAIRING_TOKEN>` em todas as rotas, exceto `GET /health`.
 
-```bash
-curl -X POST "$WHATSAPP_SERVICE_URL/reset" \
-  -H "Authorization: Bearer $WHATSAPP_PAIRING_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"confirm":true}'
-```
+| Rota | Descrição |
+| --- | --- |
+| `GET /health` | Métricas agregadas não sensíveis (sem telefone, sem conteúdo, sem código). |
+| `GET /connections` | Sessões conhecidas neste processo com estado local. |
+| `GET /connections/<id>/status` | `connected`, `registered`, `ready`, `pairingPending`, `lastCloseCode`, `reconnectAttempts`. |
+| `POST /connections/<id>/pairing` | `{ "phone": "5547..." }` → `{ code, expiresInSeconds, connectionId, reused }`. |
+| `POST /connections/<id>/reconnect` | Reabre o socket sem apagar credenciais. |
+| `POST /connections/<id>/disconnect` | Desconexão explícita, sem excluir nada. |
+| `POST /connections/<id>/reset` | Limpa o diretório de autenticação; exige `confirm` para sessão registrada e conectada. |
+| `POST /send` | Contrato de produção usado pelo app: `{ connectionId, phone, text }` → `{ accepted: true, messageId }`. Usa apenas a sessão do `connectionId`; persiste outbound (`source=live`) antes do aceite. |
+| `POST /connections/<id>/send` | Mesmo contrato sem `connectionId` no corpo. |
+| `POST /pairing`, `/reconnect`, `/disconnect`, `/reset`; `GET /status` | Rotas legadas da conexão de `WHATSAPP_CONNECTION_ID`. |
 
-O reset remove o conteúdo de `WHATSAPP_AUTH_DIR`, zera os contadores de reconexão e inicia um socket limpo. Não use esse procedimento como primeira resposta a falhas transitórias.
-
-## Contrato dos endpoints operacionais
-
-- `POST /pairing`: mantém o mesmo código para o mesmo telefone durante o cooldown de 45 segundos; não solicita um segundo código que invalidaria o primeiro. A resposta sempre inclui `expiresInSeconds` (validade padrão de 60 segundos).
-- `GET /status` (Bearer): expõe somente `connected`, `registered`, `ready`, `lastCloseCode`, `reconnectAttempts` e `pairingPending`.
-- `POST /reset` (Bearer): reset controlado do diretório de autenticação; exige `confirm:true` para apagar uma sessão registrada que ainda esteja conectada.
-- `POST /reconnect` (Bearer): mantém a sessão existente e solicita reconexão sem apagar credenciais.
-
-## Ciclo de vida, retry e recuperação
-
-- Reconexão exponencial com jitter: base 5s, 10s, 20s, 40s... até o teto de 5 minutos.
-- No máximo 8 tentativas consecutivas. O contador zera quando a sessão conecta e a identidade é verificada.
-- Ao atingir o limite, o serviço grava estado `error` e aguarda reinício manual ou agendado.
-- Logout e divergência de identidade não são retentados automaticamente.
-- Após corrigir o telefone cadastrado no banco, o administrador pode chamar `POST /reconnect` com o token privado para limpar a rejeição anterior e iniciar nova verificação. Alternativamente, reinicie o deployment.
-- O serviço impede chamadas concorrentes de `connect()`, encerra socket antigo antes de substituí-lo e ignora eventos de fechamento de sockets obsoletos.
-- Um código válido é reutilizado no cooldown para evitar invalidar um código que o usuário ainda está digitando.
-
-## Diagnóstico
-
-| Estado | Significado | Ação |
-| --- | --- | --- |
-| `pending` | Registro criado, mas pareamento/sessão ainda não concluído. | Repetir pareamento com o mesmo número e ID; conferir `/health` e `/status`. |
-| `disconnected` | Sessão caiu por falha transitória ou ainda está reconectando. | Aguardar backoff; observar `reconnectAttempts` em `/health`. |
-| `error` | Logout, divergência de identidade ou limite de tentativas. | Conferir telefone configurado e identidade; depois reiniciar ou usar `POST /reconnect` quando aplicável. |
-
-`GET /health` expõe apenas métricas operacionais não sensíveis: número total de reconexões, tentativas consecutivas, ingestões bem-sucedidas/falhas e horário da última conexão verificada. `GET /status` exige token e informa estado da sessão.
+A porta vem de `PORT` (Railway injeta `8080`); o domínio público deve usar o mesmo *target port*. Sintoma de porta divergente: 502 em ~1 ms sem log de pareamento.
 
 ## Privacidade, idempotência e logs
 
-- Somente chats individuais com JID `@s.whatsapp.net`.
-- Grupos, status, broadcasts, LID isolado e mensagens próprias são descartados.
-- Histórico completo é desativado; mídias não são baixadas.
-- Ingestão é processada em lotes com concorrência máxima 5. Falhas individuais são contabilizadas sem interromper o restante do lote.
-- A persistência usa RPC idempotente no Supabase e a chave única `(conversation_id, external_message_id)` impede duplicação.
-- Logs não incluem corpo de mensagens, telefones, códigos de pareamento, credenciais ou conteúdo de sessão. Logs operacionais usam mensagens genéricas.
-- A chave `service_role` e o token de pareamento existem somente em variáveis privadas do serviço Railway e no proxy server-side da Vercel.
+- Somente chats individuais (`@s.whatsapp.net`); grupos, status, broadcasts e LID isolado são descartados.
+- Logs não incluem corpo de mensagens, telefones, códigos, credenciais ou conteúdo de sessão.
+- `service_role` e o token de pareamento existem apenas nas variáveis privadas do serviço Railway.
+- Uma falha de persistência é contabilizada em `/health` (`ingestionFailed`) sem interromper o lote.
 
-## Operação e configuração
+## Operação
 
-- [ENVIRONMENT.md](./ENVIRONMENT.md): variáveis e limites operacionais.
-- [DEPLOY.md](./DEPLOY.md): deploy, retentativas e diagnóstico.
+- [ENVIRONMENT.md](./ENVIRONMENT.md) — variáveis e limites.
+- [DEPLOY.md](./DEPLOY.md) — deploy e diagnóstico.
+- [docs/multi-session-rollout.md](./docs/multi-session-rollout.md) — ordem de aplicação, verificação e rollback.
 
 ## Desenvolvimento e testes
 
@@ -108,4 +132,4 @@ npm install
 npm test
 ```
 
-Os testes não conectam ao WhatsApp nem acessam o Supabase.
+Os testes não conectam ao WhatsApp nem ao Supabase: sockets, Supabase e sistema de arquivos são substituídos por dublês (incluindo os testes de restauração, concorrência de pareamento, isolamento entre conexões e desconexão).

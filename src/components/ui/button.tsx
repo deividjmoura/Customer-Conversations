@@ -1,42 +1,84 @@
 import { cn } from "@/lib/utils";
 import type { ButtonHTMLAttributes } from "react";
 
+type ButtonVariant = "primary" | "secondary" | "ghost" | "soft" | "danger";
+type ButtonSize = "sm" | "md" | "icon" | "icon-sm";
+
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "secondary" | "ghost" | "danger";
-  size?: "sm" | "md";
+  variant?: ButtonVariant;
+  size?: ButtonSize;
 }
 
-const VARIANTS = {
+const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-brand-500",
+    "bg-accent text-accent-fg shadow-card hover:bg-accent-strong active:bg-accent-strong disabled:shadow-none",
   secondary:
-    "bg-white text-slate-700 ring-1 ring-inset ring-slate-200 hover:bg-slate-50 focus-visible:ring-brand-500",
-  ghost: "text-slate-600 hover:bg-slate-100 focus-visible:ring-slate-400",
-  danger: "bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500",
+    "border border-line bg-surface text-ink shadow-card hover:border-line-strong hover:bg-raised",
+  ghost: "text-ink-muted hover:bg-ink/5 hover:text-ink",
+  soft: "bg-accent-soft text-accent-strong hover:bg-accent-ring/60",
+  danger: "bg-danger text-white shadow-card hover:brightness-95",
 };
 
-const SIZES = {
-  sm: "px-3 py-1.5 text-sm",
-  md: "px-4 py-2 text-sm",
+const SIZES: Record<ButtonSize, string> = {
+  sm: "h-8 gap-1.5 px-3 text-[13px]",
+  md: "h-10 gap-2 px-4 text-sm",
+  icon: "h-10 w-10",
+  "icon-sm": "h-8 w-8",
 };
 
 export function Button({
-  variant = "primary",
+  variant = "secondary",
   size = "md",
   className,
+  type = "button",
   ...props
 }: ButtonProps) {
   return (
     <button
+      type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors",
-        "focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1",
-        "disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex shrink-0 items-center justify-center rounded-control font-medium",
+        "transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-emphasized",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
+        "disabled:pointer-events-none disabled:opacity-45",
         VARIANTS[variant],
         SIZES[size],
         className,
       )}
       {...props}
     />
+  );
+}
+
+interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  /** Rótulo acessível; também usado como tooltip nativo. */
+  label: string;
+  children: React.ReactNode;
+  variant?: ButtonVariant;
+  size?: Extract<ButtonSize, "icon" | "icon-sm">;
+  className?: string;
+}
+
+export function IconButton({
+  label,
+  children,
+  variant = "ghost",
+  size = "icon-sm",
+  className,
+  type = "button",
+  ...props
+}: IconButtonProps) {
+  return (
+    <Button
+      type={type}
+      variant={variant}
+      size={size}
+      aria-label={label}
+      title={label}
+      className={cn("[&_svg]:h-4 [&_svg]:w-4", className)}
+      {...props}
+    >
+      {children}
+    </Button>
   );
 }
