@@ -5,7 +5,11 @@ import { createMultiSessionRuntime } from "./multi-session-runtime.js";
 
 const primaryId = "afa33516-72ea-46d9-8850-37eb3d1fa157";
 const secondaryId = "d5ed6642-f801-48c8-bbd4-53c58a91b65b";
-function expectOutboundPersisted(items, connectionId) {\n  assert.ok(items.some(item => item.connectionId === connectionId && item.event.direction === "outbound" && item.event.content === "Mensagem de teste"));\n}\n\nconst phones = new Map([
+function expectOutboundPersisted(items, connectionId) {
+  assert.ok(items.some(item => item.connectionId === connectionId && item.event.direction === "outbound" && item.event.content === "Mensagem de teste"));
+}
+
+const phones = new Map([
   [primaryId, "+5547996162721"],
   [secondaryId, "+5547996162722"],
 ]);
