@@ -513,7 +513,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           )}
 
           {!selectedConversation && (
-            <div className="hidden w-[21rem] shrink-0 border-l border-line bg-surface xl:block">
+            <div className="hidden w-[21.5rem] shrink-0 border-l border-line bg-surface xl:block">
               <CustomerInfoPanel
                 conversation={null}
                 messages={[]}

@@ -81,14 +81,8 @@ function DockIcon({
     <>
       {icon}
       {badge}
-      {/* Indicador discreto do item ativo: ponto abaixo do ícone (estilo dock). */}
-      {active && (
-        <span
-          data-dock-indicator
-          aria-hidden
-          className="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-accent shadow-dock-dot"
-        />
-      )}
+      {/* Item ativo é indicado apenas pela cor do glifo (accent + brilho
+          suave) e por aria-current — sem indicador circular abaixo. */}
     </>
   );
 

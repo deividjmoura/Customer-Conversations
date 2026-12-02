@@ -57,6 +57,14 @@ describe("DashboardShell", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
     expect(html).toContain("Selecione uma conversa");
   });
+
+  it("não expõe a funcionalidade Vendedores na interface", () => {
+    const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
+    // Filtro de vendedor oculto no quadro (funcionalidade removida
+    // temporariamente; lógica e dados preservados no modelo).
+    expect(html).not.toContain("Todos os vendedores");
+    expect(html).not.toContain("Filtrar por vendedor");
+  });
 });
 
 describe("LoginPage", () => {

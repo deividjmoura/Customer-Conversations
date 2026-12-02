@@ -156,7 +156,7 @@ export function CustomerInfoPanel({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {/* Perfil */}
         <div className="px-4 pb-4 pt-5">
           <div className="flex items-start gap-3">
@@ -197,7 +197,9 @@ export function CustomerInfoPanel({
         </div>
 
         <Section title="Atendimento" icon={<UsersIcon />}>
-          <InfoRow label="Vendedor">{conversation.seller_name}</InfoRow>
+          {/* TODO(vendedores): linha oculta temporariamente — funcionalidade
+              "Vendedores" removida da interface. Dados/tipos preservados
+              (conversation.seller_name segue no modelo). */}
           <InfoRow label="Mensagens">
             <span className="tabular-nums">{conversation.message_count}</span>
           </InfoRow>
