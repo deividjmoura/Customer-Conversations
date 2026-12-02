@@ -200,7 +200,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = null;
       router.refresh();
-    }, 600);
+    }, 180);
   }, [router]);
 
   useEffect(() => () => {
@@ -349,9 +349,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         throw new Error(result.error || "Não foi possível confirmar o envio.");
       }
 
-      // O Baileys persiste a mensagem pelo próprio messages.upsert. Aguardar
-      // uma pequena janela e recarregar; nunca reenviar por segurança.
-      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      // A rota só confirma depois que o serviço Baileys persistiu a mensagem.
+      // Reconciliar imediatamente evita um atraso artificial; nunca reenviar.
       await fetchMessages(conversationId, { force: true });
       router.refresh();
     },
