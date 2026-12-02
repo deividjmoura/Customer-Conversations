@@ -94,3 +94,37 @@ test("identifica GIFs do WhatsApp enviados como vídeo", () => {
   assert.equal(event.media_is_gif, true);
   assert.equal(event.media_mime_type, "video/mp4");
 });
+
+test("classifica GIF enviado como documento pelo MIME e preserva a animação", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    message: {
+      documentMessage: {
+        mimetype: "image/gif",
+        fileName: "animacao.gif",
+        fileLength: 4096,
+        caption: "GIF",
+      },
+    },
+  });
+  assert.equal(event.message_type, "image");
+  assert.equal(event.media_is_gif, true);
+  assert.equal(event.media_mime_type, "image/gif");
+  assert.equal(event.media_filename, "animacao.gif");
+  assert.equal(event.content, "GIF");
+});
+
+test("reconhece GIF enviado como documento quando o MIME não vem informado", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    message: {
+      documentMessage: {
+        fileName: "animacao.gif",
+        fileLength: 4096,
+      },
+    },
+  });
+  assert.equal(event.message_type, "image");
+  assert.equal(event.media_is_gif, true);
+  assert.equal(event.media_mime_type, "image/gif");
+});
