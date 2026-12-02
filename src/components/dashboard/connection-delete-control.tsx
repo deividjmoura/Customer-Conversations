@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
 import { Alert } from "@/components/ui/feedback";
 import { DropdownMenu } from "@/components/ui/menu";
-import { RefreshIcon, TrashIcon } from "@/components/ui/icons";
+import { TrashIcon } from "@/components/ui/icons";
 
 interface ConnectionDeleteControlProps {
   connection: ConnectionOverview;
@@ -24,28 +24,12 @@ export function ConnectionDeleteControl({
 }: ConnectionDeleteControlProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const close = () => {
     if (busy) return;
     setOpen(false);
     setError(null);
-  };
-
-  const resetSession = async () => {
-    if (resetting) return;
-    setResetting(true);
-    try {
-      await fetch(`/api/whatsapp/connections/${connection.id}/reset`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirm: false }),
-      });
-      onDeleted();
-    } finally {
-      setResetting(false);
-    }
   };
 
   const remove = async () => {
@@ -70,17 +54,6 @@ export function ConnectionDeleteControl({
   };
 
   const menuItems = [
-    ...(connection.connection_status !== "connected"
-      ? [
-          {
-            label: resetting ? "Redefinindo sessão…" : "Redefinir sessão",
-            icon: <RefreshIcon />,
-            onSelect: () => {
-              void resetSession();
-            },
-          },
-        ]
-      : []),
     {
       label: "Excluir conexão",
       icon: <TrashIcon />,
