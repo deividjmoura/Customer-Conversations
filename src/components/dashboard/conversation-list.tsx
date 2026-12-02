@@ -20,7 +20,6 @@ import {
 
 interface ConversationListProps {
   conversations: ConversationSummary[];
-  sellers: { id: string; name: string; avatar_url: string | null }[];
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
@@ -56,7 +55,6 @@ const DATE_FILTERS = [
 
 export function ConversationList({
   conversations,
-  sellers,
   selectedId,
   onSelect,
 }: ConversationListProps) {
