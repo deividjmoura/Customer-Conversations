@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
 
   const { data: existingConnection, error: lookupError } = await supabase
     .from("whatsapp_connections")
-    .select("id")
+    .select("id, connection_status")
     .eq("organization_id", profile.organization_id)
     .eq("phone_number", `+${phone}`)
     .maybeSingle();
@@ -86,18 +86,20 @@ export async function POST(request: NextRequest) {
   // validation and global phone uniqueness.
   const connectionId = existingConnection?.id ?? randomUUID();
 
-  const { error: registrationError } = await supabase.rpc("register_whatsapp_connection", {
-    p_connection_id: connectionId,
-    p_phone_number: `+${phone}`,
-    p_account_type: accountType,
-  });
-  if (registrationError) {
-    const message = registrationError.message || "";
-    if (message.includes("phone_already_registered") || message.includes("connection_id_conflict")) {
-      return NextResponse.json({ error: "Este número já está cadastrado em outra conexão. Reutilize a conexão existente." }, { status: 409 });
+  if (!existingConnection) {
+    const { error: registrationError } = await supabase.rpc("register_whatsapp_connection", {
+      p_connection_id: connectionId,
+      p_phone_number: `+${phone}`,
+      p_account_type: accountType,
+    });
+    if (registrationError) {
+      const message = registrationError.message || "";
+      if (message.includes("phone_already_registered") || message.includes("connection_id_conflict")) {
+        return NextResponse.json({ error: "Este número já está cadastrado em outra conexão. Reutilize a conexão existente." }, { status: 409 });
+      }
+      console.error("WhatsApp connection registration failed:", registrationError.code);
+      return NextResponse.json({ error: "Não foi possível cadastrar a conexão WhatsApp." }, { status: 500 });
     }
-    console.error("WhatsApp connection registration failed:", registrationError.code);
-    return NextResponse.json({ error: "Não foi possível cadastrar a conexão WhatsApp." }, { status: 500 });
   }
 
   try {
