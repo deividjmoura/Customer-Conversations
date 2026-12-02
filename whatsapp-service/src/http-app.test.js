@@ -382,6 +382,7 @@ test("envio de mídia usa rota autenticada e mantém a conexão selecionada", as
       filename: "contrato.pdf",
       caption: "Segue o documento",
       ptt: false,
+      requestId: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
     };
     const response = await call(server, `/connections/${SECOND_ID}/send-media`, { body: payload });
     assert.equal(response.status, 200);
