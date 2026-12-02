@@ -1129,6 +1129,49 @@ test("pareamento preserva o motivo técnico original em logs sanitizados (issue 
 });
 
 
+test("sincroniza foto de perfil do WhatsApp sem bloquear o fluxo de mensagens", async () => {
+  const calls = [];
+  const runtime = new MultiSessionRuntime({
+    config: { connectionId: LEGACY_ID, authDir: "/tmp/auth", multiSession: true },
+    supabase: {
+      async syncCustomerProfile(connectionId, profile) {
+        calls.push({ connectionId, profile });
+      },
+    },
+    logger: silentLogger,
+    resolveVersion: async () => null,
+  });
+  const socket = {
+    async profilePictureUrl(jid, type) {
+      assert.equal(jid, "5547996162721@s.whatsapp.net");
+      assert.equal(type, "image");
+      return "https://pps.whatsapp.net/v/t61/profile.jpg";
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket };
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: "+5547996162721",
+    customer_name: "Cliente WhatsApp",
+    direction: "inbound",
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    connectionId: LEGACY_ID,
+    profile: {
+      phone: "+5547996162721",
+      name: "Cliente WhatsApp",
+      avatarUrl: "https://pps.whatsapp.net/v/t61/profile.jpg",
+    },
+  });
+  // A mesma foto não é consultada nem persistida novamente em cada mensagem.
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: "+5547996162721",
+    customer_name: "Cliente WhatsApp",
+    direction: "inbound",
+  });
+  assert.equal(calls.length, 1);
+});
+
 test("prefere a revisão do WhatsApp Web ao helper de versão do repositório", async () => {
   let liveOptions = null;
   let fallbackCalls = 0;
