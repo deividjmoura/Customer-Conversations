@@ -130,6 +130,16 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     fetchMock.mockRestore();
   });
 
+  it("falha fechado se a verificação de tenant falhar antes da exclusão", async () => {
+    ownershipError = { message: "database unavailable" };
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    const response = await call(SECOND_ID, { expectedPhone: "5547992209877" });
+    expect(response.status).toBe(500);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
   it("exige confirmação do telefone exato", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
     const response = await call(SECOND_ID, { expectedPhone: "" });

@@ -22,22 +22,26 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     return NextResponse.json({ error: "Identificador de conexão inválido." }, { status: 400 });
   }
 
+  // A conexão principal configurada não pode ser excluída: verificamos isso
+  // antes de qualquer consulta a banco, então o banco não é contatado para a
+  // conexão protegida.
   const { defaultConnectionId } = getServiceConfig();
   if (!defaultConnectionId || id === defaultConnectionId) {
     return NextResponse.json({ error: "Não foi possível identificar com segurança a conexão principal. A exclusão foi bloqueada." }, { status: 409 });
   }
 
-  // RLS-scoped: uma conexão de outra organização não é visível para este
-  // administrador, então a exclusão é bloqueada antes de chegar ao serviço.
-  const { data: owned, error: ownershipError } = await supabase
+  // O serviço usa service_role para excluir. Confirme antes, sob RLS, que o
+  // cadastro pertence ao tenant do administrador que iniciou a operação.
+  const { data: connection, error: connectionError } = await guard.supabase
     .from("whatsapp_connections")
     .select("id")
     .eq("id", id)
     .maybeSingle();
-  if (ownershipError) {
-    return NextResponse.json({ error: "Não foi possível confirmar a conexão." }, { status: 500 });
+  if (connectionError) {
+    console.error("WhatsApp connection ownership check failed.");
+    return NextResponse.json({ error: "Não foi possível verificar a conexão." }, { status: 500 });
   }
-  if (!owned) {
+  if (!connection) {
     return NextResponse.json({ error: "Conexão não encontrada nesta organização." }, { status: 404 });
   }
 

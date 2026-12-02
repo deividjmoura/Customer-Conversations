@@ -13,12 +13,13 @@ const SITE = "https://customer-conversations.example";
 // Supabase client mock: `rpc` (disconnect/reconnect) + `from()` (verificação
 // de pertencimento RLS-scoped usada pelo reset).
 let ownedRow: { id: string } | null = { id: CONNECTION_ID };
+let ownershipError: { message: string } | null = null;
 const supabase = {
   rpc: vi.fn(),
   from: vi.fn(() => ({
     select: vi.fn(() => ({
       eq: vi.fn(() => ({
-        maybeSingle: vi.fn(async () => ({ data: ownedRow, error: null })),
+        maybeSingle: vi.fn(async () => ({ data: ownedRow, error: ownershipError })),
       })),
     })),
   })),
@@ -49,6 +50,7 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     process.env.WHATSAPP_SERVICE_TOKEN = "test-token";
     process.env.WHATSAPP_CONNECTION_ID = "11111111-1111-4111-8111-111111111111";
     ownedRow = { id: CONNECTION_ID };
+    ownershipError = null;
     guardMock.mockResolvedValue({ ok: true, supabase, userId: "admin-1" });
     supabase.rpc.mockResolvedValue({
       data: { connection_id: CONNECTION_ID, connection_status: "disconnected", auto_connect: false },
@@ -102,6 +104,24 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
       p_connection_id: CONNECTION_ID,
     });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/connections/${CONNECTION_ID}/reconnect`);
+    fetchMock.mockRestore();
+  });
+
+  it("não permite resetar conexão que não pertence à organização do admin", async () => {
+    ownedRow = null;
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const response = await call("reset", { confirm: true });
+    expect(response.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("falha fechado se não conseguir verificar a propriedade antes do reset", async () => {
+    ownershipError = { message: "database unavailable" };
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const response = await call("reset", { confirm: true });
+    expect(response.status).toBe(500);
+    expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
 
