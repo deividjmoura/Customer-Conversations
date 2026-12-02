@@ -62,4 +62,4 @@ Logout e divergência de identidade nunca são reconectados automaticamente e nu
 - MIME, assinatura binária e extensão são validados no serviço; o frontend não é uma fronteira de segurança.
 - O bucket `whatsapp-media` permanece privado e a leitura continua passando pela rota autenticada que emite URL assinada.
 - O container Docker instala FFmpeg para converter gravações WebM do navegador em Ogg/Opus antes do envio como áudio/nota de voz.
-- As migrations `20261202210000_whatsapp_document_media.sql` e `20261202220000_whatsapp_outbound_media_idempotency.sql` precisam estar aplicadas no Supabase de destino antes de habilitar o envio de documentos.
+- As migrations `20261202210000_whatsapp_document_media.sql` e `20261202220000_whatsapp_outbound_media_idempotency.sql` precisam estar aplicadas no Supabase de destino antes de habilitar o envio de documentos. A segunda migration também cria a RPC de varredura de objetos órfãos; o serviço executa a limpeza na inicialização e a cada seis horas.
