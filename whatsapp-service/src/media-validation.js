@@ -72,7 +72,7 @@ export function validateOutboundMedia({ buffer, mimeType, filename }) {
   if (!hasValidSignature(buffer, normalizedMime)) throw new Error("media_mime_mismatch");
 
   const safeName = String(filename ?? `anexo.${type.extension}`)
-    .replaceAll("/", "_").replaceAll("\\\\", "_").replace(/[\\x00-\\x1f\\x7f]/g, "_")
+    .replaceAll("/", "_").replaceAll("\\", "_").replace(/[\x00-\x1f\x7f]/g, "_")
     .trim()
     .slice(0, 180);
   if (!safeName || !safeName.toLowerCase().endsWith(`.${type.extension}`)) {
