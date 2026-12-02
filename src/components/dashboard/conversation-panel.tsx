@@ -63,7 +63,7 @@ interface ConversationPanelProps {
   onRetry: () => void;
   /** Envio real pelo telefone da conversa (integrado à produção). */
   onSendMessage?: (text: string) => Promise<void>;
-  onSendMedia?: (file: File, caption: string, ptt: boolean, requestId: string, onProgress: (progress: number) => void) => Promise<void>;
+  onSendMedia?: (file: File, caption: string, ptt: boolean, requestId: string, onProgress: (progress: number) => void) => Promise<string | null>;
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
