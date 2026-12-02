@@ -20,10 +20,17 @@
 
 > **Classificação:** lista registrada quando o produto era uma demonstração
 > somente-leitura, **preservada verbatim como contexto histórico dos
-> rascunhos** — não descreve o código atual (que já implementa conexão
-> multi-conta, envio, mídias e CRM) e não afirma operação em produção. A
-> premissa 4 segue válida; as demais estão superadas pelo código — ver seção
-> **Pendências de revisão** abaixo.
+> rascunhos** — não descreve o código atual e não afirma operação em produção.
+> **Premissas 1–3:** superadas pelo código (que já implementa integração real
+> com WhatsApp, conexão multi-conta e fluxo próprio de pareamento).
+> **Premissa 4:** segue válida (a automação não oficial permanece risco
+> pendente de avaliação técnica, contratual e jurídica).
+> **Premissas 5 e 6:** **seguem aplicáveis como requisitos vigentes** — não
+> estão “superadas”: identificação/separação de dados fictícios e a proibição
+> de credenciais/tokens/sessões de WhatsApp no navegador e de segredos no
+> frontend continuam obrigatórias; o código atual é construído para observá-las
+> (sessões do WhatsApp residem no serviço Baileys; chaves de serviço não são
+> expostas ao frontend). Ver seção **Pendências de revisão** abaixo.
 
 1. A primeira entrega é uma interface de demonstração com dados fictícios. Não há integração real com WhatsApp nesta etapa.
 2. A plataforma será de **visualização somente leitura**. Não deve enviar, responder, iniciar, editar, apagar, reagir ou encaminhar mensagens.

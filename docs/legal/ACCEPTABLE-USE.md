@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a Seção 2 proíbe enviar/responder mensagens e exige que o produto as impeça tecnicamente — o código atual já implementa envio de mensagens pelo painel.
+> **Neste documento, em especial:** a Seção 1 restringe o uso a “visualizar, organizar e acompanhar” e a Seção 3 (“Proibição de ações sobre mensagens”) exige que o produto impeça tecnicamente envio/resposta — o código atual já implementa envio de mensagens pelo painel.
 
 **Versão:** 0.1-draft
 

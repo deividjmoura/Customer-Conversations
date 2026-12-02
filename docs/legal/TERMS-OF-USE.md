@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a Seção 3 (“Limite de somente leitura”) contradiz o código atual, que já implementa envio de mensagens de texto pelo painel.
+> **Neste documento, em especial:** as seções 1–2 descrevem a plataforma como serviço para “visualizar e acompanhar” conversas (“consulta e visualização”, “telas demonstrativas”), a Seção 3 (“Limite de somente leitura”) veda enviar/responder mensagens e a Seção 7 limita a licença a “hospedar, processar, exibir” — o código atual já implementa envio de mensagens de texto pelo painel, mídias e CRM.
 
 **Status:** minuta para revisão jurídica  
 **Versão:** 0.1-draft  

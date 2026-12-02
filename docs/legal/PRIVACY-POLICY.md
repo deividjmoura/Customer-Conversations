@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a afirmação de que “a integração real com WhatsApp não está habilitada” está desatualizada — o código já implementa conexão multi-conta, envio de mensagens e mídias (a operação em produção não é afirmada por este aviso).
+> **Neste documento, em especial:** a afirmação de que “a integração real com WhatsApp não está habilitada” (Seção 1) está desatualizada, assim como o escopo de “visualização” de conversas (Seção 1) e o papel do operador restrito a “hospedar e exibir” (Seção 2) — o código já implementa conexão multi-conta, envio de mensagens e mídias (a operação em produção não é afirmada por este aviso).
 
 **Status:** minuta para revisão jurídica e operacional  
 **Versão:** 0.1-draft  

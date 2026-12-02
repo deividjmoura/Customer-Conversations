@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** os prazos seguem indefinidos (`[DEFINIR]`); o código atual já inclui mídia em bucket privado e exclusão de dados via RPC do serviço.
+> **Neste documento, em especial:** os prazos seguem indefinidos (`[DEFINIR]`) e a matriz da Seção 2 descreve mídias com finalidade “Visualização autorizada” — o código atual já inclui mídia em bucket privado e exclusão de dados via RPC do serviço.
 
 **Status:** minuta operacional. Prazos abaixo não estão definidos e devem ser aprovados antes de dados reais entrarem no sistema.
 

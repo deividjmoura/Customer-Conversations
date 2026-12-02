@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a Seção 5 (“Regra de somente leitura”) está desatualizada: o código já implementa escritas controladas (envio de mensagens/mídias pelo serviço, RLS e auditoria de acesso).
+> **Neste documento, em especial:** a Seção 5 (“Regra de somente leitura”) e o item “Somente leitura garantido por arquitetura e testes” do Checklist de liberação estão desatualizados: o código já implementa escritas controladas (envio de mensagens/mídias pelo serviço, RLS e auditoria de acesso).
 
 **Status:** padrão interno mínimo; controles precisam ser implementados e testados antes de serem declarados ativos.  
 **Responsável:** [RESPONSÁVEL TÉCNICO/SEGURANÇA]  

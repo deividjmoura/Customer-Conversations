@@ -2,6 +2,8 @@
 
 **Não publicar nem habilitar dados reais até que os itens críticos estejam resolvidos.**
 
+> ⚠️ **Item desatualizado:** a verificação da seção C “Não há envio, resposta, início, edição, exclusão, reação ou encaminhamento de mensagens” reflete a fase somente-leitura dos rascunhos — o código atual já implementa envio de mensagens e mídias; reescrever o critério na revisão jurídica (envio controlado, automação não oficial e riscos assumidos).
+
 ## A. Identidade e governança
 - [ ] Razão social, CNPJ, endereço e domínio oficiais definidos.
 - [ ] Canal de suporte e canal de privacidade ativos.

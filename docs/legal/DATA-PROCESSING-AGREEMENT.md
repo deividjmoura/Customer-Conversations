@@ -6,7 +6,11 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a referência a “escopo somente leitura” nas obrigações do Controlador está desatualizada.
+> **Neste documento, em especial** (trechos da era somente-leitura que não descrevem o código atual):
+> **§2** — o escopo do Operador (“hospedar, autenticar, organizar, armazenar, proteger e exibir”) não prevê o **envio/transmissão de mensagens** que o código implementa em nome da conta conectada;
+> **§4** — a vedação “não solicitar funções de envio ou alteração de mensagens dentro do escopo somente leitura” pressupõe um escopo que não existe mais no código;
+> **Anexo I** — Finalidade (“Visualização e acompanhamento”) e Operações (sem envio/transmissão) descrevem a fase somente-leitura; a linha “Sistemas” foi **editada nesta consolidação** (removida a referência operacional a provedor de hospedagem anterior — Vercel —; fornecedores, funções e localização seguem **pendentes de confirmação**);
+> **Anexo II** — suboperadores em branco: nenhum fornecedor (incluindo hospedagem e a automação não oficial do WhatsApp) está presumido como aprovado.
 
 **Status:** minuta contratual para revisão jurídica  
 **Versão:** 0.1-draft  
@@ -105,7 +109,7 @@ Cada parte responde por suas obrigações legais e contratuais, considerando sua
 | Dados | Identificação, contato, conteúdo, metadados e mídias se habilitadas |
 | Frequência | [PREENCHER] |
 | Retenção | [PREENCHER após decisão e implementação] |
-| Sistemas | [SUPABASE, VERCEL E OUTROS, APÓS CONFIRMAÇÃO] |
+| Sistemas | [CONFIRMAR PROVEDORES ATUAIS E SUAS FUNÇÕES — HOSPEDAGEM, BANCO DE DADOS, ARMAZENAMENTO DE MÍDIA — NENHUM FORNECEDOR PRESUMIDO COMO APROVADO] |
 | Localização | [CONFIRMAR regiões e transferências] |
 
 ## Anexo II — Suboperadores e transferências

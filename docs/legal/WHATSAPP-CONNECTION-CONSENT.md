@@ -6,7 +6,7 @@
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** os textos de tela afirmam “não enviará nem responderá mensagens” e “somente leitura”, contradizendo o código atual (pareamento por código, envio de texto e mídias já implementados).
+> **Neste documento, em especial:** a lista de compromissos “não enviará nem responderá mensagens” (Seção 1) e o texto de confirmação “visualização somente leitura… Nenhuma mensagem será enviada ou modificada” (Seção 7) contradizem o código atual (pareamento por código, envio de texto e mídias já implementados).
 
 **Status:** modelo de interface. Não habilitar conexão real até aprovação técnica, contratual e jurídica.  
 **Versão:** 0.1-draft
