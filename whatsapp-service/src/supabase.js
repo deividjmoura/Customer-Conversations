@@ -189,6 +189,12 @@ export function createSupabaseRpc(config) {
         p_media_stored: mediaStored === true,
       });
     },
+    releaseOutboundMediaRequest(connectionId, requestId) {
+      return rpc("release_whatsapp_outbound_media_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+      });
+    },
     async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
       if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
         throw new Error("invalid_media_size");
