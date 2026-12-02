@@ -111,6 +111,11 @@ export async function POST(request: NextRequest) {
     }
     if (!response.ok) {
       console.warn("WhatsApp pairing service rejected the request.");
+      if (response.status === 503) {
+        return NextResponse.json({
+          error: "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão.",
+        }, { status: 503 });
+      }
       const serviceError = typeof result.error === "string" && result.error.trim()
         ? result.error
         : typeof result.message === "string" && result.message.trim()
