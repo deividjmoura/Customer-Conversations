@@ -69,7 +69,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
 | **No repositório** | `0001`–`0028` (completas, na ordem; `0003` é seed demonstrativa) | `supabase/migrations/` |
-| **Validadas em ambiente local/isolado** | contratos estáticos de `0018`, `0022`, `0027` e `0028`; auditoria comportamental multi-tenant em PostgreSQL descartável (inclui conversa da org A ligada a conexão da org B) | CI e auditoria local isolada; não é evidência de produção |
+| **Validadas em ambiente local/isolado (2026-12-02)** | GitHub Actions no commit da PR #48: TypeScript typecheck e Next build aprovados; Vitest 271/271; testes Baileys 131/131; PostgreSQL 16.16 aplicou `0001`–`0028` e auditoria RLS 38/38, incluindo conexão cross-tenant | CI da branch `fix/0028-tenant-scoped-send-ci`; não é evidência de produção |
 | **Aplicadas em produção — evidência explícita** | `0016`–`0017` (corpo do PR #13: “Migrations 0016 e 0017 foram aplicadas em produção. São aditivas.”) | evidência documental, não re-verificada neste repositório |
 | **Baseline anterior presumido em produção — aplicação individual não comprovada** | `0001`–`0015` | **presunção, não registro**: migrations são aplicadas em ordem e as `0016`/`0017` documentadas exigem schema anterior; o serviço de produção descrito no PR #13 (com a conexão principal preservada) depende funcionalmente desse schema. **Nenhuma execução individual foi registrada** — confirmar no SQL Editor/painel antes de qualquer deploy que dependa delas |
 | **Pendentes de aplicação/confirmação em produção** | `0018`–`0028`. Não há evidência de aplicação dessas migrations em produção neste repositório; instruções de deploy e testes locais não comprovam execução remota | verificar cada migration no projeto Supabase correto e aplicar na ordem aprovada; `0026` falha se houver telefones globais duplicados; `0028` é pré-requisito do endpoint de envio de texto do app |
@@ -148,26 +148,17 @@ destino pós-login para aceitar somente caminhos da mesma origem.
 
 ## 5. Modelo de segurança
 
-- RLS está habilitado nas oito tabelas públicas.
-- A view `conversation_summaries` usa `security_invoker = true`,
-  portanto respeita os privilégios e políticas das tabelas base.
-- Todas as políticas de leitura limitam os registros à organização
-  associada ao usuário autenticado.
+- RLS e políticas por organização protegem as tabelas públicas com dados de tenant; o bucket `whatsapp-media` é privado e tem política de leitura escopada.
+- A view `conversation_summaries` usa `security_invoker = true`, portanto respeita os privilégios e políticas das tabelas base.
 - O helper `current_org_id()` fica no schema interno `private`.
-- As políticas antigas de escrita administrativa foram removidas:
-  este produto não permite mutações diretas de conversas, clientes,
-  vendedores, conexões ou mensagens pelo cliente.
-- Clientes anônimos não têm privilégios nas tabelas/views públicas.
-- Clientes autenticados têm leitura apenas nas tabelas/views públicas.
-- A única atualização direta permitida é a coluna `profiles.full_name`;
-  a política também exige que o perfil seja do próprio usuário e da
-  organização atual.
-- A gravação de auditoria ocorre pela função
-  `record_admin_access`, executada com privilégios controlados e
-  validando a organização da conversa.
-- Privilégios padrão também foram ajustados para que novos objetos
-  criados pelo papel de migração não recebam permissões de escrita
-  para clientes.
+- Clientes anônimos não recebem privilégios de leitura/escrita nas tabelas e RPCs operacionais.
+- Clientes autenticados não podem gravar diretamente mensagens, clientes, vendedores ou conexões. As mutações de workflow limitam-se a `status`, `unread_count` e `updated_at`, com RLS da organização.
+- Etiquetas, vínculos e respostas rápidas permitem CRUD com políticas RLS da própria organização.
+- Notas do cliente permitem SELECT/INSERT/UPDATE/DELETE com grants colunares e RLS; as RPCs CRM são `SECURITY INVOKER`.
+- `profiles.full_name` é a única coluna editável em `profiles`; `role` e `organization_id` não podem ser alteradas pelo cliente.
+- Envio de texto não grava mensagem pelo navegador: a RPC `send_outbound_message` exige admin e confirma que conversa, conexão e cliente pertencem ao mesmo tenant antes de liberar o destino ao backend.
+- A gravação de auditoria ocorre pela função `record_admin_access`, que valida a organização da conversa.
+- Privilégios padrão foram ajustados para que novos objetos não recebam permissões de escrita amplas para clientes.
 
 Consulte [SECURITY.md](./SECURITY.md) para a matriz de permissões e
 as verificações executadas.
@@ -175,12 +166,13 @@ as verificações executadas.
 ## 6. Validar RLS e privilégios
 
 As verificações devem confirmar que:
-- `anon` não pode ler nem inserir conversas;
-- `authenticated` pode ler conversas;
-- `authenticated` não pode inserir nem atualizar conversas;
-- `authenticated` pode atualizar `profiles.full_name`, mas não
-  `profiles.role` nem `profiles.organization_id`;
-- um usuário só enxerga registros da própria organização.
+- `anon` não pode ler nem inserir conversas, nem executar RPCs operacionais;
+- `authenticated` pode ler dados do próprio tenant;
+- `authenticated` não pode inserir/alterar conversas ou mensagens diretamente; a única atualização de workflow é limitada às colunas concedidas e à organização do usuário;
+- tags, vínculos, respostas rápidas e notas permitem somente as operações explicitamente concedidas e limitadas por RLS;
+- RPCs CRM usam `SECURITY INVOKER`; envio outbound exige admin e valida conversa, conexão e cliente no mesmo tenant;
+- `profiles.full_name` pode ser atualizado, mas `profiles.role` e `profiles.organization_id` não;
+- um usuário só enxerga ou altera registros da própria organização.
 
 Exemplo de inspeção de privilégios:
 
@@ -193,7 +185,7 @@ select
   has_column_privilege('authenticated', 'public.profiles', 'role', 'update') as user_can_edit_role;
 ```
 
-O resultado esperado é `false, true, false, true, false`.
+O resultado esperado é `false, true, false, true, false` para essas cinco verificações básicas. Elas não substituem os testes específicos de grants de workflow, CRM, tags, respostas rápidas e RPCs; esses cenários são exercitados pela auditoria automatizada em `supabase/rls-audit/`.
 
 ### Teste transacional de isolamento
 
@@ -245,5 +237,4 @@ Antes de iniciar o serviço, confirme que o conjunto de migrations exigido pelo 
    pesquisa, filtros, histórico e painel do cliente.
 6. Verifique os eventos em `admin_conversation_access`.
 
-A integração real com WhatsApp ainda não está implementada. A
-aplicação não recebe nem envia mensagens neste estágio.
+O código de integração WhatsApp está implementado no serviço Baileys: ingestão de mensagens, histórico disponível, envio explícito de texto por administrador e processamento de mídia compatível. A ativação operacional depende de migrations confirmadas, variáveis privadas, volume persistente e pareamento real; isso não é comprovado por testes automatizados.
