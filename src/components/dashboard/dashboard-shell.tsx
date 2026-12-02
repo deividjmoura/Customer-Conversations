@@ -372,6 +372,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       await fetchMessages(conversationId, { force: true });
       router.refresh();
+      return warning;
     },
     [fetchMessages, router],
   );
@@ -391,7 +392,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       form.set("ptt", String(ptt));
       form.set("requestId", requestId);
 
-      await new Promise<void>((resolve, reject) => {
+      const warning = await new Promise<string | null>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `/api/conversations/${conversationId}/media`);
         xhr.responseType = "json";
@@ -404,12 +405,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             reject(new Error(result?.error || "Não foi possível enviar o arquivo."));
             return;
           }
-          if (result.warning) {
-            reject(new Error(result.warning));
-            return;
-          }
           onProgress(100);
-          resolve();
+          resolve(typeof result.warning === "string" && result.warning ? result.warning : null);
         };
         xhr.onerror = () => reject(new Error("Falha de rede durante o envio. Confira a conversa antes de tentar novamente."));
         xhr.ontimeout = () => reject(new Error("O envio demorou demais. Confira a conversa antes de tentar novamente."));
