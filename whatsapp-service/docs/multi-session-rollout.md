@@ -6,7 +6,8 @@ principal (`+5547996162721`) e sem perder dados.
 ## 0. Princípios
 
 - Nada nesta entrega apaga volume, credenciais, conexões, conversas ou mensagens.
-- Migrações novas são **aditivas** (colunas com default, tabelas novas, funções novas).
+- Migrações novas são **aditivas** (colunas, índices, tabelas, políticas e funções); a 0023 disponibiliza uma RPC de exclusão restrita ao serviço, mas nenhuma linha é excluída por aplicar a migration.
+- O status de produção não pode ser inferido deste runbook: consulte `SUPABASE.md` e confirme no projeto Supabase de destino antes de executar qualquer SQL.
 - A RPC antiga de ingestão (`ingest_baileys_message`, 12 parâmetros) permanece instalada para rollback.
 - O serviço novo é compatível com o app antigo (rotas legadas preservadas).
 - Pareamento só é considerado concluído quando `GET /connections/<id>/status` retornar `connected: true` **e** a interface mostrar a conexão como conectada. Teste automatizado não prova pareamento real.
@@ -31,8 +32,14 @@ sobrescrevê-las. Ordem de aplicação:
 | 3 | `0020_quick_replies.sql` | Tabela de respostas rápidas + RLS + grants. |
 | 4 | `0021_message_history_and_pagination.sql` | Coluna `messages.source`, índice de paginação, RPC `ingest_baileys_message_v2`, RPC `list_conversation_messages`. |
 | 5 | `0022_prevent_whatsapp_connection_phone_reassignment.sql` | Endurece `register_whatsapp_connection`: nunca reescreve o telefone de uma conexão, valida `p_account_type` (incluindo NULL) e rejeita telefone/ID de outra conexão. |
+| 6 | `0023_crm_notes_workflow_and_safe_connection_delete.sql` | Notas de clientes, ações de workflow e RPC de exclusão segura restrita ao `service_role`. |
+| 7 | `0024_crm_rpc_invoker_rls.sql` | Converte RPCs do CRM para invoker com RLS e grants de coluna. |
+| 8 | `0025_whatsapp_media_storage.sql` | Bucket privado `whatsapp-media`, status/metadata e RPC de anexação de mídia restrita ao serviço. |
+| 9 | `0026_global_whatsapp_phone_uniqueness.sql` | Índice único global de telefone; aborta se já existirem duplicados. |
+| 10 | `0027_restore_active_seller_connections.sql` | Restaura o filtro de vendedores ativos no inventário Baileys. |
+| 11 | `0028_scoped_outbound_send_authorization.sql` | RPC de envio que valida admin e garante que conversa, conexão e cliente/telefone pertencem ao mesmo tenant. |
 
-Não aplique `0003_seed_demo.sql` em produção (ela agora bloqueia a execução quando encontra dados reais).
+Não aplique `0003_seed_demo.sql` em produção (ela contém dados fictícios e não pertence ao lote operacional). Antes de iniciar, confirme no [SUPABASE.md](../../SUPABASE.md) o estado migration a migration: `0016`–`0017` têm evidência documental histórica; `0001`–`0015` são baseline presumido; `0018`–`0028` não têm evidência de aplicação no ambiente de produção neste repositório. Essa classificação precisa ser confirmada no painel/SQL Editor de destino.
 
 **Compatibilidade de inventário (`list_baileys_connections`)**: a nova versão da
 0018 devolve `connection_id`, `phone_number`, `auto_connect`, `connection_status`
@@ -62,9 +69,31 @@ select auto_connect from public.whatsapp_connections where id = '<connection-id>
 select proname from pg_proc where proname in (
   'ensure_whatsapp_connection','disconnect_whatsapp_connection',
   'enable_whatsapp_connection','list_baileys_connections',
-  'mark_conversation_read','ingest_baileys_message_v2','list_conversation_messages'
+  'mark_conversation_read','ingest_baileys_message_v2','list_conversation_messages',
+  'send_outbound_message','attach_baileys_message_media'
 );
 ```
+
+Verifique também os grants sem executar um envio real:
+
+```sql
+select
+  has_function_privilege('authenticated', 'public.send_outbound_message(uuid)', 'execute') as authenticated_can_authorize_send,
+  has_function_privilege('anon', 'public.send_outbound_message(uuid)', 'execute') as anon_can_authorize_send;
+```
+
+Esperado: `true`, `false`. O teste negativo com conexão de outro tenant pertence ao banco descartável de auditoria; não crie dados inconsistentes em produção para reproduzi-lo.
+
+Antes de aplicar `0026`, confira se o índice global poderá ser criado:
+
+```sql
+select phone_number, count(*)
+from public.whatsapp_connections
+group by phone_number
+having count(*) > 1;
+```
+
+O resultado deve ser vazio. Não altere/apague registros automaticamente para contornar duplicidade; resolva cada caso deliberadamente e com backup.
 
 ## 3. Serviço Baileys
 

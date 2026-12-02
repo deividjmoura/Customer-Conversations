@@ -1,7 +1,6 @@
 # Deploy — Railway
 
-> **Produção roda no Railway.** Este projeto não usa Vercel em nenhuma etapa
-> (build, preview ou produção). O banco, autenticação e Realtime ficam no
+> **Produção roda no Railway.** O banco, autenticação e Realtime ficam no
 > Supabase.
 
 ## Serviços

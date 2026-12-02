@@ -49,3 +49,50 @@ jobs:
 
       - name: Run service tests
         run: npm test
+
+  rls-audit:
+    name: PostgreSQL 16 multi-tenant / migration audit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: audit
+          POSTGRES_DB: cc_audit
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U user -d cc_audit"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGPASSWORD: audit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Wait for disposable PostgreSQL
+        run: |
+          until pg_isready -h 127.0.0.1 -p 55432 -U user -d cc_audit; do sleep 1; done
+      - name: Install audit PostgreSQL driver
+        run: npm install --no-save --package-lock=false pg@8
+      - name: Bootstrap Supabase schema stubs
+        run: psql -h 127.0.0.1 -p 55432 -U user -d cc_audit -v ON_ERROR_STOP=1 -f supabase/rls-audit/bootstrap.sql
+      - name: Apply migrations to disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          for migration in supabase/migrations/*.sql; do
+            echo "Applying $migration"
+            psql -h 127.0.0.1 -p 55432 -U user -d cc_audit -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Run two-tenant RLS and scoped-send audit
+        run: |
+          set -euo pipefail
+          FIXTURE="$(node supabase/rls-audit/fixture.mjs)" node supabase/rls-audit/rls_audit.mjs

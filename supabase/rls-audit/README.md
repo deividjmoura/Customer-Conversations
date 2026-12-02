@@ -22,9 +22,10 @@ the `service_role` (privileged RPCs):
   `update_customer_note` and `list_customer_notes` all fail closed when called
   against another tenant's conversation/note.
 - **A2 scoped send authorization** (`send_outbound_message`, migration 0028):
-  releases the validated `connection_id`/`phone` for a tenant's own
-  conversation and rejects another tenant's conversation with
-  `conversation_not_found`, preventing cross-tenant sends.
+  returns only the validated `connection_id`/`phone` for the caller's own
+  tenant; rejects another tenant's conversation and also a deliberately
+  inconsistent row in which an Org A conversation references an Org B
+  WhatsApp connection. Both failure cases return `conversation_not_found`.
 - **Privileged Baileys RPCs** (`ingest_baileys_message_v2`,
   `set_baileys_connection_status`, `get_baileys_connection_identity`,
   `list_baileys_connections`) work for `service_role` and reject the
@@ -38,44 +39,58 @@ the `service_role` (privileged RPCs):
 
 ## Reproducing
 
-Requirements: a local PostgreSQL (any recent version) reachable with a superuser
-connection. The audit recreates the database from scratch.
+The audit is intentionally isolated. Never point it at a Supabase URL, production
+connection string or a database containing real customer data.
 
-1. Start a disposable PostgreSQL (example using the same embedded-postgres used
-   during the audit):
+```bash
+# Start a disposable PostgreSQL 16 database
+docker run --rm --name cc-audit \
+  -e POSTGRES_USER=user -e POSTGRES_PASSWORD=audit \
+  -e POSTGRES_DB=cc_audit -p 55432:5432 -d postgres:16
 
-   ```bash
-   # one-time: create the database
-   createdb -h 127.0.0.1 -p 55432 cc_audit
-   ```
+# Wait until PostgreSQL is healthy, then create Supabase-compatible stubs
+until docker exec cc-audit pg_isready -U user -d cc_audit; do sleep 1; done
+export PGPASSWORD=audit
+psql -h 127.0.0.1 -p 55432 -U user -d cc_audit \
+  -v ON_ERROR_STOP=1 -f supabase/rls-audit/bootstrap.sql
 
-2. Apply the repository migrations in order, plus Supabase stubs for the
-   `auth` schema (`auth.users`, `auth.uid()`, `auth.role()`, `auth.jwt()`) and
-   the `storage` schema (`storage.buckets`, `storage.objects`,
-   `storage.foldername()`) that the migrations reference. See the setup script
-   used during the audit for the exact stub definitions.
+# Install the audit-only driver without editing the application lockfile
+npm install --no-save --package-lock=false pg@8
 
-3. Create the fixture and run the audit:
+# Apply all migrations in order to this empty, disposable database
+for migration in supabase/migrations/*.sql; do
+  echo "Applying $migration"
+  psql -h 127.0.0.1 -p 55432 -U user -d cc_audit \
+    -v ON_ERROR_STOP=1 -f "$migration"
+done
 
-   ```bash
-   FIXTURE="$(node supabase/rls-audit/fixture.mjs)" \
-     node supabase/rls-audit/rls_audit.mjs
-   ```
+# Recreate two tenants and execute the audit
+FIXTURE="$(node supabase/rls-audit/fixture.mjs)" \
+  node supabase/rls-audit/rls_audit.mjs
+```
 
-The scripts connect to `127.0.0.1:55432`, database `cc_audit`, user `user`.
-Adjust the `HOST`/`PORT`/`USER`/`DB` constants at the top of `rls_audit.mjs` if
-your local PostgreSQL uses different values.
+The fixture deliberately creates one inconsistent relationship that the
+current schema's independent foreign keys allow: a conversation belonging to
+Org A references a WhatsApp connection belonging to Org B. The scoped-send RPC
+must reject it. The fixture deletes/recreates only rows inside `cc_audit`.
+
+Scripts use `127.0.0.1:55432`, database `cc_audit`, user `user`; change the
+constants at the top of `fixture.mjs` and `rls_audit.mjs` only when using another
+disposable local PostgreSQL. `bootstrap.sql` provides the minimum `auth` and
+`storage` schema stubs required by migrations; it does not emulate Supabase Auth.
 
 ## Result (2026-12-02)
 
-- PostgreSQL 19.0.0-beta.20 (embedded, local, disposable)
-- Migrations applied: 0001–0028 (all 28), plus auth/storage stubs
-- Audit: **37 passed, 0 failed**
+- PostgreSQL 16.16 (GitHub Actions, disposable service container)
+- Migrations applied: `0001`–`0028` (all 28 SQL files, including the demo seed only inside the empty disposable database), plus auth/storage stubs
+- Audit: **38 passed, 0 failed**
 
-No cross-tenant isolation failure was found. The audit confirmed that RLS
-policies, `SECURITY DEFINER`/`SECURITY INVOKER` choices, `search_path` settings,
-grants/revokes and the `private.current_org_id()` helper together prevent
-cross-tenant reads, writes, privileged RPC misuse and UUID tampering.
+No cross-tenant isolation failure was found. In particular, an Org A
+conversation deliberately linked to an Org B WhatsApp connection was rejected
+by `send_outbound_message` with the same generic not-found response used for
+cross-tenant conversations. The audit also exercised RLS reads/writes,
+privileged RPC grants, the `search_path` settings and
+`private.current_org_id()` helper.
 
 ## Limitations
 

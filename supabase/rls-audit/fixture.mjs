@@ -40,6 +40,12 @@ const custB = (await c.query("insert into customers (organization_id, name, phon
 
 const convA = (await c.query("insert into conversations (organization_id, customer_id, seller_id, whatsapp_connection_id, status) values ($1,$2,$3,$4,'open') returning id", [orgA, custA, sellerA, connA])).rows[0].id;
 const convB = (await c.query("insert into conversations (organization_id, customer_id, seller_id, whatsapp_connection_id, status) values ($1,$2,$3,$4,'open') returning id", [orgB, custB, sellerB, connB])).rows[0].id;
+// Inconsistência deliberada: todos os IDs têm FK válida, mas a conversa A
+// aponta para uma conexão que pertence à organização B.
+const convAWithForeignConnection = (await c.query(
+  "insert into conversations (organization_id, customer_id, seller_id, whatsapp_connection_id, status) values ($1,$2,$3,$4,'open') returning id",
+  [orgA, custA, sellerA, connB],
+)).rows[0].id;
 
 await c.query("insert into messages (organization_id, conversation_id, external_message_id, direction, message_type, content, sender_name, sent_at, source) values ($1,$2,'ext-a1','inbound','text','Olá A','Cliente',now(),'live')", [orgA, convA]);
 await c.query("insert into messages (organization_id, conversation_id, external_message_id, direction, message_type, content, sender_name, sent_at, source) values ($1,$2,'ext-b1','inbound','text','Olá B','Cliente',now(),'live')", [orgB, convB]);
@@ -55,5 +61,5 @@ const qrB = (await c.query("insert into quick_replies (organization_id, shortcut
 const noteA = (await c.query("insert into customer_notes (organization_id, customer_id, author_id, content) values ($1,$2,$3,'Nota A') returning id", [orgA, custA, uidA])).rows[0].id;
 const noteB = (await c.query("insert into customer_notes (organization_id, customer_id, author_id, content) values ($1,$2,$3,'Nota B') returning id", [orgB, custB, uidB])).rows[0].id;
 
-console.log(JSON.stringify({ orgA, orgB, uidA, uidB, sellerA, sellerAInactive, sellerB, connA, connB, custA, custB, convA, convB, tagA, tagB, qrA, qrB, noteA, noteB }, null, 2));
+console.log(JSON.stringify({ orgA, orgB, uidA, uidB, sellerA, sellerAInactive, sellerB, connA, connB, custA, custB, convA, convB, convAWithForeignConnection, tagA, tagB, qrA, qrB, noteA, noteB }, null, 2));
 await c.end();

@@ -118,7 +118,11 @@ Estrutura em `supabase/migrations/`:
 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
 | `0005_realtime.sql` | Publicação Realtime e índice. |
 | `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
-| `0016`–`0019` | Ciclo de vida por conexão, etiquetas, respostas rápidas, origem das mensagens e paginação do histórico. |
+| `0016`–`0018` | Inventário e ciclo de vida das conexões, desconectar/reconectar, status e leitura de conversa. |
+| `0019`–`0021` | Etiquetas, respostas rápidas, origem inbound/history e paginação do histórico. |
+| `0022`–`0024` | Proteção contra reassociação de telefone, CRM (notas/workflow) e RPCs com RLS/grants. |
+| `0025`–`0027` | Bucket privado de mídia, unicidade global de telefone e filtro de vendedores ativos no inventário. |
+| `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
 
@@ -138,6 +142,4 @@ O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
 
 ## Escopo atual
 
-O foco é atendimento de conversas WhatsApp com múltiplos telefones e envio
-de texto. Kanban, agendamentos, respostas rápidas e envio de mídia do projeto
-de referência ainda não foram importados.
+O escopo atual inclui atendimento Kanban, conexões WhatsApp multi-sessão, recebimento e histórico disponível, envio de texto solicitado por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios e vídeos compatíveis. Agendamentos não fazem parte do produto neste estágio.

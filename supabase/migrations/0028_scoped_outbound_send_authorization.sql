@@ -49,6 +49,17 @@ begin
     raise exception 'conversation_not_found' using errcode = '22023';
   end if;
 
+  -- A FK valida a existência do ID, não a coerência do tenant. Falhe fechado
+  -- se uma conversa estiver ligada a uma conexão registrada em outra org.
+  if not exists (
+    select 1
+    from public.whatsapp_connections wc
+    where wc.id = v_connection_id
+      and wc.organization_id = v_org_id
+  ) then
+    raise exception 'conversation_not_found' using errcode = '22023';
+  end if;
+
   select cu.phone_number
     into v_phone
   from public.customers cu

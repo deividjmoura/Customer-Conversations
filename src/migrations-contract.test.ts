@@ -152,3 +152,53 @@ describe("0027 — restaura o filtro de vendedores ativos em list_baileys_connec
     expect(sql0027).not.toMatch(/\binsert\s+into\b/i);
   });
 });
+
+
+const sql0028 = readMigration("0028_scoped_outbound_send_authorization.sql");
+const sendBody0028 = functionBody(
+  sql0028,
+  "create or replace function public.send_outbound_message(",
+);
+
+describe("0028 — autorização de envio com escopo de tenant", () => {
+  it("exige usuário autenticado e perfil admin", () => {
+    expect(sendBody0028).toContain("if auth.uid() is null then");
+    expect(sendBody0028).toContain("p.role");
+    expect(sendBody0028).toContain("v_profile_role <> 'admin'");
+    expect(sendBody0028).toContain("private.current_org_id()");
+  });
+
+  it("rejeita conversa inexistente ou de outro tenant", () => {
+    expect(sendBody0028).toContain("c.id = p_conversation_id");
+    expect(sendBody0028).toContain("c.organization_id = private.current_org_id()");
+    expect(sendBody0028).toContain("raise exception 'conversation_not_found' using errcode = '22023'");
+  });
+
+  it("confirma que a conexão da conversa pertence à mesma organização", () => {
+    const connectionCheck = sendBody0028.indexOf("from public.whatsapp_connections wc");
+    const organizationCheck = sendBody0028.indexOf("wc.organization_id = v_org_id", connectionCheck);
+    const customerCheck = sendBody0028.indexOf("from public.customers cu");
+    const returnIndex = sendBody0028.indexOf("return jsonb_build_object");
+    expect(connectionCheck).toBeGreaterThan(-1);
+    expect(organizationCheck).toBeGreaterThan(connectionCheck);
+    expect(customerCheck).toBeGreaterThan(organizationCheck);
+    expect(returnIndex).toBeGreaterThan(customerCheck);
+  });
+
+  it("valida o cliente na mesma organização e telefone E.164 antes de liberar os dados", () => {
+    expect(sendBody0028).toContain("cu.organization_id = v_org_id");
+    expect(sendBody0028).toContain("cu.phone_number ~ '^\\+[1-9][0-9]{7,14}$'");
+    expect(sendBody0028).toContain("'connection_id', v_connection_id");
+    expect(sendBody0028).toContain("'phone', v_phone");
+  });
+
+  it("concede execução somente ao usuário autenticado e recarrega o schema", () => {
+    expect(sql0028).toContain(
+      "revoke all on function public.send_outbound_message(uuid) from public, anon, authenticated;",
+    );
+    expect(sql0028).toContain(
+      "grant execute on function public.send_outbound_message(uuid) to authenticated;",
+    );
+    expect(sql0028).toContain("notify pgrst, 'reload schema'");
+  });
+});

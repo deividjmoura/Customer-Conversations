@@ -56,6 +56,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 24 | `0025_whatsapp_media_storage.sql` | Bucket privado `whatsapp-media` e anexação de mídia às mensagens (RPC restrita ao serviço). |
 | 25 | `0026_global_whatsapp_phone_uniqueness.sql` | Índice único **global** de `phone_number` — fecha corridas de registro concorrente; falha fechada (23505) se existirem duplicados, sem apagar/reassociar nada. |
 | 26 | `0027_restore_active_seller_connections.sql` | Restaura o filtro `s.active = true` em `list_baileys_connections` (inventário de restauração apenas de vendedores ativos), preservando o superconjunto de colunas da 0018. |
+| 27 | `0028_scoped_outbound_send_authorization.sql` | RPC `send_outbound_message`: autoriza envio apenas para admin e valida tenant da conversa, conexão WhatsApp e cliente/telefone antes de devolver `connection_id` e telefone ao servidor. |
 
 ### Status das migrations (atualizado em 2026-12-02)
 
@@ -67,14 +68,14 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **No repositório** | `0001`–`0027` (completas, na ordem) | `supabase/migrations/` |
-| **Validadas em ambiente local/isolado** | contrato estático de todas (CI); validação comportamental de `0018`/`0022` em PostgreSQL isolado (59/59 asserções, descrita em `docs/integracao-producao-estabilizacao.md`) | testes do repositório |
+| **No repositório** | `0001`–`0028` (completas, na ordem; `0003` é seed demonstrativa) | `supabase/migrations/` |
+| **Validadas em ambiente local/isolado (2026-12-02)** | GitHub Actions no commit da PR #48: TypeScript typecheck e Next build aprovados; Vitest 271/271; testes Baileys 131/131; PostgreSQL 16.16 aplicou `0001`–`0028` e auditoria RLS 38/38, incluindo conexão cross-tenant | CI da branch `fix/0028-tenant-scoped-send-ci`; não é evidência de produção |
 | **Aplicadas em produção — evidência explícita** | `0016`–`0017` (corpo do PR #13: “Migrations 0016 e 0017 foram aplicadas em produção. São aditivas.”) | evidência documental, não re-verificada neste repositório |
 | **Baseline anterior presumido em produção — aplicação individual não comprovada** | `0001`–`0015` | **presunção, não registro**: migrations são aplicadas em ordem e as `0016`/`0017` documentadas exigem schema anterior; o serviço de produção descrito no PR #13 (com a conexão principal preservada) depende funcionalmente desse schema. **Nenhuma execução individual foi registrada** — confirmar no SQL Editor/painel antes de qualquer deploy que dependa delas |
-| **Pendentes de aplicação/confirmação em produção** | `0018`–`0027`. `0018`/`0019` **sem evidência de aplicação em produção**: o item “`0016` → `0019`” do checklist em `docs/railway-operations.md` é instrução de deploy, não registro de execução; a validação comportamental local da `0018` (59/59) não constitui evidência de produção | aplicar/confirmar na ordem, uma por vez, antes do deploy correspondente; `0026` falha se houver telefones duplicados (resolvê-los deliberadamente antes) |
+| **Pendentes de aplicação/confirmação em produção** | `0018`–`0028`. Não há evidência de aplicação dessas migrations em produção neste repositório; instruções de deploy e testes locais não comprovam execução remota | verificar cada migration no projeto Supabase correto e aplicar na ordem aprovada; `0026` falha se houver telefones globais duplicados; `0028` é pré-requisito do endpoint de envio de texto do app |
 
 
-> As migrações `0016`–`0027` são **aditivas** (nenhuma apaga dados, credenciais
+> As migrações `0016`–`0028` são **aditivas** (nenhuma apaga dados, credenciais
 > ou mensagens) e necessárias para o pareamento de um segundo número, para as
 > etiquetas/respostas rápidas, para a paginação do histórico e para o endureci-
 > mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app.
@@ -113,11 +114,10 @@ separar a seed do conjunto de migrations.
 | `enable_whatsapp_connection(connection_id)` | `authenticated` (admin) | `auto_connect = true`, status `pending` quando aplicável. |
 | `mark_conversation_read(conversation_id)` | `authenticated` (membro) | Zera o contador de não lidas, idempotente. |
 | `list_conversation_messages(conversation_id, limit, before_sent_at, before_id)` | `authenticated` (membro) | Paginação por cursor estável dentro da organização. |
-| `record_admin_access(...)` | `authenticated` | Auditoria de leitura. |
+| `record_admin_access(...)` | `authenticated` | Auditoria de leitura e ações administrativas autorizadas. |
+| `send_outbound_message(conversation_id)` | `authenticated` (somente admin da organização) | Valida conversa, conexão WhatsApp e cliente/telefone no mesmo tenant; devolve somente o escopo necessário ao backend. |
 
-Nenhuma dessas RPCs pode ser executada pelo papel `anon`. Dados de mensagens
-continuam imutáveis para o cliente: as únicas escritas permitidas por RLS são
-etiquetas, vínculos conversa↔etiqueta e respostas rápidas da própria organização.
+Nenhuma dessas RPCs pode ser executada pelo papel `anon`. O navegador não grava linhas diretamente em `messages`: o envio de texto é uma ação explícita de administrador, autorizada por `send_outbound_message` e encaminhada pelo backend ao serviço Baileys. As escritas diretas do cliente via RLS permanecem limitadas a etiquetas, vínculos, respostas rápidas e notas/workflow conforme grants e políticas específicas.
 
 ## 4. Autenticação
 
@@ -148,26 +148,17 @@ destino pós-login para aceitar somente caminhos da mesma origem.
 
 ## 5. Modelo de segurança
 
-- RLS está habilitado nas oito tabelas públicas.
-- A view `conversation_summaries` usa `security_invoker = true`,
-  portanto respeita os privilégios e políticas das tabelas base.
-- Todas as políticas de leitura limitam os registros à organização
-  associada ao usuário autenticado.
+- RLS e políticas por organização protegem as tabelas públicas com dados de tenant; o bucket `whatsapp-media` é privado e tem política de leitura escopada.
+- A view `conversation_summaries` usa `security_invoker = true`, portanto respeita os privilégios e políticas das tabelas base.
 - O helper `current_org_id()` fica no schema interno `private`.
-- As políticas antigas de escrita administrativa foram removidas:
-  este produto não permite mutações diretas de conversas, clientes,
-  vendedores, conexões ou mensagens pelo cliente.
-- Clientes anônimos não têm privilégios nas tabelas/views públicas.
-- Clientes autenticados têm leitura apenas nas tabelas/views públicas.
-- A única atualização direta permitida é a coluna `profiles.full_name`;
-  a política também exige que o perfil seja do próprio usuário e da
-  organização atual.
-- A gravação de auditoria ocorre pela função
-  `record_admin_access`, executada com privilégios controlados e
-  validando a organização da conversa.
-- Privilégios padrão também foram ajustados para que novos objetos
-  criados pelo papel de migração não recebam permissões de escrita
-  para clientes.
+- Clientes anônimos não recebem privilégios de leitura/escrita nas tabelas e RPCs operacionais.
+- Clientes autenticados não podem gravar diretamente mensagens, clientes, vendedores ou conexões. As mutações de workflow limitam-se a `status`, `unread_count` e `updated_at`, com RLS da organização.
+- Etiquetas, vínculos e respostas rápidas permitem CRUD com políticas RLS da própria organização.
+- Notas do cliente permitem SELECT/INSERT/UPDATE/DELETE com grants colunares e RLS; as RPCs CRM são `SECURITY INVOKER`.
+- `profiles.full_name` é a única coluna editável em `profiles`; `role` e `organization_id` não podem ser alteradas pelo cliente.
+- Envio de texto não grava mensagem pelo navegador: a RPC `send_outbound_message` exige admin e confirma que conversa, conexão e cliente pertencem ao mesmo tenant antes de liberar o destino ao backend.
+- A gravação de auditoria ocorre pela função `record_admin_access`, que valida a organização da conversa.
+- Privilégios padrão foram ajustados para que novos objetos não recebam permissões de escrita amplas para clientes.
 
 Consulte [SECURITY.md](./SECURITY.md) para a matriz de permissões e
 as verificações executadas.
@@ -175,12 +166,13 @@ as verificações executadas.
 ## 6. Validar RLS e privilégios
 
 As verificações devem confirmar que:
-- `anon` não pode ler nem inserir conversas;
-- `authenticated` pode ler conversas;
-- `authenticated` não pode inserir nem atualizar conversas;
-- `authenticated` pode atualizar `profiles.full_name`, mas não
-  `profiles.role` nem `profiles.organization_id`;
-- um usuário só enxerga registros da própria organização.
+- `anon` não pode ler nem inserir conversas, nem executar RPCs operacionais;
+- `authenticated` pode ler dados do próprio tenant;
+- `authenticated` não pode inserir/alterar conversas ou mensagens diretamente; a única atualização de workflow é limitada às colunas concedidas e à organização do usuário;
+- tags, vínculos, respostas rápidas e notas permitem somente as operações explicitamente concedidas e limitadas por RLS;
+- RPCs CRM usam `SECURITY INVOKER`; envio outbound exige admin e valida conversa, conexão e cliente no mesmo tenant;
+- `profiles.full_name` pode ser atualizado, mas `profiles.role` e `profiles.organization_id` não;
+- um usuário só enxerga ou altera registros da própria organização.
 
 Exemplo de inspeção de privilégios:
 
@@ -193,7 +185,7 @@ select
   has_column_privilege('authenticated', 'public.profiles', 'role', 'update') as user_can_edit_role;
 ```
 
-O resultado esperado é `false, true, false, true, false`.
+O resultado esperado é `false, true, false, true, false` para essas cinco verificações básicas. Elas não substituem os testes específicos de grants de workflow, CRM, tags, respostas rápidas e RPCs; esses cenários são exercitados pela auditoria automatizada em `supabase/rls-audit/`.
 
 ### Teste transacional de isolamento
 
@@ -231,9 +223,9 @@ Nunca execute essa instrução sem confirmar o slug e o ambiente.
 
 ## 8. Conector WhatsApp Baileys
 
-O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. Ele usa uma sessão vinculada via Baileys e chama exclusivamente as RPCs `ingest_baileys_message` e `set_baileys_connection_status`. A chave `SUPABASE_SERVICE_ROLE_KEY` deve existir somente nas variáveis privadas do serviço Railway. Nunca a configure em variáveis `NEXT_PUBLIC_*`.
+O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. O Baileys usa RPCs privilegiadas para inventário/identidade de conexões, ingestão inbound e outbound, status e anexos de mídia (`service_role`). O painel web não recebe essa chave: o envio de texto começa numa rota autenticada de administrador, que chama `send_outbound_message` com o ID da conversa; somente `connection_id` e telefone validados são encaminhados ao Baileys pelo backend com token privado. `SUPABASE_SERVICE_ROLE_KEY` existe apenas nas variáveis privadas do Railway.
 
-Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, crie uma linha válida em `whatsapp_connections` vinculada a um vendedor da mesma organização e configure o volume persistente `/app/data`. O cadastro de vendedor/conexão ainda não tem tela administrativa; faça essa preparação por operação administrativa controlada, nunca com credenciais privilegiadas no navegador. Configure `WHATSAPP_CONNECT_ENABLED=true` somente quando migration, conexão, variáveis e volume estiverem prontos. O conector captura mensagens diretas recebidas e enviadas pela conta vinculada, sem envio ou resposta automática. Grupos, histórico, status, broadcasts, JIDs LID e mídias binárias ficam fora do escopo. Veja `whatsapp-service/README.md` para pareamento e configuração da Railway.
+Antes de iniciar o serviço, confirme que o conjunto de migrations exigido pelo release está aplicado; a tabela de status acima é a fonte de verdade documental, mas não substitui a verificação no projeto Supabase de destino. Configure o volume persistente e as variáveis privadas do Railway. O painel Conexões administra os números; não insira credenciais ou chaves privilegiadas no navegador. O serviço recebe mensagens e eventos de histórico disponíveis, persiste mensagens inbound/outbound, baixa mídias compatíveis para o bucket privado `whatsapp-media` (limite de 25 MiB) e envia texto apenas quando solicitado por administrador no painel. Não há resposta automática/bot. Grupos, status, broadcasts e JIDs LID isolados permanecem fora do escopo. Veja `whatsapp-service/README.md` e `whatsapp-service/docs/multi-session-rollout.md`.
 
 ## 9. Testar a aplicação
 
@@ -245,5 +237,4 @@ Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, c
    pesquisa, filtros, histórico e painel do cliente.
 6. Verifique os eventos em `admin_conversation_access`.
 
-A integração real com WhatsApp ainda não está implementada. A
-aplicação não recebe nem envia mensagens neste estágio.
+O código de integração WhatsApp está implementado no serviço Baileys: ingestão de mensagens, histórico disponível, envio explícito de texto por administrador e processamento de mídia compatível. A ativação operacional depende de migrations confirmadas, variáveis privadas, volume persistente e pareamento real; isso não é comprovado por testes automatizados.
