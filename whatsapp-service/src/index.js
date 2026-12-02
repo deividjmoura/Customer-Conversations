@@ -416,16 +416,16 @@ async function connect() {
       }
     });
 
-    socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
-      if (requestId || !["notify", "append"].includes(type) || !supabase) return;
+    async function ingestMessages(messages, source) {
+      if (!supabase || !Array.isArray(messages) || messages.length === 0) return;
       const events = [];
-      for (const message of messages ?? []) {
+      for (const message of messages) {
         try {
           const event = normalizeBaileysMessage(message);
           if (event) events.push(event);
         } catch {
           metrics.ingestionFailed += 1;
-          console.warn("Inbound message normalization failed.");
+          console.warn(`Inbound ${source} message normalization failed.`);
         }
       }
       const outcomes = await settleInBatches(events, event => supabase.ingest(event), 5);
@@ -433,9 +433,37 @@ async function connect() {
         if (outcome.status === "fulfilled") metrics.ingestionSucceeded += 1;
         else {
           metrics.ingestionFailed += 1;
-          console.warn("Inbound message persistence failed.");
+          console.warn(`Inbound ${source} message persistence failed.`);
         }
       }
+      if (events.length) {
+        console.log(`WhatsApp ${source} ingestion batch processed.`, {
+          received: messages.length,
+          eligible: events.length,
+          succeeded: outcomes.filter(item => item.status === "fulfilled").length,
+          failed: outcomes.filter(item => item.status === "rejected").length,
+        });
+      }
+    }
+
+    // History arrives separately from live messages. This handles the initial
+    // incremental sync without requesting the potentially large full archive.
+    socket.ev.on("messaging-history.set", async ({ messages, syncType, isLatest, progress }) => {
+      if (!supabase) return;
+      console.log("WhatsApp history sync received.", {
+        messages: Array.isArray(messages) ? messages.length : 0,
+        syncType: syncType ?? null,
+        isLatest: isLatest ?? null,
+        progress: progress ?? null,
+      });
+      await ingestMessages(messages, "history");
+    });
+
+    socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      // Baileys documents requestId upserts as phone-requested placeholder
+      // resends. Drop them to avoid treating history placeholders as new chats.
+      if (requestId || !["notify", "append"].includes(type)) return;
+      await ingestMessages(messages, "live");
     });
   } catch (error) {
     connecting = false;
