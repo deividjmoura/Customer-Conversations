@@ -51,13 +51,14 @@ export function patchSource(source) {
     `${indent}}`,
   ].join(newline);
 
-  const insertionPoint = absoluteDeclarationIndex + declaration.length;
+  const declarationEnd = absoluteDeclarationIndex + declaration.length;
+  const insertionPoint = declarationEnd + (source[declarationEnd] === ";" ? 1 : 0);
   const patched =
     source.slice(0, insertionPoint) +
     newline +
     guard +
     newline +
-    source.slice(insertionPoint + (source[insertionPoint] === ";" ? 1 : 0));
+    source.slice(insertionPoint);
 
   const patchedCaseStart = patched.indexOf("case 'link_code_companion_reg':");
   const patchedCaseEnd = patched.indexOf("case 'privacy_token':", patchedCaseStart);
