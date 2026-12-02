@@ -555,7 +555,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       {/* Gaveta de informações do cliente */}
       {selectedConversation && !chatMinimized && infoOpen && (
-        <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Informações do cliente">
+        <div id="customer-info-drawer" className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label="Informações do cliente">
           <div
             className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
             onClick={() => setInfoOpen(false)}
@@ -568,6 +568,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               mode={data.mode}
               tags={tags}
               onTagsChanged={handleTagsChanged}
+              onConversationChanged={() => router.refresh()}
               onClose={() => setInfoOpen(false)}
             />
           </div>
