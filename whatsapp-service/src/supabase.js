@@ -121,7 +121,7 @@ export function createSupabaseRpc(config) {
           apikey: config.serviceRoleKey,
           Authorization: `Bearer ${config.serviceRoleKey}`,
           "Content-Type": mimeType,
-          "Cache-Control": "private, max-age=3600",
+          "Cache-Control": "max-age=3600",
           "x-upsert": "true",
         },
         body: buffer,
