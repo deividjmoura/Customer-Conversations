@@ -600,7 +600,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           <div className="absolute inset-y-0 right-0 w-[21.5rem] max-w-[92vw] animate-slide-left border-l border-line bg-surface shadow-drawer">
             <CustomerInfoPanel
               conversation={selectedConversation}
-              messages={messages}
+              messages={selectedId ? messagesCache[selectedId] ?? [] : []}
               mode={data.mode}
               tags={tags}
               onTagsChanged={handleTagsChanged}
