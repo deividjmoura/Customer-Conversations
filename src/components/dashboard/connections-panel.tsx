@@ -6,11 +6,12 @@ import { ACCOUNT_TYPE_LABELS, CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { prettyPhone } from "@/lib/design";
 import { connectionTone } from "@/lib/status";
-import { Alert, Spinner } from "@/components/ui/feedback";
+import { Alert, Banner, EmptyState } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/overlay";
+import { Dialog } from "@/components/ui/overlay";
 import { StatusPill } from "@/components/ui/badge";
-import { PhoneIcon, PlugIcon, PlusIcon, WifiIcon, WifiOffIcon } from "@/components/ui/icons";
+import { List, ListItem } from "@/components/ui/list";
+import { PhoneIcon, PlugIcon, PlusIcon } from "@/components/ui/icons";
 import { ConnectionDeleteControl } from "./connection-delete-control";
 
 interface ConnectionsPanelProps {
@@ -34,26 +35,25 @@ export function ConnectionsPanel({
   onChanged,
 }: ConnectionsPanelProps) {
   return (
-    <Modal
+    <Dialog
       open={open}
       onClose={onClose}
       title="Conexões WhatsApp"
-      description="Cada número tem sessão própria. Desconectar não exclui a conexão, as conversas nem as credenciais."
-      icon={<PlugIcon className="h-4 w-4" />}
-      size="lg"
+      description="Cada número é uma conexão independente com sessão própria."
+      icon={<PlugIcon />}
+      size="connections"
       headerActions={
-        <Button size="sm" className="h-8 gap-1.5" onClick={onNewConnection}>
-          <PlusIcon className="h-3.5 w-3.5" />
+        <Button size="sm" variant="primary" onClick={onNewConnection}>
+          <PlusIcon className="h-4 w-4" />
           Nova conexão
         </Button>
       }
       footer={
         <>
-          <span className="mr-auto max-w-sm text-[11px] leading-4 text-ink-subtle">
-            “Redefinir sessão” é uma operação separada, destrutiva apenas das credenciais locais, e não é
-            executada por esta tela.
+          <span className="mr-auto max-w-md text-aux text-ink-3">
+            Reconectar retoma a sessão existente; Novo código pareia novamente sem apagar conversas.
           </span>
-          <Button variant="secondary" size="sm" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             Fechar
           </Button>
         </>
@@ -66,7 +66,7 @@ export function ConnectionsPanel({
         onNewConnection={onNewConnection}
         onChanged={onChanged}
       />
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -82,11 +82,15 @@ export function ConnectionsContent({
   onChanged,
 }: Omit<ConnectionsPanelProps, "open" | "onClose">) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ type: "success" | "warning" | "error"; text: string } | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<{
+    type: "success" | "warning" | "error";
+    text: string;
+  } | null>(null);
 
-  const runAction = async (connection: ConnectionOverview, action: "disconnect" | "reconnect") => {
+  const runAction = async (
+    connection: ConnectionOverview,
+    action: "disconnect" | "reconnect",
+  ) => {
     const key = `${connection.id}:${action}`;
     setBusy(key);
     setNotice(null);
@@ -109,7 +113,10 @@ export function ConnectionsContent({
             : body.error ?? "Não foi possível concluir a ação.",
         });
       } else if (body.serviceConfirmed === false) {
-        setNotice({ type: "warning", text: body.warning ?? "Ação registrada, mas não confirmada pelo serviço." });
+        setNotice({
+          type: "warning",
+          text: body.warning ?? "Ação registrada, mas não confirmada pelo serviço.",
+        });
       } else {
         setNotice({
           type: "success",
@@ -128,141 +135,156 @@ export function ConnectionsContent({
   };
 
   return (
-      <div className="space-y-3">
-        {!serviceAvailable && (
-          <Alert tone="warning" title="Serviço WhatsApp indisponível">
-            O serviço (Railway) não respondeu a esta consulta. Os estados abaixo vêm do banco de dados e as
-            ações podem não ser confirmadas pelo serviço.
-          </Alert>
-        )}
+    <div className="space-y-4">
+      {!serviceAvailable && (
+        <Banner tone="warning">
+          Serviço de conexão indisponível no momento. As conversas salvas continuam acessíveis.
+        </Banner>
+      )}
 
-        {connections.length === 0 && (
-          <div className="rounded-panel border border-dashed border-line px-4 py-10 text-center">
-            <p className="text-[13px] font-semibold text-ink">Nenhuma conexão cadastrada</p>
-            <p className="mx-auto mt-1 max-w-xs text-[11.5px] leading-5 text-ink-subtle">
-              Use “Nova conexão” para cadastrar o primeiro número e gerar o código de pareamento.
-            </p>
-            <Button size="sm" className="mt-4 gap-1.5" onClick={onNewConnection}>
-              <PlusIcon className="h-3.5 w-3.5" />
-              Nova conexão
-            </Button>
-          </div>
-        )}
+      {connections.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-line bg-surface-2">
+          <EmptyState
+            icon={<PhoneIcon />}
+            title="Nenhuma conexão cadastrada"
+            description="Use “Nova conexão” para cadastrar o primeiro número e gerar o código de pareamento."
+            action={
+              <Button variant="primary" size="sm" onClick={onNewConnection}>
+                <PlusIcon className="h-4 w-4" />
+                Nova conexão
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <List aria-label="Conexões WhatsApp cadastradas">
+          {connections.map((connection) => {
+            const disconnecting = busy === `${connection.id}:disconnect`;
+            const reconnecting = busy === `${connection.id}:reconnect`;
+            const liveConnected = connection.service_connected === true;
+            const isConnected = connection.connection_status === "connected";
+            const serviceDown = connection.service_connected === null;
 
-        {connections.map((connection) => {
-          const disconnecting = busy === `${connection.id}:disconnect`;
-          const reconnecting = busy === `${connection.id}:reconnect`;
-          const liveConnected = connection.service_connected === true;
+            return (
+              <ListItem
+                key={connection.id}
+                className="flex flex-col gap-3 max-[560px]:items-stretch min-[561px]:flex-row min-[561px]:items-center min-[561px]:justify-between"
+              >
+                {/* Esquerda: ícone + telefone (nunca quebra) + pílula + subtítulo */}
+                <div className="flex min-w-0 items-start gap-3">
+                  <span
+                    className={cn(
+                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-control",
+                      isConnected
+                        ? "bg-primary-tint text-primary"
+                        : connection.connection_status === "error"
+                          ? "bg-danger-tint text-danger"
+                          : "bg-surface-2 text-ink-3",
+                    )}
+                  >
+                    <PhoneIcon className="h-5 w-5" />
+                  </span>
 
-          return (
-            <article
-              key={connection.id}
-              className="rounded-panel border border-line bg-surface p-3.5 shadow-card"
-            >
-              <div className="flex flex-wrap items-start gap-3">
-                <span
-                  className={cn(
-                    "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset",
-                    connection.connection_status === "connected"
-                      ? "bg-success-soft text-success ring-success/15"
-                      : connection.connection_status === "error"
-                        ? "bg-danger-soft text-danger ring-danger/15"
-                        : "bg-raised text-ink-subtle ring-line",
-                  )}
-                >
-                  <PhoneIcon className="h-4 w-4" />
-                </span>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[13.5px] font-semibold tracking-tight text-ink">
-                      {prettyPhone(connection.phone_number)}
-                    </h3>
-                    <StatusPill
-                      tone={connectionTone(connection.connection_status)}
-                      label={CONNECTION_STATUS_LABELS[connection.connection_status]}
-                    />
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 text-[10.5px] font-medium",
-                        liveConnected ? "text-success" : "text-ink-faint",
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="whitespace-nowrap text-base font-semibold tracking-tight tabular-nums text-ink">
+                        {prettyPhone(connection.phone_number)}
+                      </h3>
+                      <StatusPill
+                        tone={connectionTone(connection.connection_status)}
+                        label={CONNECTION_STATUS_LABELS[connection.connection_status]}
+                      />
+                      {serviceDown && (
+                        <StatusPill tone="neutral" label="Indisponível" />
                       )}
-                      title="Estado reportado pelo serviço Baileys"
-                    >
-                      {liveConnected ? <WifiIcon className="h-3 w-3" /> : <WifiOffIcon className="h-3 w-3" />}
-                      {connection.service_connected === null
-                        ? "serviço indisponível"
-                        : liveConnected
-                          ? "sessão ativa"
-                          : "sessão inativa"}
-                    </span>
+                    </div>
+
+                    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-aux text-ink-2">
+                      <span>{ACCOUNT_TYPE_LABELS[connection.account_type]}</span>
+                      <span className="text-ink-3" aria-hidden="true">
+                        ·
+                      </span>
+                      <span>
+                        {connection.auto_connect
+                          ? "Reconexão automática"
+                          : "Sem reconexão automática"}
+                      </span>
+                      {!isConnected && (
+                        <>
+                          <span className="text-ink-3" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-ink-3">
+                            Sessão desconectada — reconecte ou gere novo código
+                          </span>
+                        </>
+                      )}
+                      {connection.service_pairing_pending && (
+                        <>
+                          <span className="text-ink-3" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="font-medium text-primary">Código pendente</span>
+                        </>
+                      )}
+                    </p>
                   </div>
-
-                  <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-ink-subtle">
-                    {/* TODO(vendedores): exibição do vendedor oculta
-                        temporariamente — funcionalidade "Vendedores" removida
-                        da interface. connection.seller_name segue no modelo. */}
-                    <span aria-hidden>·</span>
-                    <span>{ACCOUNT_TYPE_LABELS[connection.account_type]}</span>
-                    {!connection.auto_connect && (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="text-warning">não restaura automaticamente</span>
-                      </>
-                    )}
-                    {connection.service_pairing_pending && (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="text-accent">código pendente</span>
-                      </>
-                    )}
-                  </p>
-
-                  <p className="mt-1 truncate font-mono text-[10.5px] text-ink-faint" title={connection.id}>
-                    {connection.id}
-                    {connection.service_last_close_code !== null
-                      ? ` · fechamento ${connection.service_last_close_code}`
-                      : ""}
-                    {connection.service_registered === false ? " · sem credenciais" : ""}
-                  </p>
                 </div>
 
-                <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-                  <Button size="sm" className="h-8" onClick={() => onPair(connection)}>
-                    {connection.connection_status === "connected" ? "Novo código" : "Conectar"}
-                  </Button>
+                {/* Direita: ações contextuais + menu ⋯ isolando a exclusão */}
+                <div className="flex shrink-0 flex-wrap items-center gap-2 max-[560px]:pl-[52px]">
+                  {isConnected ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={disconnecting}
+                      disabled={Boolean(busy)}
+                      onClick={() => void runAction(connection, "disconnect")}
+                    >
+                      Desconectar
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={reconnecting}
+                      disabled={Boolean(busy) || (connection.auto_connect && liveConnected)}
+                      onClick={() => void runAction(connection, "reconnect")}
+                    >
+                      Reconectar
+                    </Button>
+                  )}
+
                   <Button
                     size="sm"
                     variant="secondary"
-                    className="h-8"
-                    disabled={Boolean(busy) || (connection.connection_status === "disconnected" && !liveConnected)}
-                    onClick={() => void runAction(connection, "disconnect")}
+                    disabled={Boolean(busy)}
+                    onClick={() => onPair(connection)}
                   >
-                    {disconnecting && <Spinner className="h-3.5 w-3.5" />}
-                    Desconectar
+                    Novo código
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8"
-                    disabled={Boolean(busy) || (connection.auto_connect && liveConnected)}
-                    onClick={() => void runAction(connection, "reconnect")}
-                  >
-                    {reconnecting && <Spinner className="h-3.5 w-3.5" />}
-                    Reconectar
-                  </Button>
+
                   <ConnectionDeleteControl connection={connection} onDeleted={onChanged} />
                 </div>
-              </div>
-            </article>
-          );
-        })}
+              </ListItem>
+            );
+          })}
+        </List>
+      )}
 
-        {notice && (
-          <Alert tone={notice.type === "success" ? "success" : notice.type === "warning" ? "warning" : "danger"}>
-            {notice.text}
-          </Alert>
-        )}
-      </div>
+      {notice && (
+        <Alert
+          tone={
+            notice.type === "success"
+              ? "success"
+              : notice.type === "warning"
+                ? "warning"
+                : "danger"
+          }
+        >
+          {notice.text}
+        </Alert>
+      )}
+    </div>
   );
 }
