@@ -69,8 +69,8 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | --- | --- | --- |
 | **No repositório** | `0001`–`0027` (completas, na ordem) | `supabase/migrations/` |
 | **Validadas em ambiente local/isolado** | contrato estático de todas (CI); validação comportamental de `0018`/`0022` em PostgreSQL isolado (59/59 asserções, descrita em `docs/integracao-producao-estabilizacao.md`) | testes do repositório |
-| **Aplicadas em produção** | `0001`–`0019` (documentado no corpo do PR #13 e no checklist de `docs/railway-operations.md`) | evidência documental, não re-verificada neste repositório |
-| **Pendentes de aplicação/confirmação em produção** | `0020`–`0027` | aplicar na ordem, uma por vez, antes do deploy correspondente; `0026` falha se houver telefones duplicados (resolvê-los deliberadamente antes) |
+| **Aplicadas em produção** | `0001`–`0017` (o corpo do PR #13 registra explicitamente as `0016`/`0017` aplicadas em produção; a ordem sequencial implica o baseline `0001`–`0015` pré-existente) | evidência documental, não re-verificada neste repositório |
+| **Pendentes de aplicação/confirmação em produção** | `0018`–`0027`. `0018`/`0019` **sem evidência de aplicação em produção**: o item “`0016` → `0019`” do checklist em `docs/railway-operations.md` é instrução de deploy, não registro de execução; a validação comportamental local da `0018` (59/59) não constitui evidência de produção | aplicar/confirmar na ordem, uma por vez, antes do deploy correspondente; `0026` falha se houver telefones duplicados (resolvê-los deliberadamente antes) |
 
 
 > As migrações `0016`–`0027` são **aditivas** (nenhuma apaga dados, credenciais
