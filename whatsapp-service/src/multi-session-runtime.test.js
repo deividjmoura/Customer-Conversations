@@ -1172,6 +1172,39 @@ test("sincroniza foto de perfil do WhatsApp sem bloquear o fluxo de mensagens", 
   assert.equal(calls.length, 1);
 });
 
+test("limita o cache de perfis e remove primeiro as entradas menos recentes", async () => {
+  const runtime = new MultiSessionRuntime({
+    config: { connectionId: LEGACY_ID, authDir: "/tmp/auth", multiSession: true },
+    supabase: {
+      async syncCustomerProfile() {
+        return true;
+      },
+    },
+    logger: silentLogger,
+    resolveVersion: async () => null,
+  });
+  const socket = {
+    async profilePictureUrl() {
+      return null;
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket };
+  const firstPhone = "+1000000000";
+  const lastPhone = "+1000001000";
+
+  for (let index = 0; index <= 1_000; index += 1) {
+    await runtime.syncCustomerProfile(session, {
+      customer_phone: `+${1_000_000_000 + index}`,
+      customer_name: null,
+      direction: "inbound",
+    }, true);
+  }
+
+  assert.equal(runtime.customerProfileCache.size, 1_000);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:${firstPhone.slice(1)}`), false);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:${lastPhone.slice(1)}`), true);
+});
+
 test("prefere a revisão do WhatsApp Web ao helper de versão do repositório", async () => {
   let liveOptions = null;
   let fallbackCalls = 0;
