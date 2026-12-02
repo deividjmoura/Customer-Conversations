@@ -66,5 +66,11 @@ export function createSupabaseRpc(config) {
     listConnections() {
       return rpc("list_baileys_connections", {});
     },
+    deleteUnpairedConnection(connectionId, expectedPhone) {
+      return rpc("delete_unpaired_whatsapp_connection", {
+        p_connection_id: connectionId,
+        p_expected_phone: expectedPhone,
+      });
+    },
   };
 }
