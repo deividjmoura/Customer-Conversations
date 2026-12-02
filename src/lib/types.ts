@@ -72,9 +72,9 @@ export interface Message {
   media_filename: string | null;
   media_size_bytes: number | null;
   /** Caminho privado no bucket whatsapp-media; nunca é uma URL pública. */
-  media_storage_path: string | null;
-  media_download_status: "pending" | "ready" | "failed" | "skipped" | null;
-  media_is_gif: boolean;
+  media_storage_path?: string | null;
+  media_download_status?: "pending" | "ready" | "failed" | "skipped" | null;
+  media_is_gif?: boolean;
   status: MessageStatus | null;
   sender_name: string | null;
   source?: MessageSource | null;
