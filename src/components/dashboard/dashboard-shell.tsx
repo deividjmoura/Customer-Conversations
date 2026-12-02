@@ -205,6 +205,26 @@ export function DashboardShell({
     }
   }, [phone, accountType, pairingCode, pairingSecondsLeft]);
 
+  const handleSendMessage = useCallback(async (text: string) => {
+    if (!selectedId) throw new Error("Selecione uma conversa antes de enviar.");
+    const response = await fetch(`/api/conversations/${selectedId}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.accepted !== true) {
+      throw new Error(result.error || "Não foi possível confirmar o envio.");
+    }
+
+    // Baileys persists the outgoing message from its messages.upsert event.
+    // Refresh after a short settling window; never retry an uncertain send.
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+    await fetchMessages(selectedId, true);
+    router.refresh();
+  }, [selectedId, fetchMessages, router]);
+
   const selectedConversation = data.conversations.find((c) => c.id === selectedId) ?? null;
   const messages = selectedId ? (messagesCache[selectedId] ?? []) : [];
 
@@ -263,7 +283,7 @@ export function DashboardShell({
           <ConversationList conversations={data.conversations} selectedId={selectedId} onSelect={handleSelect} />
         </div>
         <div className={cn("flex-1 flex-col", selectedId ? "flex" : "hidden sm:flex")}>
-          <MessageViewer conversation={selectedConversation} messages={messages} loading={loadingId === selectedId && !messages.length} error={error} mode={data.mode} infoOpen={infoOpen} onBack={handleBack} onToggleInfo={() => setInfoOpen((o) => !o)} />
+          <MessageViewer conversation={selectedConversation} messages={messages} loading={loadingId === selectedId && !messages.length} error={error} mode={data.mode} infoOpen={infoOpen} onBack={handleBack} onToggleInfo={() => setInfoOpen((o) => !o)} onSendMessage={handleSendMessage} />
         </div>
         <div className={cn("fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] border-l border-slate-200 bg-white shadow-xl transition-transform", infoOpen ? "flex translate-x-0 flex-col" : "hidden translate-x-full", "lg:static lg:z-auto lg:w-80 lg:max-w-none lg:shadow-none lg:translate-x-0 lg:flex")}>
           <CustomerInfoPanel conversation={selectedConversation} messages={messages} mode={data.mode} />
