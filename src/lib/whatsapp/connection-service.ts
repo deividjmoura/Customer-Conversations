@@ -227,7 +227,7 @@ export type ServiceActionOptions = {
  */
 export async function callConnectionService(
   connectionId: string,
-  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration",
+  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration" | "avatar",
   { body, timeoutMs = 30_000, allowLegacyFallback = false }: ServiceActionOptions = {},
 ): Promise<ServiceActionResult> {
   const { url, token, defaultConnectionId } = getServiceConfig();
