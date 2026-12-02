@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
 import { CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { prettyPhone } from "@/lib/design";
 import {
   DEFAULT_FILTERS,
   groupIntoBoard,
+  prettyPhone,
   summarizeBoard,
   type ConversationFilters,
   type LaneId,
@@ -21,10 +21,11 @@ import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import { Button } from "@/components/ui/button";
 import { Field, Select, TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
-import { Modal } from "@/components/ui/overlay";
-import { CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
+import { Dialog } from "@/components/ui/overlay";
+import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
 import { AppSidebar } from "./app-sidebar";
 import { TopBar } from "./top-bar";
+import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
 import { ConversationPanel } from "./conversation-panel";
 import { CustomerInfoPanel } from "./customer-info-panel";
@@ -58,8 +59,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
   const [mobileLane, setMobileLane] = useState<LaneId>("unread");
   const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
-  const [openChatIds, setOpenChatIds] = useState<string[]>(initialConversationId ? [initialConversationId] : []);
+  const [openChatIds, setOpenChatIds] = useState<string[]>(
+    initialConversationId ? [initialConversationId] : [],
+  );
   const [minimizedChatIds, setMinimizedChatIds] = useState<string[]>([]);
+  const [splitMode, setSplitMode] = useState(false);
   const [messagesCache, setMessagesCache] = useState<Record<string, Message[]>>({});
   const [pageState, setPageState] = useState<Record<string, PageState>>({});
   const [loadingById, setLoadingById] = useState<Record<string, boolean>>(
@@ -96,10 +100,16 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     setServiceAvailable(data.serviceAvailable);
   }, [data.conversations, data.tags, data.quickReplies, data.connections, data.serviceAvailable]);
 
+  // Desativa modo dividido automaticamente quando restar menos de 2 conversas abertas.
+  useEffect(() => {
+    if (openChatIds.length < 2 && splitMode) {
+      setSplitMode(false);
+    }
+  }, [openChatIds.length, splitMode]);
+
   const markRead = useCallback(
     async (id: string) => {
       if (data.mode !== "supabase") return;
-      // Atualização otimista imediata na lista; o servidor confirma via RPC.
       setConversations((previous) =>
         previous.map((conversation) =>
           conversation.id === id && conversation.unread_count !== 0
@@ -109,7 +119,6 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       );
       try {
         const unreadCount = await markConversationRead(id);
-        // Usa o valor confirmado pelo servidor.
         setConversations((previous) =>
           previous.map((conversation) =>
             conversation.id === id
@@ -118,16 +127,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           ),
         );
       } catch {
-        // Não manter o zero otimista quando a API falhar ou responder com
-        // erro HTTP: o servidor reconcilia o estado persistido.
         router.refresh();
       }
     },
     [data.mode, router],
   );
 
-  // Refs mantêm `fetchMessages` estável: sem isso, cada mensagem recebida
-  // recriaria a subscription do Realtime (loop de canais).
   const messagesRef = useRef(messagesCache);
   const pageRef = useRef(pageState);
   useEffect(() => {
@@ -200,9 +205,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     }, 180);
   }, [router]);
 
-  useEffect(() => () => {
-    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!initialConversationId) return;
@@ -250,8 +258,6 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       })
       .subscribe();
 
-    // Estado das conexões WhatsApp ao vivo (integração de produção): cada
-    // conta reflete o próprio status no painel de conexões sem recarregar.
     const connectionChannel = supabase
       .channel("dashboard:whatsapp-connections")
       .on("postgres_changes", { event: "*", schema: "public", table: "whatsapp_connections" }, () => {
@@ -272,30 +278,35 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       setPairingSecondsLeft(0);
       return;
     }
-    const update = () => setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
+    const update = () =>
+      setPairingSecondsLeft(Math.max(0, Math.ceil((pairingExpiresAt - Date.now()) / 1000)));
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [pairingExpiresAt]);
 
-  // Escape fecha as gavetas (informações e navegação móvel).
+  // Escape fecha o painel do contato e a navegação móvel; Ctrl/Cmd + I alterna o painel.
   useEffect(() => {
-    if (!infoOpen && !mobileNavOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setInfoOpen(false);
-      setMobileNavOpen(false);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i" && selectedId) {
+        event.preventDefault();
+        setInfoOpen((open) => !open);
+        return;
+      }
+      if (event.key === "Escape" && (infoOpen || mobileNavOpen)) {
+        setInfoOpen(false);
+        setMobileNavOpen(false);
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [infoOpen, mobileNavOpen]);
+  }, [infoOpen, mobileNavOpen, selectedId]);
 
   const handleSelect = useCallback(
     (id: string) => {
       setSelectedId(id);
-      setOpenChatIds((previous) => previous.includes(id) ? previous : [...previous, id]);
+      setOpenChatIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
-      setInfoOpen(false);
       setMobileNavOpen(false);
       void fetchMessages(id);
       void markRead(id);
@@ -303,33 +314,46 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [fetchMessages, markRead],
   );
 
-  const closeChat = useCallback((id: string) => {
-    const remaining = openChatIds.filter((item) => item !== id);
-    setOpenChatIds(remaining);
-    setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
-    const remainingVisible = remaining.filter((item) => !minimizedChatIds.includes(item));
-    setSelectedId((current) => current === id ? (remainingVisible[remainingVisible.length - 1] ?? null) : current);
-    setInfoOpen(false);
-  }, [openChatIds, minimizedChatIds]);
+  const restoreChat = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
+      void fetchMessages(id);
+      void markRead(id);
+    },
+    [fetchMessages, markRead],
+  );
 
-  const minimizeChat = useCallback((id: string) => {
-    setMinimizedChatIds((previous) => previous.includes(id) ? previous : [...previous, id]);
-    const remainingVisible = openChatIds.filter((item) => item !== id && !minimizedChatIds.includes(item));
-    setSelectedId((current) => current === id
-      ? (remainingVisible[remainingVisible.length - 1] ?? null)
-      : current);
-    setInfoOpen(false);
-  }, [openChatIds, minimizedChatIds]);
+  const closeChat = useCallback(
+    (id: string) => {
+      const remaining = openChatIds.filter((item) => item !== id);
+      setOpenChatIds(remaining);
+      setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
+      const remainingVisible = remaining.filter((item) => !minimizedChatIds.includes(item));
+      setSelectedId((current) =>
+        current === id ? (remainingVisible[remainingVisible.length - 1] ?? null) : current,
+      );
+      setInfoOpen(false);
+    },
+    [openChatIds, minimizedChatIds],
+  );
 
-  const restoreChat = useCallback((id: string) => {
-    setSelectedId(id);
-    setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
-    setInfoOpen(false);
-  }, []);
+  // Recolher para o dock: mantém a aba aberta, tira do foco ativo (volta ao Quadro ou à outra aba dividida).
+  const minimizeChat = useCallback(
+    (id: string) => {
+      setMinimizedChatIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
+      if (splitMode) {
+        const other = openChatIds.find((item) => item !== id);
+        setSelectedId(other ?? null);
+        setSplitMode(false);
+      } else {
+        setSelectedId((current) => (current === id ? null : current));
+      }
+      setInfoOpen(false);
+    },
+    [openChatIds, splitMode],
+  );
 
-  // Envio pelo telefone da conversa (fluxo de produção preservado): POST
-  // autenticado na rota da conversa, confirmação pelo serviço Baileys e
-  // persistência outbound antes do aceite. Nunca repete envio incerto.
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
@@ -346,8 +370,6 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         throw new Error(result.error || "Não foi possível confirmar o envio.");
       }
 
-      // A rota só confirma depois que o serviço Baileys persistiu a mensagem.
-      // Reconciliar imediatamente evita um atraso artificial; nunca reenviar.
       await fetchMessages(conversationId, { force: true });
       router.refresh();
     },
@@ -429,7 +451,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const connectionPhones = useMemo(
     () =>
       Array.from(new Set(conversations.map((conversation) => conversation.connection_phone)))
-        .filter((phone) => Boolean(phone))
+        .filter((item) => Boolean(item))
         .sort(),
     [conversations],
   );
@@ -438,12 +460,43 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [connections],
   );
 
-  const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) ?? null;
-  const visibleChatIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
-  const minimizedConversations = openChatIds
-    .filter((id) => minimizedChatIds.includes(id))
-    .map((id) => conversations.find((conversation) => conversation.id === id))
-    .filter((conversation): conversation is NonNullable<typeof conversation> => Boolean(conversation));
+  // Todas as conversas abertas vivem no dock (sem cartão flutuante de minimizada).
+  const openConversations = useMemo(
+    () =>
+      openChatIds
+        .map((id) => conversations.find((conv) => conv.id === id))
+        .filter((conv): conv is NonNullable<typeof conv> => Boolean(conv)),
+    [openChatIds, conversations],
+  );
+
+  const selectedConversation =
+    conversations.find((conversation) => conversation.id === selectedId) ?? null;
+
+  // No modo dividido, exibe no máximo 2 conversas: a imediatamente anterior no dock e a ativa.
+  const secondarySplitId = useMemo(() => {
+    if (!splitMode || !selectedId || openChatIds.length < 2) return null;
+    const activeIdx = openChatIds.indexOf(selectedId);
+    if (activeIdx > 0) return openChatIds[activeIdx - 1];
+    return openChatIds[1] ?? null;
+  }, [splitMode, selectedId, openChatIds]);
+
+  const displayedChatIds = useMemo(() => {
+    if (!selectedId) return [];
+    if (splitMode && secondarySplitId && secondarySplitId !== selectedId) {
+      const firstIdx = openChatIds.indexOf(secondarySplitId);
+      const secondIdx = openChatIds.indexOf(selectedId);
+      return firstIdx < secondIdx
+        ? [secondarySplitId, selectedId]
+        : [selectedId, secondarySplitId];
+    }
+    return [selectedId];
+  }, [selectedId, splitMode, secondarySplitId, openChatIds]);
+
+  useEffect(() => {
+    if (secondarySplitId) {
+      void fetchMessages(secondarySplitId);
+    }
+  }, [secondarySplitId, fetchMessages]);
 
   const sidebarProps = {
     mode: data.mode,
@@ -456,28 +509,54 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     connectionAlerts,
   };
 
-  const handleTagsChanged = useCallback((conversationId: string, tagIds: string[]) => {
-    setConversations((previous) => previous.map((conversation) =>
-      conversation.id === conversationId ? { ...conversation, tag_ids: tagIds } : conversation,
-    ));
-    router.refresh();
-  }, [router]);
+  const handleTagsChanged = useCallback(
+    (conversationId: string, tagIds: string[]) => {
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId ? { ...conversation, tag_ids: tagIds } : conversation,
+        ),
+      );
+      router.refresh();
+    },
+    [router],
+  );
+
+  const handleToggleSplit = useCallback(() => {
+    setSplitMode((prev) => {
+      const next = !prev;
+      if (next && !selectedId && openChatIds.length >= 2) {
+        const last = openChatIds[openChatIds.length - 1];
+        setSelectedId(last);
+        setMinimizedChatIds((items) => items.filter((id) => id !== last));
+      }
+      return next;
+    });
+  }, [selectedId, openChatIds]);
+
+  const showInfoPanel = Boolean(selectedConversation && infoOpen);
+  // Desktop >= 1200px fora do modo dividido: painel de 360px empurra o conteúdo sem overlay.
+  const desktopPushPanel = !splitMode;
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-canvas">
-      {/* Navegação fixa (desktop): dock de ícones */}
+    <div className="flex h-[100dvh] overflow-hidden bg-bg">
+      {/* Sidebar de atalhos congelada (desktop) */}
       <AppSidebar {...sidebarProps} variant="rail" className="hidden lg:flex" />
 
-      {/* Navegação móvel */}
+      {/* Gaveta de navegação móvel (mantida igual ao comportamento original) */}
       {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu"
+        >
           <div
-            className="absolute inset-0 bg-sidebar/45 backdrop-blur-[2px] animate-fade-in"
+            className="absolute inset-0 bg-overlay backdrop-blur-[4px]"
             onClick={() => setMobileNavOpen(false)}
-            aria-hidden
+            aria-hidden="true"
           />
-          <div className="relative flex h-full animate-slide-in-left">
-            <AppSidebar {...sidebarProps} variant="drawer" className="w-[16rem] shadow-drawer" />
+          <div className="relative flex h-full">
+            <AppSidebar {...sidebarProps} variant="drawer" className="w-[16rem] shadow-e3" />
           </div>
         </div>
       )}
@@ -490,119 +569,189 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           sellers={data.sellers}
           connectionPhones={connectionPhones}
           tags={tags}
+          mode={data.mode}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         />
 
-        <main className="relative z-0 flex min-h-0 flex-1">
-          <div
-            className={cn(
-              "min-w-0 flex-1",
-              visibleChatIds.length > 0 ? "hidden xl:flex-[0_0_38%]" : "block",
-            )}
-          >
-            <ConversationBoard
-              groups={groups}
-              tags={tags}
-              selectedId={selectedId}
-              onSelect={handleSelect}
-              mobileLane={mobileLane}
-              onMobileLaneChange={setMobileLane}
-            />
-          </div>
+        <ConversationDock
+          openConversations={openConversations}
+          activeId={selectedId}
+          secondarySplitId={secondarySplitId}
+          splitMode={splitMode}
+          canSplit={openChatIds.length >= 2}
+          onSelectBoard={() => {
+            setSelectedId(null);
+            setInfoOpen(false);
+          }}
+          onSelectConversation={(id) => {
+            if (minimizedChatIds.includes(id)) restoreChat(id);
+            else handleSelect(id);
+          }}
+          onCloseConversation={closeChat}
+          onToggleSplit={handleToggleSplit}
+        />
 
-          {visibleChatIds.length > 0 && (
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-x-auto">
-              {visibleChatIds.map((chatId) => {
-                const conversation = conversations.find((item) => item.id === chatId);
-                if (!conversation) return null;
-                const chatMessages = messagesCache[chatId] ?? [];
-                const chatPage = pageState[chatId];
-                const isActive = chatId === selectedId;
-                return (
-                  <div
-                    key={chatId}
-                    className={cn(
-                      "min-h-0 w-full min-w-[22rem] shrink-0 flex-col border-line xl:flex xl:border-l",
-                      isActive ? "flex" : "hidden xl:flex",
-                    )}
-                    style={{ width: `${100 / visibleChatIds.length}%` }}
-                  >
-                    <ConversationPanel
-                      conversation={conversation}
-                      messages={chatMessages}
-                      tags={tags}
-                      quickReplies={quickReplies}
-                      loading={loadingById[chatId] === true && chatMessages.length === 0}
-                      loadingOlder={loadingOlderById[chatId] === true}
-                      hasMore={chatPage?.hasMore === true}
-                      error={errorsById[chatId] ?? null}
-                      mode={data.mode}
-                      infoOpen={isActive && infoOpen}
-                      onBack={() => closeChat(chatId)}
-                      onClose={() => closeChat(chatId)}
-                      onMinimize={() => minimizeChat(chatId)}
-                      onToggleInfo={() => {
-                        setSelectedId(chatId);
-                        setInfoOpen((open) => isActive ? !open : true);
-                      }}
-                      onLoadOlder={() => void fetchMessages(chatId, { older: true })}
-                      onRetry={() => void fetchMessages(chatId, { force: true })}
-                      onSendMessage={data.mode === "supabase" ? (text) => handleSendMessage(chatId, text) : undefined}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {!selectedConversation && visibleChatIds.length === 0 && (
-            <div className="hidden w-[21.5rem] shrink-0 border-l border-line bg-surface xl:block">
-              <CustomerInfoPanel
-                conversation={null}
-                messages={[]}
-                mode={data.mode}
+        <main className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
+          {selectedId === null ? (
+            <div
+              id="workspace-panel-board"
+              role="tabpanel"
+              aria-labelledby="dock-tab-board"
+              className="min-h-0 min-w-0 flex-1"
+            >
+              <ConversationBoard
+                groups={groups}
                 tags={tags}
-                onTagsChanged={() => router.refresh()}
+                selectedId={selectedId}
+                onSelect={handleSelect}
+                mobileLane={mobileLane}
+                onMobileLaneChange={setMobileLane}
               />
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "grid min-h-0 min-w-0 flex-1",
+                desktopPushPanel &&
+                  "xl:transition-[grid-template-columns] xl:duration-[320ms] xl:ease-emphasized",
+                desktopPushPanel
+                  ? showInfoPanel
+                    ? "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px]"
+                    : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_0px]"
+                  : "grid-cols-1",
+              )}
+            >
+              <div className="flex min-h-0 min-w-0 overflow-hidden">
+                {displayedChatIds.map((chatId, colIndex) => {
+                  const conversation = conversations.find((item) => item.id === chatId);
+                  if (!conversation) return null;
+                  const chatMessages = messagesCache[chatId] ?? [];
+                  const chatPage = pageState[chatId];
+                  const isActive = chatId === selectedId;
+                  const isSplitSecondary = displayedChatIds.length === 2 && !isActive;
+
+                  return (
+                    <div
+                      key={chatId}
+                      id={`workspace-panel-chat-${chatId}`}
+                      role="tabpanel"
+                      aria-labelledby={`dock-tab-${chatId}`}
+                      onMouseDown={() => {
+                        if (!isActive) setSelectedId(chatId);
+                      }}
+                      className={cn(
+                        "flex min-h-0 min-w-0 flex-1 flex-col",
+                        displayedChatIds.length === 2 && "min-[1100px]:min-w-[440px]",
+                        isSplitSecondary && "hidden min-[1100px]:flex",
+                        colIndex > 0 && "min-[1100px]:border-l min-[1100px]:border-line",
+                      )}
+                    >
+                      <ConversationPanel
+                        conversation={conversation}
+                        messages={chatMessages}
+                        tags={tags}
+                        quickReplies={quickReplies}
+                        loading={loadingById[chatId] === true && chatMessages.length === 0}
+                        loadingOlder={loadingOlderById[chatId] === true}
+                        hasMore={chatPage?.hasMore === true}
+                        error={errorsById[chatId] ?? null}
+                        mode={data.mode}
+                        infoOpen={isActive && infoOpen}
+                        splitActive={displayedChatIds.length === 2}
+                        canSplit={openChatIds.length >= 2}
+                        splitMode={splitMode}
+                        onToggleSplit={handleToggleSplit}
+                        onBack={() => {
+                          setSelectedId(null);
+                          setInfoOpen(false);
+                        }}
+                        onClose={() => closeChat(chatId)}
+                        onMinimize={() => minimizeChat(chatId)}
+                        onToggleInfo={() => {
+                          setSelectedId(chatId);
+                          setInfoOpen((open) => (isActive ? !open : true));
+                        }}
+                        onLoadOlder={() => void fetchMessages(chatId, { older: true })}
+                        onRetry={() => void fetchMessages(chatId, { force: true })}
+                        onSendMessage={
+                          data.mode === "supabase"
+                            ? (text) => handleSendMessage(chatId, text)
+                            : undefined
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Coluna fixa que empurra o conteúdo no desktop >= 1200px (sem overlay) */}
+              {desktopPushPanel && (
+                <div
+                  id="customer-info-panel-desktop"
+                  aria-hidden={!showInfoPanel}
+                  className={cn(
+                    "hidden min-h-0 overflow-hidden bg-surface xl:block",
+                    showInfoPanel ? "w-[360px] border-l border-line" : "w-0 border-l-0",
+                  )}
+                >
+                  {showInfoPanel && selectedConversation && (
+                    <div className="h-full w-[360px]">
+                      <CustomerInfoPanel
+                        conversation={selectedConversation}
+                        messages={selectedId ? messagesCache[selectedId] ?? [] : []}
+                        mode={data.mode}
+                        tags={tags}
+                        onTagsChanged={handleTagsChanged}
+                        onConversationChanged={() => router.refresh()}
+                        onClose={() => setInfoOpen(false)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </main>
       </div>
 
-      {minimizedConversations.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-20 flex max-w-[min(92vw,42rem)] flex-wrap items-center justify-end gap-2">
-          {minimizedConversations.map((conversation) => (
-            <div key={conversation.id} className="flex max-w-[min(92vw,20rem)] items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-drawer">
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">Conversa minimizada</p>
-                <p className="truncate text-[13px] font-semibold text-ink">{conversation.customer_name}</p>
-              </div>
-              <Button size="sm" variant="secondary" onClick={() => restoreChat(conversation.id)}>Reabrir</Button>
-              <Button size="sm" variant="ghost" onClick={() => closeChat(conversation.id)}>Fechar</Button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Gaveta de informações do cliente */}
-      {selectedConversation && visibleChatIds.includes(selectedConversation.id) && infoOpen && (
-        <div id="customer-info-drawer" className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label="Informações do cliente">
+      {/* Painel do contato como gaveta (768-1199px ou modo dividido) e folha inferior (< 768px) */}
+      {showInfoPanel && selectedConversation && (
+        <div
+          id="customer-info-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Informações do cliente"
+          className={cn(
+            "fixed inset-0 z-40",
+            desktopPushPanel && "xl:hidden",
+          )}
+        >
           <div
-            className="absolute inset-0 bg-sidebar/30 backdrop-blur-[1px] animate-fade-in"
+            className="absolute inset-0 bg-overlay md:bg-overlay-soft"
             onClick={() => setInfoOpen(false)}
-            aria-hidden
+            aria-hidden="true"
           />
-          <div className="absolute inset-y-0 right-0 w-[21.5rem] max-w-[92vw] animate-slide-left border-l border-line bg-surface shadow-drawer">
-            <CustomerInfoPanel
-              conversation={selectedConversation}
-              messages={selectedId ? messagesCache[selectedId] ?? [] : []}
-              mode={data.mode}
-              tags={tags}
-              onTagsChanged={handleTagsChanged}
-              onConversationChanged={() => router.refresh()}
-              onClose={() => setInfoOpen(false)}
-            />
+          <div
+            className={cn(
+              "absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col overflow-hidden max-md:rounded-t-xl border-t border-line bg-surface shadow-e3 animate-sheet-up",
+              "md:inset-y-0 md:left-auto md:right-0 md:h-full md:w-[360px] md:rounded-l-xl md:border-l md:border-t-0 md:animate-slide-left",
+            )}
+          >
+            <div className="flex justify-center pt-2.5 md:hidden" aria-hidden="true">
+              <span className="h-1 w-9 rounded-full bg-line-strong" />
+            </div>
+            <div className="min-h-0 flex-1">
+              <CustomerInfoPanel
+                conversation={selectedConversation}
+                messages={selectedId ? messagesCache[selectedId] ?? [] : []}
+                mode={data.mode}
+                tags={tags}
+                onTagsChanged={handleTagsChanged}
+                onConversationChanged={() => router.refresh()}
+                onClose={() => setInfoOpen(false)}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -639,19 +788,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         onChanged={() => router.refresh()}
       />
 
-      <Modal
+      <Dialog
         open={pairingOpen}
         onClose={() => setPairingOpen(false)}
         title="Conectar WhatsApp"
         description="Cada número usa uma conexão e uma sessão próprias. Parear um número não afeta os outros."
-        icon={<SmartphoneIcon className="h-4 w-4" />}
+        icon={<SmartphoneIcon />}
         size="md"
         footer={
           <>
-            <span className="mr-auto max-w-xs text-[11px] leading-4 text-ink-subtle">
+            <span className="mr-auto max-w-xs text-aux text-ink-3">
               Código temporário. Se falhar, repita com o mesmo número e a mesma conexão.
             </span>
-            <Button variant="ghost" size="sm" onClick={() => setPairingOpen(false)}>
+            <Button variant="secondary" onClick={() => setPairingOpen(false)}>
               Fechar
             </Button>
           </>
@@ -666,6 +815,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             >
               <Select
                 id="pairing-connection"
+                label="Conexão"
                 value={targetConnectionId}
                 onChange={(event) => {
                   const next = event.target.value;
@@ -695,12 +845,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             </Field>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Tipo de conta" htmlFor="whatsapp-account-type">
               <Select
                 id="whatsapp-account-type"
+                label="Tipo de conta"
                 value={accountType}
                 disabled={Boolean(targetConnectionId)}
+                disabledReason="O tipo de conta já está vinculado a esta conexão"
                 onChange={(event) =>
                   setAccountType(event.target.value === "personal" ? "personal" : "business")
                 }
@@ -715,7 +867,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             <Field
               label="Número da conta"
               htmlFor="whatsapp-phone"
-              hint={targetConnectionId ? "Número cadastrado nesta conexão." : "Brasileiros sem DDI recebem +55."}
+              hint={
+                targetConnectionId
+                  ? "Número cadastrado nesta conexão."
+                  : "Brasileiros sem DDI recebem +55."
+              }
             >
               <TextInput
                 id="whatsapp-phone"
@@ -725,16 +881,20 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 maxLength={24}
                 readOnly={Boolean(targetConnectionId)}
                 value={phone}
-                onChange={(event) => setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))}
+                onChange={(event) =>
+                  setPhone(event.target.value.replace(/[^\d+\s().-]/g, ""))
+                }
                 placeholder="+55 47 99616-2721"
-                className="tabular-nums read-only:bg-raised read-only:text-ink-muted"
+                className="tabular-nums read-only:bg-surface-2 read-only:text-ink-2"
               />
             </Field>
           </div>
 
           <Button
             type="submit"
+            variant="primary"
             className="w-full"
+            loading={pairingLoading}
             disabled={
               pairingLoading ||
               (Boolean(pairingCode) && pairingSecondsLeft > 0) ||
@@ -757,13 +917,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         )}
 
         {pairingCode && (
-          <div className="mt-4 overflow-hidden rounded-panel border border-accent-ring bg-accent-soft/60">
-            <div className="flex items-start justify-between gap-3 px-4 pt-3.5">
+          <div className="mt-4 overflow-hidden rounded-lg border border-primary-border bg-primary-tint">
+            <div className="flex items-start justify-between gap-3 px-4 pt-4">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-strong/80">
+                <p className="text-body font-semibold text-primary">
                   Código de pareamento
                 </p>
-                <p className="mt-1 text-[11.5px] text-accent-strong/70">
+                <p className="mt-0.5 text-aux tabular-nums text-ink-2">
                   {pairingSecondsLeft > 0
                     ? `Expira em ${String(Math.floor(pairingSecondsLeft / 60)).padStart(2, "0")}:${String(
                         pairingSecondsLeft % 60,
@@ -771,52 +931,48 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                     : "Expirado — gere um novo código"}
                 </p>
               </div>
-              <button
-                type="button"
+              <Button
+                variant={codeCopied ? "primary" : "secondary"}
+                size="sm"
                 onClick={() => void copyCode()}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[11.5px] font-medium transition-colors",
-                  codeCopied
-                    ? "bg-success text-white"
-                    : "bg-white/70 text-accent-strong hover:bg-white",
-                )}
               >
-                <CopyIcon className="h-3.5 w-3.5" />
+                {codeCopied ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
                 {codeCopied ? "Copiado" : "Copiar"}
-              </button>
+              </Button>
             </div>
 
-            <p className="mt-2 select-all px-4 font-mono text-[26px] font-semibold tracking-[0.22em] text-accent-strong">
+            <p className="mt-3 select-all px-4 font-mono text-2xl font-semibold tracking-[0.2em] text-ink">
               {pairingCode}
             </p>
 
-            <div className="mt-2 h-1 w-full bg-accent-ring/50">
+            <div className="mt-3 h-1 w-full bg-surface-2">
               <div
-                className="h-full bg-accent transition-[width] duration-1000 ease-linear"
-                style={{ width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%` }}
+                className="h-full bg-primary transition-[width] duration-1000 ease-linear"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (pairingSecondsLeft / pairingTtl) * 100))}%`,
+                }}
               />
             </div>
 
-            <ol className="space-y-1.5 px-4 py-3 text-[11.5px] leading-5 text-accent-strong/90">
+            <ol className="space-y-1.5 px-4 py-3.5 text-aux leading-5 text-ink-2">
               <li className="flex gap-2">
-                <span className="font-semibold">1.</span> Abra o WhatsApp no aparelho deste número.
+                <span className="font-semibold text-ink">1.</span> Abra o WhatsApp no aparelho deste número.
               </li>
               <li className="flex gap-2">
-                <span className="font-semibold">2.</span> Aparelhos conectados → Conectar um aparelho.
+                <span className="font-semibold text-ink">2.</span> Aparelhos conectados, depois Conectar um aparelho.
               </li>
               <li className="flex gap-2">
-                <span className="font-semibold">3.</span> Escolha “Conectar com número de telefone” e digite o
-                código acima.
+                <span className="font-semibold text-ink">3.</span> Escolha “Conectar com número de telefone” e digite o código acima.
               </li>
             </ol>
           </div>
         )}
 
-        <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-faint">
-          <PhoneIcon className="h-3 w-3" />
+        <p className="mt-4 flex items-center gap-2 text-caption text-ink-3">
+          <PhoneIcon className="h-3.5 w-3.5 shrink-0" />
           O código aparece apenas para administradores da organização e nunca é registrado em log.
         </p>
-      </Modal>
+      </Dialog>
     </div>
   );
 }

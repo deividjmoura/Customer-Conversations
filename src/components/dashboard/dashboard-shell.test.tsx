@@ -9,59 +9,51 @@ vi.mock("next/navigation", () => ({
 }));
 
 /**
- * Fumaça de renderização: garante que o layout novo monta com os dados reais do
- * contrato (DashboardData) e que as áreas principais existem no HTML.
+ * Fumaça de renderização: garante que o workspace com dock monta com os dados
+ * reais do contrato (DashboardData) e que as áreas principais existem no HTML.
  */
 describe("DashboardShell", () => {
   const data = getDemoDashboardData();
 
-  it("renderiza navegação, quadro, colunas e conversa selecionada", () => {
+  it("renderiza navegação, dock de abas e conversa selecionada sem empilhar o quadro ao lado", () => {
     const html = renderToString(
       <DashboardShell data={data} initialConversationId={data.conversations[0]?.id ?? null} />,
     );
 
-    // Navegação e cabeçalho contextual
+    // Navegação, topo e dock de abas
     expect(html).toContain("Quadro");
     expect(html).toContain("Atendimento");
     expect(html).toContain("Filtros");
     expect(html).toContain("Demonstração");
+    expect(html).toContain('role="tablist"');
 
-    // Colunas do quadro (estados reais do modelo)
-    for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
-      expect(html).toContain(lane);
-    }
-
-    // Conversa aberta: cabeçalho, compositor e estado do rascunho
+    // Conversa aberta: cabeçalho, aba ativa no dock e compositor
     const first = data.conversations[0];
     expect(html).toContain(first.customer_name);
     expect(html).toContain("Rascunho");
-    // Sem envio no modo demonstração: motivo explícito no botão desabilitado.
     expect(html).toContain("O envio fica disponível quando uma conta WhatsApp estiver conectada");
     expect(html).toContain("respostas rápidas");
-    // O menu de três pontinhos saiu do cabeçalho da conversa: copiar telefone
-    // vive no painel de informações do cliente (ícone ao lado).
+    expect(html).not.toContain("CONVERSA MINIMIZADA");
     expect(html).not.toContain("Ações da conversa");
     expect(html).not.toContain("Copiar telefone");
   });
 
-  it("não renderiza controles administrativos no modo demonstração", () => {
+  it("exibe todas as colunas do quadro quando a aba Quadro está ativa", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
-    // A ação de conectar saiu do cabeçalho e vive dentro da página Conexões.
-    expect(html).not.toContain("Conectar");
-    expect(html).not.toContain("Etiquetas");
-    // O dock de ícones rotula o modo demonstração no avatar da navegação.
-    expect(html).toContain("Demonstração — dados fictícios");
+    for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
+      expect(html).toContain(lane);
+    }
   });
 
-  it("mostra o estado vazio quando nenhuma conversa está selecionada", () => {
+  it("não renderiza controles administrativos no modo demonstração", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
-    expect(html).toContain("Selecione uma conversa");
+    expect(html).not.toContain("Conectar");
+    expect(html).not.toContain("Etiquetas");
+    expect(html).toContain("Demonstração — dados fictícios");
   });
 
   it("não expõe a funcionalidade Vendedores na interface", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
-    // Filtro de vendedor oculto no quadro (funcionalidade removida
-    // temporariamente; lógica e dados preservados no modelo).
     expect(html).not.toContain("Todos os vendedores");
     expect(html).not.toContain("Filtrar por vendedor");
   });
@@ -72,7 +64,6 @@ describe("LoginPage", () => {
     const html = renderToString(<LoginPage />);
     expect(html).toContain("Entrar na conta");
     expect(html).toContain("Modo de demonstração");
-    // A ação de entrada em demonstração é renderizada no servidor (não depende de hidratação).
     expect(html).toContain("Entrar no modo de demonstração");
     expect(html).not.toContain("E-mail");
   });

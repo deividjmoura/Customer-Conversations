@@ -49,6 +49,10 @@ interface ConversationPanelProps {
   error: string | null;
   mode: "supabase" | "demo";
   infoOpen: boolean;
+  splitActive?: boolean;
+  canSplit?: boolean;
+  splitMode?: boolean;
+  onToggleSplit?: () => void;
   onBack: () => void;
   onClose: () => void;
   onMinimize: () => void;
