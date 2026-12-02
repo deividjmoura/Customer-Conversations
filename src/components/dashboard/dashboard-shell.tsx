@@ -382,12 +382,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       file: File,
       caption: string,
       ptt: boolean,
+      requestId: string,
       onProgress: (progress: number) => void,
     ) => {
       const form = new FormData();
       form.set("file", file);
       form.set("caption", caption);
       form.set("ptt", String(ptt));
+      form.set("requestId", requestId);
 
       await new Promise<void>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -736,7 +738,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                         }
                         onSendMedia={
                           data.mode === "supabase"
-                            ? (file, caption, ptt, progress) => handleSendMedia(chatId, file, caption, ptt, progress)
+                            ? (file, caption, ptt, requestId, progress) => handleSendMedia(chatId, file, caption, ptt, requestId, progress)
                             : undefined
                         }
                       />
