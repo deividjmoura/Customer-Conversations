@@ -46,8 +46,115 @@ export function normalizePhone(rawPhone: string): { ok: true; phone: string } | 
 const SERVICE_UNAVAILABLE_MESSAGE =
   "A conexão foi registrada, mas o serviço WhatsApp está indisponível. Tente novamente com o mesmo número; não cadastre outra conexão.";
 
-function unreachableResult(status = 502, error = SERVICE_UNAVAILABLE_MESSAGE): ServiceActionResult {
-  return { ok: false, status, error, code: "service_unreachable", unreachable: true };
+/**
+ * Classificação sanitizada de falhas de rede do `fetch` (issue #27).
+ *
+ * O undici encapsula a exceção real em `TypeError: fetch failed` com a causa
+ * original em `error.cause` (ex.: `ENOTFOUND`, `ECONNREFUSED`), e o timeout de
+ * `AbortSignal.timeout()` chega como `DOMException` `TimeoutError`. A
+ * classificação permite diagnosticar web → Baileys (DNS, porta, rede privada,
+ * timeout) sem expor URL, token, telefone ou conteúdo.
+ */
+export type NetworkFailureCode =
+  | "timeout"
+  | "dns_failure"
+  | "connection_refused"
+  | "connection_reset"
+  | "network_unreachable"
+  | "tls_error"
+  | "network_error";
+
+export interface NetworkFailureClassification {
+  code: NetworkFailureCode;
+  /** `error.name` do erro de topo (ex.: "TypeError", "DOMException"). */
+  errorName: string;
+  /** `cause.code` original quando existir (ex.: "ENOTFOUND", "ECONNREFUSED"). */
+  causeCode: string;
+}
+
+const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ESRCH"]);
+const REFUSED_CODES = new Set(["ECONNREFUSED"]);
+const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+const UNREACHABLE_CODES = new Set(["EHOSTUNREACH", "ENETUNREACH", "ENETDOWN", "EADDRNOTAVAIL"]);
+const TLS_CODES = new Set([
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "CERT_HAS_EXPIRED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "ERR_SSL_WRONG_VERSION_NUMBER",
+]);
+
+function collectCauseChain(error: unknown): unknown[] {
+  const chain: unknown[] = [];
+  let current = error;
+  for (let depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    chain.push(current);
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return chain;
+}
+
+export function classifyNetworkError(error: unknown): NetworkFailureClassification {
+  const chain = collectCauseChain(error);
+  const errorName = error instanceof Error ? error.name : typeof error === "string" ? error : "Unknown";
+
+  // `AbortSignal.timeout()` rejeita com DOMException TimeoutError (Node ≥17.3).
+  const timedOut =
+    error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+  if (timedOut) return { code: "timeout", errorName: error.name, causeCode: "" };
+
+  let causeCode = "";
+  for (const candidate of chain) {
+    const code = (candidate as NodeJS.ErrnoException)?.code;
+    if (typeof code === "string" && code) {
+      causeCode = code;
+      break;
+    }
+  }
+
+  let code: NetworkFailureCode = "network_error";
+  if (causeCode) {
+    if (DNS_CODES.has(causeCode)) code = "dns_failure";
+    else if (REFUSED_CODES.has(causeCode)) code = "connection_refused";
+    else if (RESET_CODES.has(causeCode)) code = "connection_reset";
+    else if (UNREACHABLE_CODES.has(causeCode)) code = "network_unreachable";
+    else if (TLS_CODES.has(causeCode) || causeCode.startsWith("ERR_TLS") || causeCode.startsWith("CERT_"))
+      code = "tls_error";
+  }
+
+  return { code, errorName, causeCode };
+}
+
+/**
+ * Log técnico sanitizado da falha de rede. Registra APENAS: ação, prefixo do
+ * UUID da conexão (identificador seguro), nome do erro e código da causa.
+ * Nunca registra URL completa, token, telefone, IDs de sessão, chaves ou
+ * conteúdo de mensagens (issue #27, item 2).
+ */
+function logSanitizedNetworkFailure(
+  action: string,
+  connectionId: string,
+  classification: NetworkFailureClassification,
+): void {
+  console.error(
+    JSON.stringify({
+      scope: "whatsapp_service_call",
+      action,
+      connection: `${connectionId.slice(0, 8)}…`,
+      network: {
+        code: classification.code,
+        errorName: classification.errorName,
+        causeCode: classification.causeCode,
+      },
+    }),
+  );
+}
+
+function unreachableResult(classification: NetworkFailureClassification): ServiceActionResult {
+  // A interface continua recebendo a mesma mensagem segura e acionável; o
+  // motivo técnico diferenciado fica no `code` e no log do servidor.
+  return { ok: false, status: 502, error: SERVICE_UNAVAILABLE_MESSAGE, code: classification.code, unreachable: true };
 }
 
 function parseServiceBody(responseText: string): Record<string, unknown> {
@@ -172,8 +279,14 @@ export async function callConnectionService(
       return finish(legacy);
     }
     return finish(scoped);
-  } catch {
-    return unreachableResult();
+  } catch (error) {
+    // Issue #27: a exceção original nunca é descartada sem diagnóstico.
+    // DNS (ENOTFOUND/EAI_AGAIN), recusa (ECONNREFUSED), timeout e erros HTTP
+    // agora produzem códigos distintos no backend; a UI segue com a mensagem
+    // segura. Nenhum dado sensível vai para o log.
+    const classification = classifyNetworkError(error);
+    logSanitizedNetworkFailure(action, connectionId, classification);
+    return unreachableResult(classification);
   }
 }
 
@@ -198,7 +311,9 @@ export async function fetchServiceConnections(): Promise<
         ) as Record<string, unknown>[])
       : [];
     return { ok: true, connections };
-  } catch {
+  } catch (error) {
+    const classification = classifyNetworkError(error);
+    logSanitizedNetworkFailure("connections", "00000000", classification);
     return { ok: false, error: "O serviço WhatsApp está indisponível." };
   }
 }

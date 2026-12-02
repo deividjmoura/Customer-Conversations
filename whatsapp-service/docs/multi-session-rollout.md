@@ -145,3 +145,53 @@ curl -X POST "$WHATSAPP_SERVICE_URL/send" \
 2. **Serviço**: redeploy da imagem anterior. O serviço antigo continua funcionando com a RPC antiga (12 parâmetros), que não foi removida.
 3. Se for necessário desativar multi-sessão sem trocar imagem: `WHATSAPP_MULTI_SESSION=false` + redeploy. Nesse modo o serviço volta a gerenciar somente `WHATSAPP_CONNECTION_ID`.
 4. **Não** apague o volume, nem o diretório `connections/`, nem o registro da conexão do segundo número: eles são necessários para a nova tentativa.
+
+## Diagnóstico de `service_unreachable` no pareamento (issue #27)
+
+Quando o painel informa "serviço WhatsApp indisponível", a chamada
+`customer-conversations-web → whatsapp-baileys` falhou **antes** do fluxo de
+pareamento. O backend agora classifica a causa da rede e registra uma linha
+JSON sanitizada (sem URL, token, telefone, IDs de sessão ou conteúdo):
+
+```json
+{"scope":"whatsapp_service_call","action":"pairing","connection":"203311c6…","network":{"code":"…","errorName":"…","causeCode":"…"}}
+```
+
+| `code` | Causa provável | Ação |
+| --- | --- | --- |
+| `service_not_configured` | `WHATSAPP_SERVICE_URL`/`WHATSAPP_SERVICE_TOKEN` ausentes no serviço web. | Configurar variáveis e redeploy. |
+| `dns_failure` (`ENOTFOUND`, `EAI_AGAIN`) | `*.railway.internal` não resolveu: serviço de outro projeto/ambiente ou host errado. | Conferir host e ambiente no Railway. |
+| `connection_refused` (`ECONNREFUSED`) | Host resolveu, mas a porta privada não está aberta: porta interna não configurada no target ou serviço reiniciando. | Habilitar a rede privada na porta 8080 do serviço Baileys. |
+| `timeout` (`TimeoutError`) | Rede privada parcial (região distinta) ou serviço travado. | Comparar regiões dos serviços; testar `/health` pelo domínio público. |
+| `connection_reset` / `network_unreachable` / `tls_error` | Rede instável ou `https` contra endpoint interno em HTTP. | Usar `http://` para `*.railway.internal`. |
+| `service_error` / código específico | O Baileys **respondeu** (HTTP 4xx/5xx). Veja `error` e o log do Baileys. | Seguir o runbook de pareamento (seção 5). |
+
+O serviço Baileys escuta em `0.0.0.0` (portas pública e privada) e os estágios
+internos do pareamento registram o motivo técnico original em
+`WhatsApp pairing stage failed.` com `stage` (`get_configured_phone`,
+`request_pairing_code`) e `causeCode` — sempre sem telefone ou código de
+pareamento. A prontidão do socket segue a documentação upstream do Baileys
+(`connection == "connecting"` ou evento `qr`); só altere com evidência
+reproduzível (testes cobrem os estágios atuais).
+
+### Validação do destino privado a partir do serviço web
+
+Requisitos da rede privada do Railway: mesmo projeto **e** ambiente, mesma
+região, e a porta interna habilitada no serviço alvo (o `bind 0.0.0.0` já está
+garantido no código). Valide no shell do serviço web (Railway → Service → Shell):
+
+```bash
+node -e "fetch('http://whatsapp-baileys.railway.internal:8080/health').then(r=>r.text().then(t=>console.log(r.status,t))).catch(e=>console.error(e.name,e.cause?.code??e.message))"
+```
+
+- `200 {…}` → rede privada OK; se o painel ainda falhar, o problema está no
+  fluxo do pareamento (ver `stage` nos logs do Baileys).
+- `ENOTFOUND` → DNS privado: confirme projeto/ambiente e o nome do serviço.
+- `ECONNREFUSED` → porta interna não habilitada no serviço Baileys.
+- `TimeoutError` → região distinta ou rede parcial.
+
+**Limite deste repositório**: o ambiente de desenvolvimento/testes não tem
+acesso à rede privada do Railway, então esta validação só pode ser executada
+por quem tem shell no serviço. O tratamento de cada falha está coberto por
+testes automatizados (`connection-service.test.ts` e os testes do
+`whatsapp-service`).

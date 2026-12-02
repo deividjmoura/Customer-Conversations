@@ -99,6 +99,7 @@ async function createRuntime({
   connectionId = null,
   multiSession = true,
   downloadMedia = async () => Readable.from([Buffer.from("media")]),
+  logger = silentLogger,
 } = {}) {
   const authDir = await mkdtemp(join(tmpdir(), "wa-runtime-"));
   const sockets = [];
@@ -107,7 +108,7 @@ async function createRuntime({
   const runtime = new MultiSessionRuntime({
     config: { authDir, connectionId, multiSession, enabled: true },
     supabase,
-    logger: silentLogger,
+    logger,
     resolveVersion: async () => null,
     makeSocket: (options) => {
       const socket = createFakeSocket();
@@ -985,4 +986,62 @@ test("expõe métricas agregadas da fila de mídia no health", async () => {
   assert.equal(health.mediaDownloadSkipped, 1);
   assert.equal(JSON.stringify(health).includes("image/jpeg"), false,
     "health não deve expor metadados nem conteúdo de mídia");
+});
+
+test("pareamento preserva o motivo técnico original em logs sanitizados (issue #27)", async () => {
+  const warnings = [];
+  const capturingLogger = {
+    info() {},
+    warn(...args) {
+      warnings.push(args);
+    },
+    error() {},
+    child() {
+      return capturingLogger;
+    },
+  };
+
+  // 1) Falha no lookup de identidade (getConfiguredPhone) → estágio + causa.
+  const failing = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+    logger: capturingLogger,
+  });
+  failing.supabase.getConfiguredPhone = async () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+  };
+  await failing.runtime.init();
+  await assert.rejects(
+    () => failing.runtime.getSession(LEGACY_ID).requestPairing(MAIN_PHONE),
+    (error) => error.code === "identity_lookup_failed",
+  );
+  const lookupLog = JSON.stringify(warnings.at(-1));
+  assert.ok(lookupLog.includes('"stage":"get_configured_phone"'), lookupLog);
+  assert.ok(lookupLog.includes('"causeCode":"ECONNREFUSED"'), lookupLog);
+  assert.ok(!lookupLog.includes(MAIN_PHONE), "log não pode conter telefone");
+
+  // 2) Falha no requestPairingCode (timeout do stanza) → estágio + errorName.
+  warnings.length = 0;
+  const { runtime } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [],
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    logger: capturingLogger,
+  });
+  const pairingPromise = runtime.requestPairing(LEGACY_ID, MAIN_PHONE);
+  await waitFor(() => runtime.getSession(LEGACY_ID).socket !== null);
+  const session = runtime.getSession(LEGACY_ID);
+  session.socket.requestPairingCode = async () => {
+    throw new DOMException("The operation was timed out", "TimeoutError");
+  };
+  await session.socket.emit("connection.update", { connection: "connecting" });
+  await assert.rejects(
+    () => pairingPromise,
+    (error) => error.code === "pairing_request_failed",
+  );
+  const stanzaLog = JSON.stringify(warnings.at(-1));
+  assert.ok(stanzaLog.includes('"stage":"request_pairing_code"'), stanzaLog);
+  assert.ok(stanzaLog.includes('"errorName":"TimeoutError"'), stanzaLog);
+  assert.ok(!stanzaLog.includes(MAIN_PHONE), "log não pode conter telefone");
+  assert.ok(!stanzaLog.includes("ABCD-1234"), "log não pode conter código de pareamento");
 });

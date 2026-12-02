@@ -33,6 +33,25 @@ import {
   resolveCloseOutcome,
 } from "./multi-session-helpers.js";
 
+/**
+ * Log técnico sanitizado de falha em estágio do pareamento (issue #27).
+ * Registra APENAS: conexão (UUID), estágio, nome do erro e código da causa
+ * original. Nunca registra telefone, código de pareamento, URL, token,
+ * credenciais ou conteúdo de mensagens.
+ */
+function logPairingStageFailure(logger, connectionId, stage, error) {
+  const cause = error instanceof Error ? error.cause : null;
+  logger.warn("WhatsApp pairing stage failed.", {
+    connectionId,
+    stage,
+    errorName: error instanceof Error ? error.name : typeof error,
+    causeCode:
+      (cause && typeof cause === "object" && typeof cause.code === "string" && cause.code) ||
+      (error && typeof error === "object" && typeof error.code === "string" && error.code) ||
+      "",
+  });
+}
+
 const PAIRING_CODE_COOLDOWN_MS = 45_000;
 const PAIRING_CODE_TTL_MS = 60_000;
 const PAIRING_SOCKET_WAIT_MS = 10_000;
@@ -594,6 +613,8 @@ export class WhatsAppSession {
       configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
     } catch (error) {
       if (error instanceof PairingError) throw error;
+      // Issue #27: preserva o motivo técnico (banco/ rede) em log sanitizado.
+      logPairingStageFailure(this.logger, this.connectionId, "get_configured_phone", error);
       throw new PairingError(
         "identity_lookup_failed",
         "Não foi possível confirmar o número cadastrado para esta conexão.",
@@ -672,7 +693,9 @@ export class WhatsAppSession {
     let code;
     try {
       code = await promiseWithTimeout(socket.requestPairingCode(phone), PAIRING_REQUEST_TIMEOUT_MS);
-    } catch {
+    } catch (error) {
+      // Issue #27: diferencia timeout do stanza, socket fechado e erro do WA.
+      logPairingStageFailure(this.logger, this.connectionId, "request_pairing_code", error);
       throw new PairingError(
         "pairing_request_failed",
         "Não foi possível gerar o código de pareamento agora. Tente novamente.",

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callConnectionService,
+  classifyNetworkError,
   describeServiceFailure,
   isConnectionId,
   normalizePhone,
@@ -73,12 +74,146 @@ describe("callConnectionService", () => {
   it("marca indisponibilidade de rede como unreachable", async () => {
     vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
     vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "token");
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+    // Forma real do undici: errno em `code` (não na mensagem).
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+    );
     const result = await callConnectionService(CONNECTION_ID, "status");
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.unreachable).toBe(true);
       expect(result.error).toContain("indisponível");
+      expect(result.code).toBe("connection_refused");
     }
+  });
+
+  it("diferencia falha de DNS e registra log sanitizado (sem URL/token/telefone)", async () => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "super-secret-token");
+    const failure = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("getaddrinfo failed"), { code: "ENOTFOUND" }),
+    });
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(failure);
+    const logSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await callConnectionService(CONNECTION_ID, "pairing", { body: { phone: "5547992209877" } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("dns_failure");
+      expect(result.unreachable).toBe(true);
+      // Mensagem segura e acionável para a interface.
+      expect(result.error).toContain("indisponível");
+    }
+
+    const raw = logSpy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+    expect(raw).toContain('"scope":"whatsapp_service_call"');
+    expect(raw).toContain('"action":"pairing"');
+    expect(raw).toContain('"code":"dns_failure"');
+    expect(raw).toContain('"causeCode":"ENOTFOUND"');
+    // Sanitização: nada de URL, token, telefone ou UUID completo.
+    expect(raw).not.toContain("service.example");
+    expect(raw).not.toContain("super-secret-token");
+    expect(raw).not.toContain("5547992209877");
+    expect(raw).not.toContain(CONNECTION_ID);
+    expect(raw).toContain(`${CONNECTION_ID.slice(0, 8)}…`);
+  });
+
+  it("diferencia conexão recusada (porta privada não exposta)", async () => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "token");
+    const failure = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" }),
+    });
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(failure);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await callConnectionService(CONNECTION_ID, "pairing");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("connection_refused");
+  });
+
+  it("diferencia timeout do AbortSignal (DOMException TimeoutError)", async () => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "token");
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new DOMException("The operation was timed out", "TimeoutError"),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await callConnectionService(CONNECTION_ID, "pairing");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("timeout");
+  });
+
+  it("diferencia erro HTTP do serviço (não é unreachable)", async () => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "token");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "Falha interna", code: "internal_error" }), { status: 500 }),
+    );
+    const result = await callConnectionService(CONNECTION_ID, "pairing");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.unreachable).toBe(false);
+      expect(result.code).toBe("internal_error");
+      expect(result.status).toBe(500);
+      expect(result.error).toBe("Falha interna");
+    }
+  });
+
+  it("preserva rejeição específica do Baileys no pareamento", async () => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "token");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "Já registrada", code: "session_already_registered" }), { status: 409 }),
+    );
+    const result = await callConnectionService(CONNECTION_ID, "pairing");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("session_already_registered");
+      expect(result.status).toBe(409);
+      expect(result.unreachable).toBe(false);
+    }
+  });
+});
+
+describe("classifyNetworkError", () => {
+  it("classifica a causa original encapsulada pelo undici", () => {
+    const wrapped = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("x"), { code: "EAI_AGAIN" }),
+    });
+    expect(classifyNetworkError(wrapped)).toEqual({
+      code: "dns_failure",
+      errorName: "TypeError",
+      causeCode: "EAI_AGAIN",
+    });
+
+    const refused = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("x"), { code: "ECONNREFUSED" }),
+    });
+    expect(classifyNetworkError(refused).code).toBe("connection_refused");
+
+    const reset = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("x"), { code: "ECONNRESET" }),
+    });
+    expect(classifyNetworkError(reset).code).toBe("connection_reset");
+
+    const unreachable = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("x"), { code: "EHOSTUNREACH" }),
+    });
+    expect(classifyNetworkError(unreachable).code).toBe("network_unreachable");
+
+    const tls = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" }),
+    });
+    expect(classifyNetworkError(tls).code).toBe("tls_error");
+  });
+
+  it("classifica timeout de AbortSignal e fallback genérico", () => {
+    expect(classifyNetworkError(new DOMException("timed out", "TimeoutError")).code).toBe("timeout");
+    expect(classifyNetworkError(new DOMException("aborted", "AbortError")).code).toBe("timeout");
+    expect(classifyNetworkError(new Error("boom"))).toEqual({
+      code: "network_error",
+      errorName: "Error",
+      causeCode: "",
+    });
   });
 });

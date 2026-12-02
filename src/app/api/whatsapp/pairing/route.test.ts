@@ -124,7 +124,12 @@ describe("POST /api/whatsapp/pairing", () => {
   });
 
   it("informa serviço indisponível preservando a conexão registrada", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("connect ECONNREFUSED"));
+    // Forma real do undici: TypeError "fetch failed" com a causa errno em `cause`.
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      }),
+    );
 
     const response = await POST(request({ phone: "5547992209877" }));
     const payload = await response.json();
@@ -132,7 +137,9 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(response.status).toBe(502);
     expect(payload.connectionId).toBe(SECOND_ID);
     expect(payload.error).toContain("indisponível");
-    expect(payload.code).toBe("service_unreachable");
+    // Issue #27: o código agora diferencia a causa de rede (recusa de conexão)
+    // em vez de um único service_unreachable genérico.
+    expect(payload.code).toBe("connection_refused");
     fetchMock.mockRestore();
   });
 
