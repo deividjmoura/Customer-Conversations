@@ -22,7 +22,7 @@ interface MessageComposerProps {
    * resposta rápida NUNCA envia: apenas preenche o campo.
    */
   onSendMessage?: (text: string) => Promise<void>;
-  onSendMedia?: (file: File, caption: string, ptt: boolean, onProgress: (progress: number) => void) => Promise<void>;
+  onSendMedia?: (file: File, caption: string, ptt: boolean, requestId: string, onProgress: (progress: number) => void) => Promise<void>;
   centered?: boolean;
 }
 
@@ -45,6 +45,7 @@ export function MessageComposer({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [mediaRequestId, setMediaRequestId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [recording, setRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
@@ -131,8 +132,9 @@ export function MessageComposer({
     setSendError(null);
     setUploadProgress(0);
     try {
-      await onSendMedia(selectedFile, text.trim(), selectedFile.type.startsWith("audio/") && selectedFile.name.startsWith("gravacao-"), setUploadProgress);
+      await onSendMedia(selectedFile, text.trim(), selectedFile.type.startsWith("audio/") && selectedFile.name.startsWith("gravacao-"), mediaRequestId ?? crypto.randomUUID(), setUploadProgress);
       setSelectedFile(null);
+      setMediaRequestId(null);
       setText("");
       setTrigger(null);
       setUploadProgress(0);
@@ -169,6 +171,7 @@ export function MessageComposer({
         const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType });
         const extension = recorder.mimeType.includes("ogg") ? "ogg" : recorder.mimeType.includes("mp4") ? "m4a" : "webm";
         setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
+        setMediaRequestId(crypto.randomUUID());
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
         recordingStreamRef.current = null;
         recorderRef.current = null;
@@ -292,7 +295,7 @@ export function MessageComposer({
               <span className="block truncate text-body font-medium text-ink">{selectedFile.name}</span>
               <span className="block text-caption text-ink-3">{(selectedFile.size / 1024 / 1024).toFixed(2).replace(".", ",")} MB</span>
             </span>
-            <button type="button" onClick={() => setSelectedFile(null)} disabled={sending} aria-label="Remover anexo" className="rounded-control px-2 py-1 text-body text-ink-2 hover:bg-surface">Remover</button>
+            <button type="button" onClick={() => { setSelectedFile(null); setMediaRequestId(null); }} disabled={sending} aria-label="Remover anexo" className="rounded-control px-2 py-1 text-body text-ink-2 hover:bg-surface">Remover</button>
           </div>
         )}
         {recordingError && <p role="alert" className="mb-2 text-aux text-danger">{recordingError}</p>}
@@ -319,6 +322,7 @@ export function MessageComposer({
                   const file = event.target.files?.[0] ?? null;
                   if (file) {
                     setSelectedFile(file);
+                    setMediaRequestId(crypto.randomUUID());
                     setRecordingError(null);
                     setSendError(null);
                   }
