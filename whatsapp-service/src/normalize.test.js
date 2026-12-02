@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeBaileysMessage } from "./normalize.js";
+import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 
 const base = {
   key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
@@ -128,4 +128,24 @@ test("reconhece GIF enviado como documento quando o MIME é genérico", () => {
   assert.equal(event.message_type, "image");
   assert.equal(event.media_is_gif, true);
   assert.equal(event.media_mime_type, "image/gif");
+});
+
+
+test("prioriza nome salvo, depois nome verificado e push name do WhatsApp", () => {
+  assert.equal(
+    normalizeBaileysContactName({ name: "Nome da agenda", verifiedName: "Empresa", notify: "Nome público" }),
+    "Nome da agenda",
+  );
+  assert.equal(
+    normalizeBaileysContactName({ verifiedName: "Empresa verificada", notify: "Nome público" }),
+    "Empresa verificada",
+  );
+  assert.equal(normalizeBaileysContactName({ notify: "Nome público" }), "Nome público");
+});
+
+test("não trata telefone, espaços ou contato sem nome como nome", () => {
+  assert.equal(normalizeBaileysContactName({ name: "+55 (47) 99999-0000" }), null);
+  assert.equal(normalizeBaileysContactName({ name: "   ", notify: "" }), null);
+  assert.equal(normalizeBaileysContactName(null), null);
+  assert.equal(normalizeBaileysContactName({}), null);
 });
