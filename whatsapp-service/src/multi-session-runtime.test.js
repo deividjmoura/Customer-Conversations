@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { Browsers, makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   MultiSessionRuntime,
   baileysCompatibleLogger,
@@ -408,6 +408,11 @@ test("duas solicitações simultâneas de pareamento inicializam o socket uma ú
 
   assert.equal(sockets.length, 1, "connect() concorrente compartilha a mesma promise");
   assert.equal(a.code, b.code);
+  assert.deepEqual(
+    socketOptions[0].browser,
+    Browsers.macOS("Google Chrome"),
+    "novas sessões devem anunciar um navegador reconhecível durante o pareamento por código",
+  );
   assert.equal(sockets[0].pairingRequests.length, 1, "um único código é solicitado ao WhatsApp");
 });
 
