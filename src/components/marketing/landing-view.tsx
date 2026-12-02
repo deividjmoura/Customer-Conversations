@@ -57,7 +57,7 @@ export function LandingView({ demoMode }: LandingViewProps) {
   return (
     <div className="min-h-[100dvh] bg-bg text-ink">
       {/* Barra superior limpa */}
-      <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur-[8px]">
+      <header className="sticky top-0 z-30 border-b border-line bg-bg/95 backdrop-blur-[6px]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5 rounded-md py-1">
             <span className="flex h-9 w-9 items-center justify-center rounded-control bg-primary text-on-primary">
@@ -137,22 +137,22 @@ export function LandingView({ demoMode }: LandingViewProps) {
                 {/* Rail lateral congelado representado fielmente */}
                 <div
                   aria-hidden="true"
-                  className="hidden w-[60px] shrink-0 flex-col items-center gap-3 border-r border-[var(--rail-line)] bg-[var(--rail-bg)] py-4 sm:flex"
+                  className="hidden w-[60px] shrink-0 flex-col items-center gap-3 border-r border-[var(--rail-border)] bg-[var(--rail-bg)] py-4 sm:flex"
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-control bg-[var(--rail-accent-bg)] text-[var(--rail-ink)]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-control bg-[var(--rail-logo-bg)] text-[var(--rail-logo-fg)]">
                     <MessageSquareIcon className="h-4 w-4" />
                   </span>
-                  <span className="h-px w-6 bg-[var(--rail-line)]" />
-                  <span className="flex h-9 w-9 items-center justify-center rounded-control bg-[var(--rail-active-bg)] text-[var(--rail-ink)]">
+                  <span className="h-px w-6 bg-[var(--rail-border)]" />
+                  <span className="flex h-9 w-9 items-center justify-center rounded-control bg-[var(--rail-active-bg)] text-[var(--rail-on-active)]">
                     <LayoutGridIcon className="h-4 w-4" />
                   </span>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-ink-muted)]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-icon)]">
                     <UnplugIcon className="h-4 w-4" />
                   </span>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-ink-muted)]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-icon)]">
                     <TagIcon className="h-4 w-4" />
                   </span>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-ink-muted)]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--rail-icon)]">
                     <SparklesIcon className="h-4 w-4" />
                   </span>
                 </div>

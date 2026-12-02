@@ -941,7 +941,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               </Button>
             </div>
 
-            <p className="mt-3 select-all px-4 font-mono text-2xl font-semibold tracking-[0.2em] text-ink">
+            <p className="mt-3 select-all px-4 font-mono text-2xl font-semibold tracking-[0.14em] text-ink">
               {pairingCode}
             </p>
 
