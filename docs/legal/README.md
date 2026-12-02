@@ -16,7 +16,14 @@
 | [Uso aceitável](ACCEPTABLE-USE.md) | Condutas proibidas e limites do produto |
 | [Checklist de publicação](LEGAL-REVIEW-CHECKLIST.md) | Decisões e dados que precisam ser definidos antes do lançamento |
 
-## Premissas atuais do produto
+## Premissas originais dos rascunhos (fase somente-leitura)
+
+> **Classificação:** lista registrada quando o produto era uma demonstração
+> somente-leitura, **preservada verbatim como contexto histórico dos
+> rascunhos** — não descreve o código atual (que já implementa conexão
+> multi-conta, envio, mídias e CRM) e não afirma operação em produção. A
+> premissa 4 segue válida; as demais estão superadas pelo código — ver seção
+> **Pendências de revisão** abaixo.
 
 1. A primeira entrega é uma interface de demonstração com dados fictícios. Não há integração real com WhatsApp nesta etapa.
 2. A plataforma será de **visualização somente leitura**. Não deve enviar, responder, iniciar, editar, apagar, reagir ou encaminhar mensagens.
@@ -60,19 +67,22 @@ A classificação depende de quem efetivamente decide as finalidades e os meios 
 
 As premissas descritas neste README refletem a fase inicial do produto
 ("visualização somente leitura", "sem integração real com WhatsApp"). O
-produto atual **já possui**: conexão multi-conta WhatsApp (Baileys),
-pareamento por código, envio de mensagens de texto pelo painel, mídias
-(imagem/áudio/vídeo/documento), CRM com notas/etiquetas/respostas rápidas e
-auditoria de acesso administrativo. Pontos que **exigem revisão jurídica
-profissional** antes de qualquer publicação:
+**código deste repositório** já implementa, com testes automatizados:
+conexão multi-conta WhatsApp (Baileys), pareamento por código, envio de
+mensagens de texto pelo painel, mídias (imagem/áudio/vídeo/documento), CRM
+com notas/etiquetas/respostas rápidas e auditoria de acesso administrativo.
+**Onde e se essas funcionalidades operam em produção não é afirmado por este
+documento** — a verificação cabe a quem tem acesso ao ambiente. Pontos que
+**exigem revisão jurídica profissional** antes de qualquer publicação:
 
 1. Termos/Privacidade: descrever o tratamento real (mensagens, mídias,
    contatos, logs de acesso) e a base legal de cada tratamento.
 2. Consentimento de conexão WhatsApp: refletir o fluxo real de pareamento
    por código e as regras de uso da conta (incluindo riscos de automação não
    oficial — ver premissa 4, que segue válida).
-3. Retenção/exclusão: alinhar com o ciclo real (desconexão vs exclusão de
-   cadastro, exclusão segura via RPC do serviço, mídia no bucket privado).
+3. Retenção/exclusão: alinhar com o ciclo implementado no código
+   (desconexão vs exclusão de cadastro, exclusão segura via RPC do serviço,
+   mídia no bucket privado).
 4. DPA/matriz de papéis LGPD: validar controlador/operador no cenário atual.
 5. Preencher os campos pendentes listados em
    [LEGAL-REVIEW-CHECKLIST.md](./LEGAL-REVIEW-CHECKLIST.md).

@@ -2,11 +2,11 @@
 
 > ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
 >
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O produto atual já opera com **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM** — as premissas, o escopo e as descrições deste documento podem não refletir a operação real.
+> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
 >
 > **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
 >
-> **Neste documento, em especial:** a Seção 3 (“Limite de somente leitura”) contradiz o produto atual, que envia mensagens de texto pelo painel.
+> **Neste documento, em especial:** a Seção 3 (“Limite de somente leitura”) contradiz o código atual, que já implementa envio de mensagens de texto pelo painel.
 
 **Status:** minuta para revisão jurídica  
 **Versão:** 0.1-draft  
