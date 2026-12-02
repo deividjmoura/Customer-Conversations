@@ -1418,6 +1418,16 @@ export class MultiSessionRuntime {
     if (!isConnectionId(connectionId) || !/^[1-9]\d{9,14}$/.test(normalizedPhone) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(input?.requestId ?? ""))) {
       throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
     }
+    const session = this.getSession(connectionId);
+    if (session.stopping || session.disabled || !session.socket?.user) {
+      throw new PairingError(
+        session.stopping ? "service_stopping" : "session_not_connected",
+        session.stopping
+          ? "O serviço está reiniciando. Tente novamente em alguns segundos."
+          : "A conta WhatsApp selecionada não está conectada e verificada.",
+        session.stopping ? 503 : 409,
+      );
+    }
     let buffer;
     try {
       buffer = Buffer.from(String(input?.base64 ?? ""), "base64");
@@ -1443,7 +1453,7 @@ export class MultiSessionRuntime {
         throw new Error("unsupported_voice_note_format");
       }
       const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
-      return await this.getSession(connectionId).sendMedia(normalizedPhone, {
+      return await session.sendMedia(normalizedPhone, {
         ...metadata,
         buffer,
         caption,
