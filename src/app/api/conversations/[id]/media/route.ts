@@ -59,9 +59,9 @@ export async function POST(
   }
 
   const mimeType = file.type.split(";")[0].trim().toLowerCase();
-  const filename = file.name.replace(/[\\/\\\\\\u0000-\\u001f\\u007f]/g, "_").trim().slice(0, 180);
+  const filename = file.name.replaceAll("/", "_").replaceAll("\\", "_").replace(/[\x00-\x1f\x7f]/g, "_").trim().slice(0, 180);
   const captionValue = form.get("caption");
-  const caption = typeof captionValue === "string" ? captionValue.replace(/\\u0000/g, "").trim().slice(0, 1024) : "";
+  const caption = typeof captionValue === "string" ? captionValue.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
   const ptt = form.get("ptt") === "true";
 
   const { data: sendScope, error: sendScopeError } = await supabase.rpc(
@@ -82,7 +82,7 @@ export async function POST(
     return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
 
-  const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\\/$/, "");
+  const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
   const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
   if (!serviceUrl || !serviceToken) {
     return NextResponse.json({ error: "O serviço WhatsApp ainda não está configurado." }, { status: 503 });
