@@ -1340,7 +1340,7 @@ export class MultiSessionRuntime {
   }
 
   async sendMedia(connectionId, phone, input) {
-    const normalizedPhone = String(phone ?? "").replace(/\\D/g, "");
+    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
     if (!isConnectionId(connectionId) || !/^[1-9]\\d{9,14}$/.test(normalizedPhone)) {
       throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
     }
@@ -1355,7 +1355,7 @@ export class MultiSessionRuntime {
         mimeType: input?.mimeType,
         filename: input?.filename,
       });
-      const caption = typeof input?.caption === "string" ? input.caption.replace(/\\u0000/g, "").trim().slice(0, 1024) : "";
+      const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
       return await this.getSession(connectionId).sendMedia(normalizedPhone, {
         ...metadata,
         buffer,
