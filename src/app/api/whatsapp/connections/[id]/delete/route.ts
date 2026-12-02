@@ -11,6 +11,21 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { id } = await params;
   if (!isConnectionId(id)) return NextResponse.json({ error: "Identificador de conexão inválido." }, { status: 400 });
 
+  // O serviço usa service_role para excluir. Confirme antes, sob RLS, que o
+  // cadastro pertence ao tenant do administrador que iniciou a operação.
+  const { data: connection, error: connectionError } = await guard.supabase
+    .from("whatsapp_connections")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (connectionError) {
+    console.error("WhatsApp connection ownership check failed.");
+    return NextResponse.json({ error: "Não foi possível verificar a conexão." }, { status: 500 });
+  }
+  if (!connection) {
+    return NextResponse.json({ error: "Conexão não encontrada nesta organização." }, { status: 404 });
+  }
+
   const { defaultConnectionId } = getServiceConfig();
   if (!defaultConnectionId || id === defaultConnectionId) {
     return NextResponse.json({ error: "Não foi possível identificar com segurança a conexão principal. A exclusão foi bloqueada." }, { status: 409 });
