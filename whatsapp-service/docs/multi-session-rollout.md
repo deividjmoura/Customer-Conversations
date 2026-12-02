@@ -204,3 +204,56 @@ acesso à rede privada do Railway, então esta validação só pode ser executad
 por quem tem shell no serviço. O tratamento de cada falha está coberto por
 testes automatizados (`connection-service.test.ts` e os testes do
 `whatsapp-service`).
+
+## Diagnóstico: cadastro e pareamento de novos números
+
+O fluxo completo é: painel → `POST /api/whatsapp/pairing` (admin) →
+`ensure_whatsapp_connection`/`register_whatsapp_connection` (RPC) →
+`callConnectionService("pairing")` → `POST /connections/<uuid>/pairing`
+(bearer) → runtime multi-sessão → código → painel. Cada etapa publica um
+código rastreável nos logs (issue #27) e uma mensagem segura na interface.
+
+### Variáveis necessárias (checklist)
+
+Serviço **web** (Railway → `customer-conversations-web`):
+
+- `WHATSAPP_SERVICE_URL` — URL interna do Baileys (ex.: `http://whatsapp-baileys.railway.internal:8080`). Sem isso, nenhum código é gerado.
+- `WHATSAPP_SERVICE_TOKEN` — MESMO valor do `WHATSAPP_PAIRING_TOKEN` do serviço Baileys.
+- `WHATSAPP_CONNECTION_ID` — uuid do número principal (habilita o fallback legado só para ele).
+- `NEXT_PUBLIC_SITE_URL` — origem canônica do painel (o guard também aceita o host da própria requisição).
+
+Serviço **Baileys** (Railway → `whatsapp-baileys`):
+
+- `WHATSAPP_CONNECT_ENABLED=true`.
+- `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` — usados por `get_baileys_connection_identity` e afins.
+- `WHATSAPP_PAIRING_TOKEN` — igual ao `WHATSAPP_SERVICE_TOKEN` do web.
+- `WHATSAPP_MULTI_SESSION` — omitido (multi-sessão ativa) ou `true`.
+- `WHATSAPP_MANAGED_CONNECTION_IDS` — **se preenchido, cada uuid novo precisa entrar na lista** (ou o pareamento falha com `connection_not_managed`). Deixe vazio para o deployment gerenciar todas as conexões.
+- `WHATSAPP_AUTH_DIR` — manter `/app/data/whatsapp-auth` (volume). Novos números usam `connections/<uuid>` dentro dele; a raiz continua sendo do número principal.
+
+### Triagem rápida (2 minutos, pelos logs)
+
+| Sintoma na interface | `code` no log do web (`whatsapp_service_call`) | Fronteira | Ação |
+| --- | --- | --- | --- |
+| "serviço não está configurado" | `service_not_configured` | web sem env | definir `WHATSAPP_SERVICE_URL`/`WHATSAPP_SERVICE_TOKEN` |
+| "indisponível" | `dns_failure`/`connection_refused`/`timeout`/`tls_error` | web → Baileys | rede privada/URL interna (ver comando acima) |
+| "indisponível" | `pairing_failed` + log `WhatsApp operation failed` no Baileys | Baileys → Supabase | conferir `SUPABASE_URL`/service key; `identity_lookup_failed` aparece no `stage` |
+| "modo de conexão única" / "não é gerenciada" | `connection_not_managed` | runtime do Baileys | `WHATSAPP_MULTI_SESSION=false`? remover allowlist ou incluir o uuid |
+| "não está ativado" | `connect_disabled` | config do Baileys | `WHATSAPP_CONNECT_ENABLED=true` |
+| "não corresponde ao número cadastrado" | `phone_mismatch` | cadastro vs informado | conferir o número no painel (normalização E.164) |
+| "já possui uma sessão registrada" | `session_already_registered` | sessão pareada | usar "Redefinir" na conexão antes de regerar código |
+| "aguarde alguns segundos" | `socket_not_ready` | handshake em curso | aguardar e repetir; reuso do código dentro do cooldown |
+
+Códigos do runtime (`stage` no log do Baileys): `get_configured_phone` (falha ao
+ler o cadastro) e `request_pairing_code` (timeout do stanza/erro do WhatsApp).
+
+### Procedimento manual para o primeiro número novo
+
+1. Painel → Conexões WhatsApp → **Nova conexão** (ou "Conectar" numa conexão existente).
+2. Informe o telefone com DDD (Brasileiros sem DDI recebem +55); escolha o tipo de conta.
+3. Confira no log do web: `whatsapp_service_call` com `action=pairing` — qualquer falha aparece com `code` da tabela acima.
+4. O código de 8 dígitos aparece no modal; digite no WhatsApp do novo número em até 60s (validade do código).
+5. Durante o pareamento, o Baileys cria `connections/<uuid>/` no volume — a sessão principal (raiz do volume) não é tocada.
+6. Ao conectar, o status vira `connected` (RPC `set_baileys_connection_status`) e chega ao painel via Realtime/refresh.
+7. Se o código expirar ou falhar, repita com o **mesmo número**: dentro do cooldown de 45s o mesmo código é reapresentado (`reused`), depois disso um novo é gerado.
+8. Nunca pareie o mesmo número em dois deployments (`WHATSAPP_MANAGED_CONNECTION_IDS` existe justamente para dividir deployments).
