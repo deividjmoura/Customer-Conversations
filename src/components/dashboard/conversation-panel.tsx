@@ -63,6 +63,7 @@ interface ConversationPanelProps {
   onRetry: () => void;
   /** Envio real pelo telefone da conversa (integrado à produção). */
   onSendMessage?: (text: string) => Promise<void>;
+  onSendMedia?: (file: File, caption: string, ptt: boolean, onProgress: (progress: number) => void) => Promise<void>;
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
@@ -691,6 +692,7 @@ export function ConversationPanel({
   onLoadOlder,
   onRetry,
   onSendMessage,
+  onSendMedia,
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -1023,6 +1025,7 @@ export function ConversationPanel({
       <MessageComposer
         quickReplies={quickReplies}
         onSendMessage={onSendMessage}
+        onSendMedia={onSendMedia}
         centered={centered}
         disabledReason="O envio fica disponível quando uma conta WhatsApp estiver conectada"
       />
