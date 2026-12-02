@@ -15,6 +15,7 @@ test("restores isolated sessions, pairs a second account and protects registered
   const removedDirectories = [];
   const sockets = [];
   const sentMessages = [];
+  const ingestedMessages = [];
   const statusUpdates = [];
   const supabase = {
     async listConnections() {
@@ -25,7 +26,7 @@ test("restores isolated sessions, pairs a second account and protects registered
     },
     async getConfiguredPhone(id) { return phones.get(id); },
     async setStatus(status, id) { statusUpdates.push({ status, id }); },
-    async ingest() { return {}; },
+    async ingest(event, connectionId) { ingestedMessages.push({ event, connectionId }); return {}; },
   };
 
   const runtime = createMultiSessionRuntime({
@@ -57,6 +58,15 @@ test("restores isolated sessions, pairs a second account and protects registered
           requestPairingCode: async () => "1234-5678",
           async sendMessage(jid, payload) {
             sentMessages.push({ jid, payload });
+            ev.emit("messages.upsert", {
+              messages: [{
+                key: { id: "outbound-message-1", fromMe: true, remoteJid: jid },
+                message: { conversation: payload.text },
+                messageTimestamp: Math.floor(Date.now() / 1000),
+              }],
+              type: "append",
+              requestId: "send-request",
+            });
             return { key: { id: "outbound-message-1" } };
           },
           end() {},
@@ -131,6 +141,11 @@ test("restores isolated sessions, pairs a second account and protects registered
       jid: "5547996162721@s.whatsapp.net",
       payload: { text: "Mensagem de teste" },
     }]);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(ingestedMessages.length, 1);
+    assert.equal(ingestedMessages[0].connectionId, secondaryId);
+    assert.equal(ingestedMessages[0].event.direction, "outbound");
+    assert.equal(ingestedMessages[0].event.content, "Mensagem de teste");
 
     const reset = await fetch(`http://127.0.0.1:${port}/reset`, {
       method: "POST",
