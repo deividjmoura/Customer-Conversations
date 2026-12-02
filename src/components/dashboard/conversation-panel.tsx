@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
-import type { ConversationSummary, Message, QuickReply } from "@/lib/types";import {
+import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
+import {
   ACCOUNT_TYPE_LABELS,
   CONNECTION_STATUS_LABELS,
   CONVERSATION_STATUS_LABELS,
