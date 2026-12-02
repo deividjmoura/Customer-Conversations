@@ -6,6 +6,7 @@ import type { DashboardData, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogoutIcon, MessageSquareIcon } from "@/components/ui/icons";
@@ -37,8 +38,8 @@ export function DashboardShell({
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
 
-  const fetchMessages = useCallback(async (id: string) => {
-    if (messagesCache[id]) return;
+  const fetchMessages = useCallback(async (id: string, force = false) => {
+    if (!force && messagesCache[id]) return;
     setLoadingId(id);
     setError(null);
     try {
@@ -60,13 +61,51 @@ export function DashboardShell({
     if (initialConversationId) fetchMessages(initialConversationId);
   }, [initialConversationId, fetchMessages]);
 
-  // The WhatsApp worker ingests asynchronously. Refresh server data periodically
-  // so new conversations appear without requiring a manual page reload.
+  // Subscribe to new messages for the open conversation. The old polling only
+  // refreshed Server Component props; it did not invalidate this client cache.
   useEffect(() => {
-    if (data.mode !== "supabase") return;
-    const refreshTimer = window.setInterval(() => router.refresh(), 15_000);
-    return () => window.clearInterval(refreshTimer);
-  }, [data.mode, router]);
+    if (data.mode !== "supabase" || !selectedId) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    const unsubscribeMessages = subscribeConversationRealtime(
+      supabase,
+      selectedId,
+      (message) => {
+        setMessagesCache((previous) => {
+          const current = previous[selectedId] ?? [];
+          if (current.some((item) => item.id === message.id)) return previous;
+          return {
+            ...previous,
+            [selectedId]: [...current, message].sort(
+              (a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at),
+            ),
+          };
+        });
+        router.refresh();
+      },
+    );
+
+    const conversationChannel = supabase
+      .channel("dashboard:conversations")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "conversations" },
+        () => router.refresh(),
+      )
+      .subscribe();
+
+    // Fallback for transient Realtime disconnects; explicitly reload messages.
+    const fallbackTimer = window.setInterval(() => {
+      void fetchMessages(selectedId, true);
+    }, 20_000);
+
+    return () => {
+      unsubscribeMessages();
+      void supabase.removeChannel(conversationChannel);
+      window.clearInterval(fallbackTimer);
+    };
+  }, [data.mode, selectedId, router, fetchMessages]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
