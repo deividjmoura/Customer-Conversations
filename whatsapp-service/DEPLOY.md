@@ -14,6 +14,14 @@
 
 O backend registra a conexão antes de solicitar o código. Se o serviço falhar ou expirar, o registro permanece em pending intencionalmente, para ser reutilizado na retentativa. O app retorna mensagem explícita orientando repetir com o mesmo número. Não crie uma conexão nova nem apague a linha existente.
 
+## `Invalid buffer` durante o pareamento
+
+Quando o log do Baileys contém `unexpected error in 'handling notification'` com `Invalid buffer` em `toRequiredBuffer` / `processNotification`, verifique se ocorreu durante `link_code_companion_reg`. O WhatsApp pode enviar uma notificação preliminar sem os campos criptográficos usados na resposta completa do pareamento. A versão upstream `7.0.0` não valida esse caso antes de ler os buffers.
+
+O serviço aplica um patch local, versionado em `scripts/patch-baileys-pairing-notification.mjs`, pelo `postinstall`: a notificação sem `primary_identity_pub` é ignorada sem registrar o payload; a notificação completa continua no fluxo normal. O patch é idempotente e falha o build se a versão ou o trecho instalado não corresponder ao esperado. O Dockerfile copia `scripts/` antes de executar `npm install` para garantir que o hook exista no build.
+
+Esse guard evita a exceção causada pela notificação incompleta, mas não implementa etapas novas de passkey/Business nem garante que o WhatsApp aceite o vínculo. Se houver nova rejeição, preserve as credenciais e diagnostique o próximo código/erro; não apague o volume como primeira medida.
+
 ## Retentativas e recuperação
 
 - O serviço tenta reconectar com backoff exponencial e jitter: 5s, 10s, 20s, 40s... até 5 minutos.

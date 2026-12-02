@@ -59,6 +59,13 @@ token e URL ficam só no servidor.
 | `connection_disabled` (409) | Conexão desconectada | **Reconectar** antes de gerar código. |
 | Serviço indisponível (502) | Railway fora / timeout / DNS | O cadastro foi feito; tente novamente com o mesmo número. |
 
+
+### Diagnóstico: `Invalid buffer` ao gerar/vincular o código
+
+Se o log do serviço registrar `unexpected error in 'handling notification'` com stack em `toRequiredBuffer` / `processNotification` dentro de `link_code_companion_reg`, a notificação pode ser apenas um evento preliminar sem os campos criptográficos do pareamento. O Baileys `7.0.0` não valida esse payload antes de ler os buffers. O serviço aplica um guard local em `postinstall`: ignora apenas notificações sem `primary_identity_pub`, sem registrar o conteúdo do nó; notificações com o campo continuam pelo fluxo original.
+
+O patch não equivale a suporte a passkeys nem corrige rejeições posteriores do servidor (por exemplo, um `stream:error 516`). Depois do deploy, gere um código novo uma vez para a mesma conexão e valide o estado. Se o WhatsApp ainda rejeitar, preserve a sessão/volume e analise o novo log; não exclua nem recadastre o número como tentativa de correção.
+
 ## 3. Administrar conexões (por número)
 
 Na lista **Conexões WhatsApp**, cada número oferece:
