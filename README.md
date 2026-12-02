@@ -27,7 +27,7 @@ Uma interface **SaaS profissional** com três áreas:
 - **B. Visualizador de mensagens** (centro): histórico completo,
   mensagens recebidas/enviadas, horários, separação por dia,
   indicadores de lida/enviada e arquivos (imagem, áudio, vídeo,
-  documento). **Somente leitura** — não há envio de mensagens.
+  documento). O painel permite enviar mensagens de texto pela conta WhatsApp associada à conversa.
 - **C. Informações do cliente** (lateral direita): nome, telefone,
   vendedor, última interação, quantidade de mensagens e status,
   preparada para dados futuros de CRM.
@@ -122,8 +122,8 @@ simulado nesta etapa. Veja as pendências no final do
 - Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
 - Acessos administrativos às conversas registrados em auditoria.
 
-## Escopo da etapa
+## Escopo atual
 
-Nesta etapa **não** foram implementados: CRM completo, Kanban,
-funcionalidades comerciais, envio de mensagens e conexão real com o
-WhatsApp.
+O foco é atendimento de conversas WhatsApp com múltiplos telefones e envio
+de texto. Kanban, agendamentos, respostas rápidas e envio de mídia do projeto
+de referência ainda não foram importados.
