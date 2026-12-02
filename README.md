@@ -114,7 +114,7 @@ Estrutura em `supabase/migrations/`:
 | --- | --- |
 | `0001_init_schema.sql` | Tabelas (organizations, profiles, sellers, whatsapp_connections, customers, conversations, messages, audit), enums, índices e a view `conversation_summaries`. |
 | `0002_rls_policies.sql` | Row Level Security, funções de sessão e trigger de novo usuário. |
-| `0003_seed_demo.sql` | Dados **fictícios** de demonstração. |
+| `supabase/seed/demo.sql` | Dados **fictícios** opcionais, fora do conjunto de migrations. |
 | `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
 | `0005_realtime.sql` | Publicação Realtime e índice. |
 | `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
@@ -123,6 +123,8 @@ Estrutura em `supabase/migrations/`:
 | `0022`–`0024` | Proteção contra reassociação de telefone, CRM (notas/workflow) e RPCs com RLS/grants. |
 | `0025`–`0027` | Bucket privado de mídia, unicidade global de telefone e filtro de vendedores ativos no inventário. |
 | `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
+| `0029` | Sincronização de nomes dos contatos WhatsApp. |
+| `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
 
