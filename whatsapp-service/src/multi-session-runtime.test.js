@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { Browsers, makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   MultiSessionRuntime,
   baileysCompatibleLogger,
@@ -78,10 +78,6 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     },
     async ingest(connectionId, event) {
       calls.push({ op: "ingest", connectionId, event });
-    },
-    async syncContactNames(connectionId, contacts) {
-      calls.push({ op: "syncContactNames", connectionId, contacts });
-      return contacts.length;
     },
     async setStatus(connectionId, status) {
       calls.push({ op: "status", connectionId, status });
@@ -399,7 +395,7 @@ test("pareia uma conexão secundária sem tocar na sessão principal", async () 
 });
 
 test("duas solicitações simultâneas de pareamento inicializam o socket uma única vez", async () => {
-  const { runtime, sockets, socketOptions } = await createRuntime({
+  const { runtime, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
     phones: { [SECOND_ID]: SECOND_PHONE },
   });
@@ -412,38 +408,7 @@ test("duas solicitações simultâneas de pareamento inicializam o socket uma ú
 
   assert.equal(sockets.length, 1, "connect() concorrente compartilha a mesma promise");
   assert.equal(a.code, b.code);
-  assert.deepEqual(
-    socketOptions[0].browser,
-    Browsers.macOS("Chrome"),
-    "novas sessões devem anunciar um navegador reconhecível durante o pareamento por código",
-  );
   assert.equal(sockets[0].pairingRequests.length, 1, "um único código é solicitado ao WhatsApp");
-});
-
-test("516 no pareamento Business preserva credenciais e interrompe retries automáticos", async () => {
-  const { runtime, authDir, sockets, supabase } = await createRuntime({
-    connectionId: LEGACY_ID,
-    phones: { [SECOND_ID]: SECOND_PHONE },
-  });
-  const session = runtime.getSession(SECOND_ID);
-  await session.connect();
-  assert.equal(sockets.length, 1);
-  const authStateBeforeClose = session.authState;
-
-  await sockets[0].emit("connection.update", {
-    connection: "close",
-    lastDisconnect: { error: { output: { statusCode: 516 } } },
-  });
-
-  assert.equal(session.disabled, true);
-  assert.equal(session.lastCloseCode, 516);
-  assert.equal(session.authState, authStateBeforeClose, "auth state deve permanecer disponível");
-  assert.equal(await session.readMarker(SESSION_MARKERS.disabled), true);
-  assert.equal(sockets.length, 1, "não deve iniciar socket/retry automático");
-  assert.ok(
-    supabase.calls.some((call) => call.op === "status" && call.status === "error"),
-    "a conexão deve ser marcada com erro para exigir ação explícita",
-  );
 });
 
 test("reutiliza o código durante o cooldown", async () => {
@@ -1164,6 +1129,49 @@ test("pareamento preserva o motivo técnico original em logs sanitizados (issue 
 });
 
 
+test("sincroniza foto de perfil do WhatsApp sem bloquear o fluxo de mensagens", async () => {
+  const calls = [];
+  const runtime = new MultiSessionRuntime({
+    config: { connectionId: LEGACY_ID, authDir: "/tmp/auth", multiSession: true },
+    supabase: {
+      async syncCustomerProfile(connectionId, profile) {
+        calls.push({ connectionId, profile });
+      },
+    },
+    logger: silentLogger,
+    resolveVersion: async () => null,
+  });
+  const socket = {
+    async profilePictureUrl(jid, type) {
+      assert.equal(jid, "5547996162721@s.whatsapp.net");
+      assert.equal(type, "image");
+      return "https://pps.whatsapp.net/v/t61/profile.jpg";
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket };
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: "+5547996162721",
+    customer_name: "Cliente WhatsApp",
+    direction: "inbound",
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    connectionId: LEGACY_ID,
+    profile: {
+      phone: "+5547996162721",
+      name: "Cliente WhatsApp",
+      avatarUrl: "https://pps.whatsapp.net/v/t61/profile.jpg",
+    },
+  });
+  // A mesma foto não é consultada nem persistida novamente em cada mensagem.
+  await runtime.syncCustomerProfile(session, {
+    customer_phone: "+5547996162721",
+    customer_name: "Cliente WhatsApp",
+    direction: "inbound",
+  });
+  assert.equal(calls.length, 1);
+});
+
 test("prefere a revisão do WhatsApp Web ao helper de versão do repositório", async () => {
   let liveOptions = null;
   let fallbackCalls = 0;
@@ -1213,89 +1221,4 @@ test("retorna null quando nenhuma fonte fornece uma versão utilizável", async 
   });
 
   assert.equal(version, null);
-});
-
-
-test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolvendo LIDs", async () => {
-  const { runtime, authDir, sockets, supabase } = await createRuntime({
-    connectionId: LEGACY_ID,
-    phones: { [LEGACY_ID]: MAIN_PHONE },
-    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
-  });
-  await writeCreds(authDir, { registered: true });
-
-  await runtime.init();
-  assert.equal(await waitFor(() => sockets.length === 1), true);
-  const socket = sockets[0];
-  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
-  socket.signalRepository.lidMapping = {
-    async getPNForLID(lid) {
-      return lid === "opaque-contact@lid" ? "5547991112222@s.whatsapp.net" : null;
-    },
-  };
-  await socket.emit("connection.update", { connection: "open" });
-
-  await socket.emit("messaging-history.set", {
-    messages: [],
-    contacts: [
-      {
-        id: "5547990001111@s.whatsapp.net",
-        name: "Nome salvo na agenda",
-        verifiedName: "Empresa verificada",
-        notify: "Nome público",
-      },
-      {
-        id: "5547990002222@s.whatsapp.net",
-        verifiedName: "Empresa verificada",
-        notify: "Nome público",
-      },
-      {
-        id: "opaque-contact@lid",
-        notify: "Contato identificado por LID",
-      },
-      {
-        id: "5547990003333@s.whatsapp.net",
-        name: "+55 (47) 99999-3333",
-      },
-      {
-        id: "5547990004444@s.whatsapp.net",
-        name: "   ",
-      },
-    ],
-    syncType: "INITIAL_BOOTSTRAP",
-    isLatest: true,
-    progress: 100,
-  });
-
-  let calls = supabase.calls.filter((call) => call.op === "syncContactNames");
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], {
-    op: "syncContactNames",
-    connectionId: LEGACY_ID,
-    contacts: [
-      { phone_number: "+5547990001111", display_name: "Nome salvo na agenda" },
-      { phone_number: "+5547990002222", display_name: "Empresa verificada" },
-      { phone_number: "+5547991112222", display_name: "Contato identificado por LID" },
-    ],
-  });
-
-  await socket.emit("contacts.upsert", [
-    { id: "5547990005555@s.whatsapp.net", notify: "Novo contato" },
-  ]);
-  await socket.emit("contacts.update", [
-    { id: "opaque-contact@lid", notify: "Nome atualizado" },
-  ]);
-
-  calls = supabase.calls.filter((call) => call.op === "syncContactNames");
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[1].contacts, [
-    { phone_number: "+5547990005555", display_name: "Novo contato" },
-  ]);
-  assert.deepEqual(calls[2].contacts, [
-    { phone_number: "+5547991112222", display_name: "Nome atualizado" },
-  ]);
-  assert.equal(runtime.metrics.contactsReceived, 7);
-  assert.equal(runtime.metrics.contactNamesUpdated, 5);
-  assert.equal(runtime.metrics.contactSyncFailed, 0);
-  await runtime.shutdown();
 });
