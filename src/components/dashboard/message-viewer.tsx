@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConversationSummary, Message } from "@/lib/types";
 import { ACCOUNT_TYPE_LABELS, MESSAGE_TYPE_LABELS } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
@@ -33,6 +33,7 @@ interface MessageViewerProps {
   infoOpen: boolean;
   onBack: () => void;
   onToggleInfo: () => void;
+  onSendMessage: (text: string) => Promise<void>;
 }
 
 function AttachmentCard({ message }: { message: Message }) {
@@ -167,8 +168,32 @@ export function MessageViewer({
   infoOpen,
   onBack,
   onToggleInfo,
+  onSendMessage,
 }: MessageViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft("");
+    setSendError(null);
+  }, [conversation?.id]);
+
+  async function handleSend() {
+    const text = draft.trim();
+    if (!text || sending || mode !== "supabase") return;
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendMessage(text);
+      setDraft("");
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Não foi possível confirmar o envio.");
+    } finally {
+      setSending(false);
+    }
+  }
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -269,15 +294,43 @@ export function MessageViewer({
         )}
       </div>
 
-      {/* Composer (somente visualização) */}
+      {/* Envio de texto pelo telefone associado à conversa */}
       <div className="border-t border-slate-200 bg-white px-4 py-3">
-        <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-400">
-          <SendIcon className="h-4 w-4" />
-          <span className="flex-1">
-            Envio de mensagens será habilitado na integração com o WhatsApp.
-          </span>
-          <Badge variant="neutral">Somente leitura</Badge>
+        <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-50">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void handleSend();
+              }
+            }}
+            rows={1}
+            maxLength={4096}
+            disabled={mode !== "supabase" || sending}
+            placeholder={mode === "supabase" ? "Escreva uma mensagem..." : "Envio disponível na conta conectada"}
+            className="max-h-32 min-h-9 flex-1 resize-y bg-transparent py-1.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-60"
+            aria-label="Mensagem"
+          />
+          <button
+            type="button"
+            onClick={() => void handleSend()}
+            disabled={mode !== "supabase" || sending || !draft.trim()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+            aria-label="Enviar mensagem"
+            title="Enviar mensagem"
+          >
+            {sending ? <Spinner /> : <SendIcon className="h-4 w-4" />}
+          </button>
         </div>
+        {sendError && (
+          <p role="alert" className="mt-2 text-xs text-rose-600">{sendError}</p>
+        )}
+        {mode === "demo" && (
+          <p className="mt-2 text-xs text-slate-400">O envio fica disponível quando uma conta WhatsApp estiver conectada.</p>
+        )}
+        <p className="mt-1 text-[11px] text-slate-400">Enter envia · Shift+Enter quebra a linha. Em caso de falha de confirmação, confira a conversa antes de tentar novamente.</p>
       </div>
     </div>
   );
