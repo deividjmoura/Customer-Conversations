@@ -9,6 +9,16 @@ const base = {
   message: { conversation: "Olá" },
 };
 
+test("usa o nome comercial verificado quando pushName não está disponível", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    pushName: "   ",
+    verifiedBizName: "Empresa Verificada",
+  });
+  assert.equal(event.customer_name, "Empresa Verificada");
+  assert.equal(event.sender_name, "Empresa Verificada");
+});
+
 test("normaliza mensagem direta recebida", () => {
   const event = normalizeBaileysMessage(base);
   assert.equal(event.direction, "inbound");

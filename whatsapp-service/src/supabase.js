@@ -142,6 +142,14 @@ export function createSupabaseRpc(config) {
         p_contacts: validContacts,
       });
     },
+    syncCustomerProfile(connectionId, profile) {
+      return rpc("sync_baileys_customer_profile", {
+        p_connection_id: connectionId,
+        p_customer_phone: profile.phone,
+        p_customer_name: profile.name ?? null,
+        p_avatar_url: profile.avatarUrl ?? null,
+      });
+    },
     setStatus(connectionId, status) {
       return rpc("set_baileys_connection_status", {
         p_connection_id: connectionId,
