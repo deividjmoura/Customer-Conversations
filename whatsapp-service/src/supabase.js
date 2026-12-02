@@ -195,6 +195,32 @@ export function createSupabaseRpc(config) {
         p_request_id: requestId,
       });
     },
+    listOrphanedMedia(limit = 100) {
+      return rpc("list_orphaned_whatsapp_media", { p_limit: limit });
+    },
+    async deleteMediaObject(storagePath) {
+      if (typeof storagePath !== "string") return false;
+      const parts = storagePath.split("/");
+      if (
+        parts.length !== 2 ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[0]) ||
+        !/^[A-Za-z0-9_-]{1,96}\\.[a-z0-9]{1,8}$/.test(parts[1])
+      ) return false;
+      const encodedPath = parts.map(encodeURIComponent).join("/");
+      const response = await fetch(
+        `${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`,
+        {
+          method: "DELETE",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!response.ok && response.status !== 404) throw new Error("media_orphan_delete_failed");
+      return true;
+    },
     async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
       if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
         throw new Error("invalid_media_size");
