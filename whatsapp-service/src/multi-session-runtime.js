@@ -1253,7 +1253,7 @@ export class MultiSessionRuntime {
     }
     const session = this.getSession(connectionId);
     const socket = session.socket;
-    if (!socket || session.registered !== true) {
+    if (!socket?.user) {
       return { url: null, reason: "session_unavailable" };
     }
     try {
@@ -1261,7 +1261,7 @@ export class MultiSessionRuntime {
         socket.profilePictureUrl(`${normalizedPhone}@s.whatsapp.net`, "image"),
         5_000,
       );
-      return { url: typeof url === "string" && /^https:\/\/\//i.test(url) ? url : null };
+      return { url: typeof url === "string" && url.startsWith("https://") ? url : null };
     } catch {
       // Foto ausente, privacidade, timeout e desconexão são fallback normal.
       return { url: null, reason: "unavailable" };
