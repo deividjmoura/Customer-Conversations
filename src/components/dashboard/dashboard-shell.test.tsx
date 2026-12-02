@@ -43,6 +43,12 @@ describe("DashboardShell", () => {
     for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
       expect(html).toContain(lane);
     }
+
+    // Os cartões do quadro expõem o atalho de informações no avatar e
+    // mantêm nome/telefone visíveis na apresentação compacta.
+    const first = data.conversations[0];
+    expect(html).toContain("Abrir informações de " + first.customer_name);
+    expect(html).toContain(first.customer_phone);
   });
 
   it("não renderiza controles administrativos no modo demonstração", () => {
