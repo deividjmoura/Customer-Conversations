@@ -23,6 +23,48 @@ describe("normalizePhone", () => {
     expect(normalizePhone("123").ok).toBe(false);
     expect(normalizePhone("+0123456789").ok).toBe(false);
   });
+
+  it("aceita números internacionais com + (E.164)", () => {
+    // EUA: 10 dígitos após o +.
+    expect(normalizePhone("+14155551234")).toEqual({ ok: true, phone: "14155551234" });
+    // Reino Unido: 10 dígitos.
+    expect(normalizePhone("+447700123456")).toEqual({ ok: true, phone: "447700123456" });
+    // 11 dígitos, também válido.
+    expect(normalizePhone("+5511999999999")).toEqual({ ok: true, phone: "5511999999999" });
+  });
+
+  it("rejeita número internacional com + mas com zero inicial após o +", () => {
+    expect(normalizePhone("+0123456789").ok).toBe(false);
+  });
+
+  it("rejeita números com + mas com menos de 10 dígitos (contrato E.164 mínimo)", () => {
+    expect(normalizePhone("+123456789").ok).toBe(false); // 9 dígitos
+    expect(normalizePhone("+12345678").ok).toBe(false); // 8 dígitos
+  });
+
+  it("rejeita números com + e mais de 15 dígitos", () => {
+    expect(normalizePhone("+1234567890123456").ok).toBe(false); // 16 dígitos
+  });
+
+  it("mantém 15 dígitos como limite máximo válido", () => {
+    expect(normalizePhone("+551199999999999").ok).toBe(true);
+  });
+
+  it("ignora espaços e separadores ao normalizar", () => {
+    expect(normalizePhone("  +55 47 99616-2721  ")).toEqual({ ok: true, phone: "5547996162721" });
+    expect(normalizePhone("(47) 99616-2721")).toEqual({ ok: true, phone: "5547996162721" });
+  });
+
+  it("rejeita entrada vazia ou não-string", () => {
+    expect(normalizePhone("").ok).toBe(false);
+    expect(normalizePhone(undefined as unknown as string).ok).toBe(false);
+    expect(normalizePhone(null as unknown as string).ok).toBe(false);
+  });
+
+  it("não prefixa 55 em número internacional sem + que já tem 12+ dígitos", () => {
+    // 12 dígitos sem + não é brasileiro (10/11 dígitos): não recebe 55.
+    expect(normalizePhone("141555512345")).toEqual({ ok: true, phone: "141555512345" });
+  });
 });
 
 describe("isConnectionId", () => {

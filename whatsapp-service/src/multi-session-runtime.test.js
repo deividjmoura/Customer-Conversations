@@ -448,6 +448,84 @@ test("nunca pede novo código para sessão já registrada", async () => {
   assert.equal(sockets.length, 0);
 });
 
+test("pareamento interrompido é retomado sem invalidar o número cadastrado", async () => {
+  // Primeira tentativa: o socket ainda não está pronto para pedir código.
+  const { runtime, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, SECOND_PHONE),
+    (error) => error.code === "socket_not_ready" || error.code === "pairing_request_failed",
+  );
+
+  // O socket chega a ficar pronto e a retry produz um código válido.
+  const retry = runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  await sockets[0].emit("connection.update", { connection: "connecting" });
+  const result = await retry;
+  assert.equal(result.code, "ABCD-1234");
+  assert.equal(result.connectionId, SECOND_ID);
+  // O número cadastrado não foi alterado nem duplicado.
+  assert.deepEqual(sockets[0].pairingRequests, [SECOND_PHONE]);
+});
+
+test("reconectar uma conta não encerra nem altera a sessão de outra", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    multiSession: true,
+    connections: [
+      { connection_id: LEGACY_ID, auto_connect: true },
+      { connection_id: SECOND_ID, auto_connect: true },
+    ],
+  });
+  await writeCreds(authDir, { registered: true });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 2), true);
+  const mainSocket = sockets[0];
+
+  // Disconecta e reconecta apenas a conta secundária.
+  await runtime.disconnect(SECOND_ID);
+  await runtime.reconnect(SECOND_ID);
+  // sockets: [0] principal (ativa), [1] secundária encerrada, [2] secundária nova.
+  assert.equal(await waitFor(() => sockets.length === 3), true, "nova socket da secundária");
+  assert.equal(sockets[1].ended, true, "socket antigo da secundária foi encerrado");
+  assert.equal(sockets[2].ended, false, "nova socket da secundária está ativa");
+
+  // A sessão principal continua ativa e sem nenhuma escrita de status.
+  assert.equal(mainSocket.ended, false);
+  assert.equal((await runtime.status(LEGACY_ID)).registered, true);
+  const statusWrites = supabase.calls.filter((call) => call.op === "status");
+  assert.equal(statusWrites.some((call) => call.connectionId === LEGACY_ID), false);
+});
+
+test("exclusão recusada pelo RPC preserva registros relacionados (conversas)", async () => {
+  // O serviço chama deleteUnpairedConnection, que pode recusar com
+  // connection_has_conversations. O runtime mapeia para um erro explícito e
+  // NÃO remove a sessão do mapa nem toca no diretório de autenticação.
+  const { runtime, authDir, supabase } = await createRuntime({ connectionId: LEGACY_ID });
+  supabase.deleteUnpairedConnection = async () => {
+    const error = new Error("connection_has_conversations");
+    error.code = "connection_has_conversations";
+    throw error;
+  };
+
+  await assert.rejects(
+    () => runtime.deleteUnpairedRegistration(SECOND_ID, SECOND_PHONE),
+    (error) => error.code === "connection_has_conversations" && error.status === 409,
+  );
+  // A sessão é mantida no mapa (não removida) e o diretório não é tocado:
+  // a exclusão só ocorre após a confirmação do RPC.
+  assert.equal(runtime.sessions.has(SECOND_ID), true, "sessão mantida na falha do RPC");
+  assert.equal(
+    await stat(join(authDir, "connections", SECOND_ID)).catch(() => null),
+    null,
+    "nenhum diretório é criado ou removido na falha",
+  );
+});
+
 test("desconectar preserva credenciais e não afeta outras conexões", async () => {
   const { runtime, authDir, sockets, supabase } = await createRuntime({
     connectionId: LEGACY_ID,

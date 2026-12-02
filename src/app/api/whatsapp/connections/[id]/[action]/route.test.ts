@@ -114,4 +114,20 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     });
     expect((await call("disconnect")).status).toBe(403);
   });
+
+  it("bloqueia ação em conexão de outra organização (connection_not_found)", async () => {
+    // A RPC administrativa filtra por organização do usuário autenticado:
+    // uma conexão de outra org retorna connection_not_found, nunca 404 vazio.
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: "connection_not_found" } });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    const response = await call("disconnect");
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.error).toContain("não encontrada nesta organização");
+    // O serviço não é contatado para uma conexão fora da organização.
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
 });

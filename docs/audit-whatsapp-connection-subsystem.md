@@ -1,96 +1,106 @@
-# Auditoria técnica — Subsistema de conexão WhatsApp
+# Auditoria técnica — Subsistema de conexão WhatsApp (multi-conta)
 
-**Branch:** `arena/c18c7c5f-customer-conversations` (base `main` @ `2e803ea`)
-**Escopo:** cadastro, pareamento, inicialização, reconexão, desconexão, restauração e isolamento de sessões.
+**Branch:** `arena/c18c7c5f-customer-conversations` (base `feat/multi-whatsapp-accounts-and-conversations-features` @ `27823e3`, PR #13)
+**Escopo:** fluxo completo de **novos números** — cadastro, normalização, pareamento, timeout, identidade, persistência/isolamento, reconexão, desconexão, exclusão, cross-org.
 **Data:** 2026-12-02
-**Resultado:** auditoria documentada + testes de regressão (sem mudança de código de produção, sem migration aplicada).
+**Resultado:** auditoria funcional + melhoria de normalização + testes obrigatórios. **Nenhuma migration aplicada, sem pareamento real, sem envio de mensagens, sem alteração de variáveis de produção.**
 
 ---
 
 ## 1. Contexto, branch e estado
 
-- Branch atual criado a partir de `main` (`2e803ea`, "Expose safe Baileys message event diagnostics (#12)"). Working tree limpo.
-- PRs em aberto no repositório:
-  - **PR #13** `feat/multi-whatsapp-accounts-and-conversations-features` — reescreve grande parte do subsistema para **múltiplas contas** (adiciona `whatsapp-service/src/multi-session-*.js`, `connection-service.ts`, rotas `connections/*`, migrations 0017/0022/0025/0026, etc.).
-  - **PR #6** `fix/baileys-service-role-authorization` — adiciona `supabase/migrations/0013_baileys_service_role_authorization.sql`.
-- Arquivos modificados por PR #13 que **não** toco (para não interferir): `whatsapp-service/src/{index,config,normalize,supabase}.js` e seus testes, `src/app/api/whatsapp/pairing/route.ts` (+teste), `src/lib/whatsapp/connection-service.ts`, rotas `connections/*`, migrations 0017/0022/0025/0026.
-- Arquivos **seguros** para auditoria/correção (não estão em PR #13 nem em PR #6): `whatsapp-service/src/{identity,http-helpers,lifecycle}.js` (+testes), `src/lib/whatsapp/{connector,types,realtime}.ts` (+testes), migrations 0011–0015.
+- A branch foi rebaseada sobre a head do **PR #13** (`feat/multi-whatsapp-accounts-and-conversations-features`, 66 commits acima de `main`). O commit de auditoria anterior foi rebaseado por cima; PR #13 não toca em nenhum dos arquivos de teste da auditoria anterior, então a rebase foi limpa.
+- PRs em aberto:
+  - **PR #13** — multi-contas WhatsApp (runtime `multi-session-*`, `connection-service.ts`, rotas `connections/*`, migrations 0017–0026).
+  - **PR #34** (`fix/list-connections-active-sellers`, outro agente) — `0027_restore_active_seller_connections.sql`, `src/migrations-contract.test.ts`, `whatsapp-service/docs/multi-session-rollout.md`. **Não tocados** (espaço do outro agente).
+  - **PR #6** — `0013_baileys_service_role_authorization.sql` (colisão de prefixo `0013_`).
+- Arquitetura agora é de **múltiplas conexões por deployment**: o mesmo serviço Baileys mantém N sessões isoladas em subdiretórios de `WHATSAPP_AUTH_DIR`, com a conexão legada (`WHATSAPP_CONNECTION_ID`) mantendo a raiz do volume.
 
-## 2. Arquitetura resumida (conforme lida)
+## 2. Arquitetura resumida (conforme lida na branch multi-conta)
 
-- **Serviço Baileys** (`whatsapp-service/`, Node 22): processo isolado que mantém o socket WhatsApp Web, persiste credenciais em `WHATSAPP_AUTH_DIR`, e grava mensagens/status via RPCs `service_role`-only no Supabase (`ingest_baileys_message`, `set_baileys_connection_status`, `get_baileys_connection_identity`).
-- **App Next.js** (`src/`): somente leitura das conversas + rota administrativa `/api/whatsapp/pairing` que (1) registra/atualiza a conexão via RPC `register_whatsapp_connection` (auth uid + admin) e (2) solicita o código ao serviço Baileys com Bearer token privado.
-- **Contrato de domínio** (`src/lib/whatsapp/types.ts`): eventos normalizados; a organização é derivada da conexão **no banco**, nunca do evento.
-- **Estado atual (main):** arquitetura de **uma conexão por deployment** (`WHATSAPP_CONNECTION_ID`), conforme `whatsapp-service/README.md`.
+- **Serviço Baileys** (`whatsapp-service/`): `MultiSessionRuntime` orquestra N instâncias de `WhatsAppSession`, cada uma com socket, diretório de auth (`resolveAuthDir`), contadores e fila de reconexão própria. `connect()` compartilha a `connectPromise` para impedir dois sockets simultâneos da mesma conexão. `pairingInFlight` (por telefone) impede dois pareamentos simultâneos.
+- **App Next.js**: rota `/api/whatsapp/pairing` resolve a conexão por telefone (`ensure_whatsapp_connection`) ou por ID selecionado (`register_whatsapp_connection`), ambos RPCs `security definer` que derivam org/seller/admin de `auth.uid()`. Depois chama `/connections/<id>/pairing` no serviço. Rotas `/connections/<id>/[action]` (disconnect/reconnect/reset) e `/delete` gerenciam o ciclo de vida.
+- **Banco = fonte de verdade**: `whatsapp_connections` (org, seller_id, phone, status, auto_connect, disconnected_at) + índice único global de telefone (0026). O runtime mantém estado isolado por conexão; nunca há uma segunda fonte de verdade do estado.
+- **Contractos de inventário**: `list_baileys_connections` (0018) é um superconjunto (novo `connection_id`/`auto_connect` + antigo `id`/`account_type`) para rollout sem quebrar o runtime antigo.
 
 ## 3. Metodologia
 
-- Leitura de: `whatsapp-service/src/{index,lifecycle,config,identity,http-helpers,normalize,supabase}.js`, `src/app/api/whatsapp/pairing/route.ts`, `src/lib/whatsapp/{connector,types,realtime}.ts`, migrations `0001/0011/0012/0013/0014/0015`, `README`/`SUPABASE`/`SECURITY`.
-- Inspeção de PR #13 (arquivos `multi-session-helpers.js`, `multi-session-runtime.js`) para mapear sobreposição e evitar trabalho duplicado.
-- Testes de base executados e **verdes**: `whatsapp-service` (`node --test`) = 34/34; app (`vitest`) = 73/73.
-- Adição de testes de regressão/caracterização nos arquivos seguros (ver seção 7).
+- Leitura completa de: `connection-service.ts`, `admin-guard.ts`, `multi-session-helpers.js`, `multi-session-runtime.js`, `config.js`, `supabase.js`, rotas `pairing`, `connections/[id]/[action]`, `connections/[id]/delete`, `connections/route.ts`, `connections-panel.tsx`, `dashboard-shell.tsx`, `data/connections.ts`, migrations 0012/0013/0018/0022/0023/0026, `.env.example`, `migrations-contract.test.ts`.
+- Baselines confirmados **verdes** após `npm install` (deps do service + app estavam ausentes): `whatsapp-service` `node --test` = 109/109; app `npx vitest run` = 206/206.
+- Implementação de uma **melhoria comprovada** e testes obrigatórios (seção 6).
 
-## 4. Achados por item de escopo
+## 4. Achados por item de escopo (fluxo de novo número)
 
-| # | Item | Veredito | Evidência | Severidade |
-|---|------|----------|-----------|------------|
-| 1 | Cadastro/resolução de conexões | ✅ Saudável (main) | `register_whatsapp_connection` (0013) valida auth/admin, bloqueia `connection_id_conflict` cross-org, idempotente para mesmo ID+telefone. Resolução no Baileys via `get_baileys_connection_identity` (service_role only). | — |
-| 2 | Geração/confirmação de código | ⚠️ Gap de concorrência (em PR #13) | `index.js` `/pairing` reutiliza `pairingCodeState` no cooldown de 45s, mas **duas requisições simultâneas** podem ambas passar da checagem e chamar `requestPairingCode`, invalidando a primeira. PR #13 declara "Pareamento serializado" via `multi-session-helpers`/`runtime`. | Médio (coberto por PR #13) |
-| 3 | Timeout/indisponibilidade/falha Baileys | ✅ Tratado | `promiseWithTimeout` (15s) + try/catch → 502/503; `route.ts` trata 503/502/erro de rede preservando o cadastro (`pending`). | — |
-| 4 | Reconexão automática e restauração | ✅ (main) / ➕ PR #13 | `lifecycle.shouldReconnect` (≤8 tentativas, sem retry em logout/identidade/stopping) + backoff exponencial com jitter + teto 5min. Restauração após reboot = `useMultiFileAuthState` relê `WHATSAPP_AUTH_DIR`. PR #13 adiciona `decideRestore` com marcadores explícitos (disabled/logged-out/identity). | — |
-| 5 | Desconexão individual e reconexão explícita | ✅ (main) / ➕ PR #13 | `/reconnect` zera `identityRejected`/`reconnectAttempts` e reconecta sem apagar credenciais; `/reset` mantém sessão e exige `confirm:true` se registrada+conectada. | — |
-| 6 | Isolamento de estado/sockets/credenciais entre contas | ⚠️ Não suportado no main (por design) | Main: **uma** conexão/deployment (`README`). PR #13 implementa `resolveAuthDir` (subdiretórios por UUID), `decideRestore` e `WhatsAppSession` isolada. | Alto (coberto por PR #13) |
-| 7 | Concorrência (dois pareamentos conflitantes) | ⚠️ Ver item 2 | Mesma análise do item 2. | Médio (coberto por PR #13) |
-| 8 | Integridade `whatsapp_connections`×`sellers`×`conversations` | ✅ Saudável | `ingest_baileys_message` resolve `org_id`/`seller_id` via join `wc.seller_id = s.id AND s.organization_id = wc.organization_id`; upserts idempotentes em `customers`/`conversations`/`messages`. Constraints `unique(org,seller,phone)` e índice `uq_conversations_org_customer_connection`. | — |
-| 9 | Conexões removidas/inativas/inconsistentes | ⚠️ Gap parcial (em PR #13) | Main não possui estado "removida/inativa" nem exclusão administrativa. RPC `register_*` não exclui; `on delete cascade` remove conversas se a conexão sumir. PR #13 adiciona `delete-registration` e `SESSION_MARKERS`. | Médio (coberto por PR #13) |
-| 10 | Segurança de rotas administrativas e comunicação Baileys | ✅ Saudável | `/pairing` exige origem igual ao site (CSRF), usuário logado + `role=admin`, UUID válido, Bearer privado; RPC `register_*` exige `auth.uid()`+admin e `connection_id_conflict` cross-org. RPCs de ingestão exigem `role = service_role`. `connector.ts` envia só `connection_id` (org derivada no banco). | — |
+| # | Item | Veredito | Evidência / Ação |
+|---|------|----------|------------------|
+| 1 | Cadastro de novo número pelo painel | ✅ Saudável | Rota `/api/whatsapp/pairing` resolve por telefone (`ensure_whatsapp_connection`) ou reutiliza conexão selecionada (`register_whatsapp_connection`). O registro é idempotente e never reescreve telefone de conexão existente (0022). |
+| 2 | Validação e normalização internacional | ⚠️→✅ **Corrigido** | `normalizePhone` (app) permitia 8–9 dígitos, que o RPC (`^\+[1-9][0-9]{7,14}$`) e o serviço (`normalizePairingPhone`: `[1-9]\d{9,14}`) rejeitariam. **Alinhada ao contrato E.164 (10–15 dígitos, sem zero inicial)** — uma única fonte de verdade. Testes adicionados. |
+| 3 | Duplicidade global | ✅ Saudável | `phone_already_registered` em qualquer org + índice único global `whatsapp_connections_phone_number_global_uidx` (0026, race-safe). |
+| 4 | Associação à org e ao vendedor | ✅ Saudável | RPCs derivam `organization_id`/`seller_id` de `auth.uid()`; vendedor criado com `active=true` e `phone` do número. `connection_id_conflict` bloqueia uso de conexão de outra org. |
+| 5 | Geração/solicitação de código de pareamento | ✅ Saudável | Rota endereça `/connections/<id>/pairing`; serviço usa `pairingCodeReusable` (cooldown 45s, TTL 60s) e `requestPairingCode` com timeout 15s. |
+| 6 | Timeout / indisponibilidade / simultâneas | ✅ Tratado | `classifyNetworkError` diferencia timeout/DNS/refusa/reset/TLS (issue #27); rota preserva o cadastro e retorna 502 com `unreachable`. `pairingInFlight` + `connectPromise` serializam concorrência na mesma conexão. |
+| 7 | Confirmação da identidade do número | ✅ Saudável | `handleOpen` usa `buildIdentityDecision` (`ownerIdentityMatchesPhone`); divergente grava `session.identity-rejected` (apenas em conexões secundárias) e status `error` sem apagar nada. |
+| 8 | Persistência e isolamento de credenciais | ✅ Saudável | `resolveAuthDir`: raiz para a conexão legada, `connections/<uuid>` para as demais, com fallback para `<base>.connections/<id>` de runtime anterior. |
+| 9 | Atualização de estado no painel (Realtime) | ✅ Saudável | `dashboard-shell` assina `postgres_changes` em `whatsapp_connections` → `router.refresh()`; `getConnectionOverview` junta estado do banco com estado ao vivo do serviço (best-effort). |
+| 10 | Reconexão individual e restauração após restart | ✅ Saudável | `reconnect()` limpa marcadores e reabre socket sem apagar credenciais; `init()` usa `decideRestore` (disabled/logout/identity/auto_connect/creds) para restaurar no boot. |
+| 11 | Desconexão individual sem afetar outros | ✅ Saudável | `disconnect()` grava `session.disabled`, encerra só o socket da conexão, preserva credenciais/conversas. Teste: reconectar uma conta não encerra a outra. |
+| 12 | Exclusão segura do cadastro | ✅ Saudável | Rota `/delete` bloqueia a conexão principal; serviço verifica socket/creds/pareamentos e chama RPC `delete_unpaired_whatsapp_connection` (service_role-only) que recusa se houver conversas/status conectado. Testes adicionados. |
+| 13 | Números inativos/removidos/inconsistentes | ✅ Tratado | `auto_connect=false` + `session.disabled` impedem restore; status `error`/`pending` explícitos; exclusão só remove cadastro sem conversas e sem sessão. |
+| 14 | Cross-org access protection | ✅ Saudável | Guard `requireAdminRequest` (origem igual + admin); RPCs derivam org de `auth.uid()` e retornam `connection_not_found`/`connection_id_conflict`. Testes adicionados. |
 
-### 4.1 Constatações adicionais (riscos)
+### 4.1 Constatações e riscos
 
-- **Reset automático agressivo em 408 (`shouldResetUnregisteredAuth`)**: qualquer fechamento com código 408 (`connectionClosed` no Baileys, que também ocorre por blips transitórios antes do pareamento) apaga o diretório de auth de uma sessão **não registrada**. Pode impedir pareamento se a sessão bater em 408 repetidamente antes do usuário digitar o código. Comportamento documentado no `README` ("408 = pareamento expirou"), mas o Baileys usa 408 para fechamentos genéricos também. **Recomendação (não aplicada):** restringir o reset a 408 apenas quando `pairingPending` for verdadeiro. (Mudança de assinatura/incompatível com import de PR #13 → deixada como recomendação.)
-- **`connection_phone` no contrato é ornamental no main:** `validateInboundEvent` (`types.ts`) exige `connection_phone`, mas o produtor real (`normalize.js` do serviço Baileys) não o emite, e o `SupabaseIngestConnector` (Next.js) não o utiliza — a ingestão real ocorre no serviço Baileys. Campo latente; não afeta o fluxo atual.
-- **Unicidade de telefone é global (sem filtro de org) em `register_whatsapp_connection` (0013):** `phone_already_registered` verifica em **todas** as orgs. Semanticamente correto para WhatsApp (um número = uma conta), mas impede que duas orgs cadastrem o mesmo número. Decisão de design; documentada.
-- **Colisão de número de migration em PR #6:** main já possui `0013_reuse_whatsapp_connection_phone.sql`; PR #6 adiciona `0013_baileys_service_role_authorization.sql` (mesmo prefixo `0013_`). Viola a convenção de ordenação e pode confundir `supabase db push`/migra. **Risco a sinalizar ao autor do PR #6** (fora do escopo desta auditoria modificar).
+- **Normalização estava desalinhada (corrigida):** o app aceitava números que o RPC/serviço rejeitariam, gerando erro opaco no momento do pareamento. Agora o app rejeita precocemente com mensagem clara. **Nenhuma mudança de dado; apenas estreitamento do contrato de entrada.**
+- **`shouldResetUnregisteredAuth` em 408:** 408 (`connectionClosed` genérico no Baileys) aciona reset de auth de sessões **não registradas**. Pode atrapalhar pareamento sob blips. Comportamento existente em PR #13; **não alterado** (mudança de assinatura/comportamento do runtime do outro agente). Documentado como risco.
+- **Colisão de migration em PR #6** (`0013_` duplicado): mantida como risco a sinalizar ao autor.
+- **`WHATSAPP_CONNECTION_ID` vazio bloqueia exclusão:** a rota `/delete` exige o ID configurado para proteger a principal. Em um deployment que não configura o ID, nenhuma exclusão é permitida — behavior conservador, documentado.
 
 ## 5. Decisão de entrega
 
-Conforme a regra "se não houver problemas, não invente mudanças": o código de produção atual do `main` está **saudável para o seu desenho de conexão única**, e os gaps relevantes (itens 2, 6, 7, 9) já são objeto do PR #13. Portanto **não foram feitas alterações em código de produção, volumes, credenciais, variáveis de ambiente ou migrations**. A entrega é:
+O fluxo de novo número na branch multi-conta está **saudável**. A única melhoria de produção implementada é o **alinhamento de `normalizePhone` ao contrato E.164** (item 2), que elimina uma classe de erros opacos e consolida a normalização. O restante da entrega é **testes obrigatórios** (seção 6) + **documentação operacional** (`docs/operating-new-whatsapp-numbers.md`). **Nenhuma migration aplicada, sem pareamento real, sem envio de mensagens, sem alteração de volumes/credenciais/env de produção.**
 
-1. Esta auditoria documentada com evidências.
-2. Testes de regressão/caracterização adicionados nos arquivos **seguros** (que PR #13 importa, mas não modifica), para travar o comportamento correto e servir de rede de segurança quando PR #13 for mesclado.
+## 6. Testes obrigatórios — implementados
 
-Isso respeita: preservação da conexão principal, não alteração de telefones/credenciais, não execução de pareamento real, não envio de mensagens, não aplicação de migrations, não deploy, e não interferência com PR #13/PR #6.
+| Cenário | Local | Resultado |
+|---|---|---|
+| Dois+ números na mesma org | `multi-session-runtime.test.js` (restaure 2 contas) | ✅ |
+| Números de orgs diferentes (cross-org) | `pairing/route.test.ts`, `[action]/route.test.ts` | ✅ |
+| Telefone já existente | `pairing/route.test.ts` (`phone_already_registered`) | ✅ |
+| Duas solicitações simultâneas pro mesmo número | `multi-session-runtime.test.js` (`connectPromise` único) | ✅ (pré-existente, reforçado) |
+| Pareamento interrompido e retomado | `multi-session-runtime.test.js` (novo) | ✅ |
+| Serviço Baileys indisponível | `pairing/route.test.ts` (ECONNREFUSED → 502) | ✅ |
+| Timeout na solicitação de código | `connection-service.test.ts`, runtime (issue #27) | ✅ |
+| Identidade divergente | `multi-session-runtime.test.js` (marcador + status error) | ✅ |
+| Reconexão de apenas uma conta | `multi-session-runtime.test.js` (novo: não afeta a outra) | ✅ |
+| Restauração de múltiplas contas após restart | `multi-session-runtime.test.js` (contratos antigo + superconjunto) | ✅ |
+| Desconexão de uma sem afetar as demais | `multi-session-runtime.test.js` (pré-existente, reforçado) | ✅ |
+| Exclusão e preservação de registros | `[id]/delete/route.test.ts` (novo) + runtime (RPC recusado) | ✅ |
+| Usuário sem permissão / outra org | `pairing/route.test.ts`, `[action]/route.test.ts`, `[id]/delete/route.test.ts` | ✅ |
+| Normalização internacional (novo) | `connection-service.test.ts` (10–15 dígitos, `+`, zero inicial) | ✅ |
 
-## 6. Arquivos alterados nesta entrega
-
-- `docs/audit-whatsapp-connection-subsystem.md` (novo) — auditoria.
-- `whatsapp-service/src/lifecycle.test.js` — testes adicionais (status/reset/concorrência/jitter).
-- `whatsapp-service/src/identity.test.js` — testes adicionais (formatos de telefone, domínio `c.us`, múltiplos JIDs, normalização).
-- `whatsapp-service/src/http-helpers.test.js` — testes adicionais (token ausente, mismatch de comprimento, rejeição antecipada).
-- `src/lib/whatsapp/types.test.ts` — testes adicionais (contrato de validação de evento).
-- `src/lib/whatsapp/connector.test.ts` — teste de que a org é derivada no servidor (segurança #10).
+Nenhum teste simula pareamento/WhatsApp real nem envia mensagens.
 
 ## 7. Testes executados e resultados
 
-- Antes: `whatsapp-service` 34/34; app 73/73 (todos verdes).
-- Depois (com os novos testes): `whatsapp-service` 34 + 12 = 46; app 73 + 9 = 82 (esperado; verificar com `node --test` e `npx vitest run`).
-- Nenhum teste simula pareamento/WhatsApp real; todos são sobre lógica pura, contrato de domínio e segurança de rota.
+- Baseline (deps instalados): `whatsapp-service` 109/109; app 206/206.
+- Após mudanças: `whatsapp-service` **112/112**; app **227/227** (30 arquivos); `tsc --noEmit` limpo; `npm run build` OK.
 
 ## 8. Riscos ainda existentes
 
-- Itens 2/6/7/9 dependem do PR #13 (multi-conta) para cobertura completa; no main permanecem limitados por design.
-- `shouldResetUnregisteredAuth` em 408 (risco 4.1) pode atrapalhar pareamento sob instabilidade de rede; mitigável no PR #13.
-- Concorrência de `/pairing` no main não está serializada (item 2); PR #13 afirma resolver.
-- Colisão de número de migration em PR #6 (risco 4.1) deve ser corrigida pelo autor antes do merge.
+- Reset automático em 408 para sessões não registradas (risco 4.1) — mitigável no PR #13; não alterado.
+- Colisão de migration `0013_` no PR #6 — a resolver pelo autor.
+- `WHATSAPP_CONNECTION_ID` vazio bloqueia exclusões (conservador).
+- Dependência do runtime multi-conta (PR #13) para o fluxo completo em produção.
 
-## 9. Dependência de outro PR
+## 9. Dependência do PR #13
 
-- **Sim, dos itens 2/6/7/9 ao PR #13** (`feat/multi-whatsapp-accounts-and-conversations-features`). Esta auditoria não duplica esse trabalho e deixa os arquivos dele intocados.
-- PR #6 é independente (autorização service_role) e sua colisão de migration deve ser resolvida à parte.
+- **Sim.** O fluxo multi-conta depende integralmente da branch `feat/multi-whatsapp-accounts-and-conversations-features` (PR #13). Este trabalho foi feito **sobre essa branch** e só faz sentido com ela mesclada.
+- PR #34 (outro agente) resolve bloqueios de restauração de vendedores ativos; **não tocado**.
+- PR #6 é independente (autorização service_role).
 
 ## 10. O que exige intervenção manual / autorização para produção
 
-- Aplicação de qualquer migration (incluindo as de PR #13 e PR #6) — **apenas após revisão e fora desta auditoria**.
-- Ativação de flags de multi-conta (`WHATSAPP_MULTI_ACCOUNT_ENABLED`) e do novo runtime — fora de escopo.
-- Pareamento real, envio de mensagens e qualquer escrita em volumes/credenciais de produção — **não realizados** e **não autorizados** aqui.
-- Revisão e merge do PR #13 para obter isolamento multi-conta e serialização de pareamento.
+- Aplicação das migrations de PR #13 (0017–0026) e de PR #34 (0027) — **apenas após revisão**, nunca automática em produção.
+- Configurar `WHATSAPP_CONNECTION_ID`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `WHATSAPP_MULTI_SESSION` e `WHATSAPP_MANAGED_CONNECTION_IDS` no deployment.
+- Pareamento real de números, envio de mensagens, exclusão de cadastros e qualquer escrita em volumes/credenciais — **não realizados** e **não autorizados** aqui.
+- Revisão e merge do PR #13 (e PR #34) antes de habilitar novos números em produção.

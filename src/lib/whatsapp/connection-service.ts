@@ -24,7 +24,16 @@ export function isConnectionId(value: unknown): value is string {
   );
 }
 
-/** Normaliza telefone brasileiro/local exatamente como o restante do app. */
+/**
+ * Normaliza telefone brasileiro/local exatamente como o restante do app.
+ *
+ * Contrato alineado ao RPC (`^\+[1-9][0-9]{7,14}$`) e ao serviço Baileys
+ * (`normalizePairingPhone`: `[1-9]\d{9,14}`): o resultado final tem 10–15
+ * dígitos e não começa com zero. Números internacionais exigem o `+`; números
+ * locais brasileiros (10/11 dígitos) recebem o prefixo `55`. Isso impede que
+ * a interface aceite um número que o RPC ou o serviço rejeitariam no momento
+ * do pareamento — uma única fonte de verdade para a normalização.
+ */
 export function normalizePhone(rawPhone: string): { ok: true; phone: string } | { ok: false; error: string } {
   const raw = String(rawPhone || "").trim();
   const digits = raw.replace(/\D/g, "");
@@ -33,11 +42,7 @@ export function normalizePhone(rawPhone: string): { ok: true; phone: string } | 
     : digits.length === 10 || digits.length === 11
       ? `55${digits}`
       : digits;
-  if (
-    !/^\d{8,15}$/.test(phone) ||
-    !/^[1-9]/.test(phone) ||
-    (!raw.startsWith("+") && digits.length < 10)
-  ) {
+  if (!/^\d{10,15}$/.test(phone) || !/^[1-9]/.test(phone)) {
     return { ok: false, error: "Informe um número válido, com DDD e código do país quando necessário." };
   }
   return { ok: true, phone };

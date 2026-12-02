@@ -171,4 +171,40 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).error).toContain("já está cadastrado");
   });
+
+  it("rejeita usuário sem permissão de admin (admin_required) com 403", async () => {
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: "admin_required" } });
+    const response = await POST(request({ phone: "5547992209877" }));
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain("administradores");
+  });
+
+  it("bloqueia conexão de outra organização (connection_id_conflict) com 409", async () => {
+    // A conexão selecionada pertence a outra organização: o RPC rejeita.
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: "connection_id_conflict" } });
+    const response = await POST(
+      request({ phone: "5547992209877", connectionId: SECOND_ID }),
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("outro número");
+  });
+
+  it("bloqueia redistribuição de telefone de conexão existente (phone_reassignment_not_allowed)", async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: "phone_reassignment_not_allowed" },
+    });
+    const response = await POST(
+      request({ phone: "5547999999999", connectionId: SECOND_ID }),
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("outro número");
+  });
+
+  it("rejeita telefone internacional inválido antes de registrar", async () => {
+    // Número com + e menos de 10 dígitos: rejeitado pelo contrato E.164.
+    const response = await POST(request({ phone: "+123456789" }));
+    expect(response.status).toBe(400);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
 });
