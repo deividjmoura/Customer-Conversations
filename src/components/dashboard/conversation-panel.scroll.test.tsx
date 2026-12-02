@@ -290,6 +290,39 @@ describe("ConversationPanel — reancoragem por ResizeObserver (C1/C3)", () => {
     expect(scrollTopWrites).toEqual([400, 1000]);
   });
 
+  it("carrega documento recebido pela rota autenticada de mídia", async () => {
+    const signedUrl = "https://storage.example.test/signed/document.pdf";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ url: signedUrl }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await renderPanel([
+      makeMessage("document-1", {
+        message_type: "document",
+        content: null,
+        media_filename: "contrato.pdf",
+        media_mime_type: "application/pdf",
+        media_size_bytes: 2048,
+        media_download_status: "ready",
+      }),
+    ]);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/conversations/${CONVERSATION_ID}/messages/document-1/media`,
+      { cache: "no-store" },
+    );
+    expect(container.querySelector('a[aria-label="Baixar documento"]')).toBeTruthy();
+    expect(container.textContent).toContain("contrato.pdf");
+  });
+
   it("alturas repetidas não disparam reancoragem (sem loop)", async () => {
     await renderPanel([makeMessage("m1")]);
     observer().fire(1200);
