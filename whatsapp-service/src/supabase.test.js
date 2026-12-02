@@ -284,6 +284,26 @@ test("reivindica e conclui envio de mídia com chave idempotente escopada à con
   }
 });
 
+test("lista e remove apenas objetos órfãos do bucket privado", async () => {
+  const stub = stubFetch(() => jsonResponse([{ storage_path: `${CONFIG.connectionId}/orphaned.pdf` }]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const orphans = await rpc.listOrphanedMedia(50);
+    assert.deepEqual(orphans, [{ storage_path: `${CONFIG.connectionId}/orphaned.pdf` }]);
+    assert.match(stub.calls[0].url, /list_orphaned_whatsapp_media$/);
+    assert.deepEqual(stub.calls[0].body, { p_limit: 50 });
+
+    const removed = await rpc.deleteMediaObject(`${CONFIG.connectionId}/orphaned.pdf`);
+    assert.equal(removed, true);
+    assert.match(stub.calls[1].url, /storage\/v1\/object\/whatsapp-media/);
+    assert.equal(stub.calls[1].init.method, "DELETE");
+    assert.equal(await rpc.deleteMediaObject("../../outside/private.pdf"), false);
+    assert.equal(stub.calls.length, 2);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("recusa MIME de mídia não permitido antes de enviar ao Storage", async () => {
   const stub = stubFetch(() => jsonResponse({}));
   try {
