@@ -235,6 +235,42 @@ test("aceita PDF pelo MIME allowlist e associa o documento ao registro", async (
   }
 });
 
+test("reivindica e conclui envio de mídia com chave idempotente escopada à conexão", async () => {
+  const stub = stubFetch(() => jsonResponse({ claimed: true, status: "pending", messageId: null, mediaStored: false }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const claim = await rpc.claimOutboundMediaRequest(CONFIG.connectionId, "b1e2a3c4-d5f6-4789-8123-456789abcdef");
+    assert.equal(claim.claimed, true);
+    assert.match(stub.calls[0].url, /claim_whatsapp_outbound_media_request$/);
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_request_id: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+    });
+  } finally {
+    stub.restore();
+  }
+
+  const completionStub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await rpc.completeOutboundMediaRequest(
+      CONFIG.connectionId,
+      "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+      "BAE5ABC123",
+      true,
+    );
+    assert.match(completionStub.calls[0].url, /complete_whatsapp_outbound_media_request$/);
+    assert.deepEqual(completionStub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_request_id: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+      p_external_message_id: "BAE5ABC123",
+      p_media_stored: true,
+    });
+  } finally {
+    completionStub.restore();
+  }
+});
+
 test("recusa MIME de mídia não permitido antes de enviar ao Storage", async () => {
   const stub = stubFetch(() => jsonResponse({}));
   try {
