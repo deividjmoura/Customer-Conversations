@@ -12,6 +12,7 @@ import makeWASocket, {
 import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 import { validateOutboundMedia } from "./media-validation.js";
+import { transcodeWebmToOgg } from "./audio-transcode.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
@@ -1350,11 +1351,21 @@ export class MultiSessionRuntime {
       if (buffer.toString("base64").replace(/=+$/, "") !== String(input?.base64 ?? "").replace(/=+$/, "")) {
         throw new Error("invalid_base64");
       }
-      const metadata = validateOutboundMedia({
+      let metadata = validateOutboundMedia({
         buffer,
         mimeType: input?.mimeType,
         filename: input?.filename,
       });
+      if (metadata.mimeType === "audio/webm") {
+        buffer = await transcodeWebmToOgg(buffer);
+        metadata = {
+          ...metadata,
+          mimeType: "audio/ogg",
+          extension: "ogg",
+          filename: metadata.filename.replace(/\.webm$/i, ".ogg"),
+          sizeBytes: buffer.length,
+        };
+      }
       const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
       return await this.getSession(connectionId).sendMedia(normalizedPhone, {
         ...metadata,
