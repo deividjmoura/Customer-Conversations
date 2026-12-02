@@ -77,6 +77,17 @@ export function describeServiceFailure(status: number, data: Record<string, unkn
       return message || "Esta conexão está desconectada. Reconecte antes de gerar um novo código.";
     case "connect_disabled":
       return "O serviço WhatsApp não está ativado no Railway (WHATSAPP_CONNECT_ENABLED).";
+    case "primary_connection_protected":
+      return message || "A conexão principal é protegida e não pode ser excluída.";
+    case "connection_session_busy":
+    case "connection_session_present":
+      return message || "Há uma sessão ou credenciais associadas a este número. A exclusão foi bloqueada.";
+    case "connection_has_conversations":
+      return message || "Este número já possui conversas. O cadastro não pode ser excluído para preservar o histórico.";
+    case "phone_confirmation_mismatch":
+      return message || "O telefone digitado não corresponde ao cadastro.";
+    case "connection_not_found":
+      return message || "Conexão não encontrada.";
     case "connection_not_managed":
       return (
         message ||
@@ -104,7 +115,7 @@ export type ServiceActionOptions = {
  */
 export async function callConnectionService(
   connectionId: string,
-  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset",
+  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration",
   { body, timeoutMs = 30_000, allowLegacyFallback = false }: ServiceActionOptions = {},
 ): Promise<ServiceActionResult> {
   const { url, token, defaultConnectionId } = getServiceConfig();
@@ -128,14 +139,14 @@ export async function callConnectionService(
   }
 
   const call = async (path: string) => {
-    const method = action === "status" ? "GET" : "POST";
+    const method = action === "status" ? "GET" : action === "delete-registration" ? "DELETE" : "POST";
     return fetch(`${url}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
-        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+        ...(method !== "GET" ? { "content-type": "application/json" } : {}),
       },
-      ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
+      ...(method !== "GET" ? { body: JSON.stringify(body ?? {}) } : {}),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
