@@ -106,13 +106,12 @@ Estrutura em `supabase/migrations/`:
 
 Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
 
-## Preparação para o WhatsApp
+## Integração WhatsApp
 
-A integração é **desacopada** do provedor. A camada de contratos está
-em `src/lib/whatsapp/` (`types.ts`, `connector.ts`, `realtime.ts`).
-Nenhum conector (Baileys, WPPConnect, Cloud API) é implementado nem
-simulado nesta etapa. Veja as pendências no final do
-**[SETUP.md](./SETUP.md)**.
+O serviço Baileys independente está em `whatsapp-service/`. Ele mantém
+sessões isoladas por `whatsapp_connection_id`, persiste eventos inbound e
+outbound no Supabase e aceita solicitações autenticadas de envio do painel.
+O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
 
 ## Segurança
 
