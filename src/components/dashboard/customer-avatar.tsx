@@ -64,6 +64,7 @@ export function CustomerAvatar({
 
   useEffect(() => {
     let active = true;
+    setProfileUrl(cache.get(conversationId)?.url ?? null);
     void loadAvatar(conversationId).then((url) => {
       if (active) setProfileUrl(url);
     });
