@@ -225,7 +225,7 @@ test("aceita PDF pelo MIME allowlist e associa o documento ao registro", async (
       filename: "contrato.pdf",
     });
     assert.match(stub.calls[0].url, /\/storage\/v1\/object\/whatsapp-media\//);
-    assert.equal(stub.calls[0].headers["Content-Type"], "application/pdf");
+    assert.equal(stub.calls[0].init.headers["Content-Type"], "application/pdf");
     assert.match(stub.calls[0].url, /\.pdf$/);
     assert.match(stub.calls[1].url, /attach_baileys_message_media$/);
     assert.equal(stub.calls[1].body.p_media_mime_type, "application/pdf");
