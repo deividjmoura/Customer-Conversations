@@ -16,18 +16,15 @@ import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState, Skeleton, Spinner } from "@/components/ui/feedback";
-import { DropdownMenu } from "@/components/ui/menu";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
   AudioIcon,
   CheckCheckIcon,
   CheckIcon,
-  CopyIcon,
   DownloadIcon,
   FileIcon,
   ImageIcon,
-  InfoIcon,
   MessageSquareIcon,
   PanelRightIcon,
   ChevronDownIcon,
@@ -286,14 +283,6 @@ export function ConversationPanel({
     setHasNew(false);
   };
 
-  const copyPhone = async () => {
-    try {
-      await navigator.clipboard.writeText(conversation.customer_phone);
-    } catch {
-      // clipboard indisponível (permissão/navegador antigo): nada é prometido ao usuário
-    }
-  };
-
   return (
     <section
       aria-label={`Conversa com ${conversation.customer_name}`}
@@ -369,21 +358,6 @@ export function ConversationPanel({
             >
               <PanelRightIcon />
             </IconButton>
-            <DropdownMenu
-              label="Ações da conversa"
-              items={[
-                {
-                  label: "Copiar telefone",
-                  icon: <CopyIcon />,
-                  onSelect: () => void copyPhone(),
-                },
-                {
-                  label: infoOpen ? "Fechar informações" : "Abrir informações do cliente",
-                  icon: <InfoIcon />,
-                  onSelect: onToggleInfo,
-                },
-              ]}
-            />
           </div>
         </div>
 

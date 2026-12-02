@@ -10,7 +10,7 @@ import { Alert, Spinner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/overlay";
 import { StatusPill } from "@/components/ui/badge";
-import { PhoneIcon, PlugIcon, WifiIcon, WifiOffIcon } from "@/components/ui/icons";
+import { PhoneIcon, PlugIcon, PlusIcon, WifiIcon, WifiOffIcon } from "@/components/ui/icons";
 
 interface ConnectionsPanelProps {
   open: boolean;
@@ -18,6 +18,8 @@ interface ConnectionsPanelProps {
   serviceAvailable: boolean;
   onClose: () => void;
   onPair: (connection: ConnectionOverview) => void;
+  /** Abre o fluxo de cadastro (pareamento) para um número novo. */
+  onNewConnection: () => void;
   onChanged: () => void;
 }
 
@@ -27,8 +29,57 @@ export function ConnectionsPanel({
   serviceAvailable,
   onClose,
   onPair,
+  onNewConnection,
   onChanged,
 }: ConnectionsPanelProps) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Conexões WhatsApp"
+      description="Cada número tem sessão própria. Desconectar não exclui a conexão, as conversas nem as credenciais."
+      icon={<PlugIcon className="h-4 w-4" />}
+      size="lg"
+      headerActions={
+        <Button size="sm" className="h-8 gap-1.5" onClick={onNewConnection}>
+          <PlusIcon className="h-3.5 w-3.5" />
+          Nova conexão
+        </Button>
+      }
+      footer={
+        <>
+          <span className="mr-auto max-w-sm text-[11px] leading-4 text-ink-subtle">
+            “Redefinir sessão” é uma operação separada, destrutiva apenas das credenciais locais, e não é
+            executada por esta tela.
+          </span>
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Fechar
+          </Button>
+        </>
+      }
+    >
+      <ConnectionsContent
+        connections={connections}
+        serviceAvailable={serviceAvailable}
+        onPair={onPair}
+        onNewConnection={onNewConnection}
+        onChanged={onChanged}
+      />
+    </Modal>
+  );
+}
+
+/**
+ * Conteúdo da página Conexões (cadastro, lista e ações por número), separado
+ * do chrome do modal para reuso e testabilidade fora do portal.
+ */
+export function ConnectionsContent({
+  connections,
+  serviceAvailable,
+  onPair,
+  onNewConnection,
+  onChanged,
+}: Omit<ConnectionsPanelProps, "open" | "onClose">) {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "warning" | "error"; text: string } | null>(
     null,
@@ -76,25 +127,6 @@ export function ConnectionsPanel({
   };
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Conexões WhatsApp"
-      description="Cada número tem sessão própria. Desconectar não exclui a conexão, as conversas nem as credenciais."
-      icon={<PlugIcon className="h-4 w-4" />}
-      size="lg"
-      footer={
-        <>
-          <span className="mr-auto max-w-sm text-[11px] leading-4 text-ink-subtle">
-            “Redefinir sessão” é uma operação separada, destrutiva apenas das credenciais locais, e não é
-            executada por esta tela.
-          </span>
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Fechar
-          </Button>
-        </>
-      }
-    >
       <div className="space-y-3">
         {!serviceAvailable && (
           <Alert tone="warning" title="Serviço WhatsApp indisponível">
@@ -107,8 +139,12 @@ export function ConnectionsPanel({
           <div className="rounded-panel border border-dashed border-line px-4 py-10 text-center">
             <p className="text-[13px] font-semibold text-ink">Nenhuma conexão cadastrada</p>
             <p className="mx-auto mt-1 max-w-xs text-[11.5px] leading-5 text-ink-subtle">
-              Use “Conectar” para cadastrar o primeiro número e gerar o código de pareamento.
+              Use “Nova conexão” para cadastrar o primeiro número e gerar o código de pareamento.
             </p>
+            <Button size="sm" className="mt-4 gap-1.5" onClick={onNewConnection}>
+              <PlusIcon className="h-3.5 w-3.5" />
+              Nova conexão
+            </Button>
           </div>
         )}
 
@@ -224,6 +260,5 @@ export function ConnectionsPanel({
           </Alert>
         )}
       </div>
-    </Modal>
   );
 }

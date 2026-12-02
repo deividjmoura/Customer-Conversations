@@ -61,7 +61,7 @@ Etiquetas usam a paleta `violet` com pares suaves fixos — nunca cor aleatória
 - Raios: `rounded-control` 10px (botões, inputs, chips) · `rounded-card` 14px (cartões,
   popovers) · `rounded-panel` 18px (painéis, modais).
 - Alturas de controle: `sm` 32px · `md` 36px · `lg` 40px. Área mínima de toque em ícones: 36px.
-- Larguras estruturais: sidebar 248px (recolhida 72px) · coluna do Kanban 304px ·
+- Larguras estruturais: sidebar (dock de ícones) 68px · coluna do Kanban 304px ·
   painel de conversa 480–560px · painel do cliente 352px.
 
 ## 5. Elevação
@@ -79,7 +79,7 @@ Etiquetas usam a paleta `violet` com pares suaves fixos — nunca cor aleatória
 | hover | `bg-raised`/`bg-accent-soft`, borda `line-strong`; nunca muda layout |
 | focus-visible | anel `2px` em `accent-ring` + offset 2px (`:focus-visible` global) |
 | selecionado | fundo `accent-soft`, borda esquerda/realce `accent` |
-| ativo (nav) | fundo `sidebar-raised`, barra `accent`, ícone em `accent` claro |
+| ativo (nav) | pill `accent` com ícone em branco (`aria-current="page"`) |
 | disabled | `opacity-50`, `cursor-not-allowed`, sem hover |
 | loading | `Spinner` + `aria-busy`; skeleton com `animate-pulse` suave |
 | erro | `Alert tone="danger"` com mensagem objetiva do serviço (nunca genérica) |
@@ -109,15 +109,18 @@ Regras: todo formulário usa `Field` (label + hint + erro no campo); toda ação
   `last_message_at` e cada faixa tem scroll próprio e contador.
 - **Cartão de conversa**: nome + horário, prévia em uma linha, etiquetas, chip do número WhatsApp
   quando há conexão, contador de não lidas. Estado selecionado é sutil (`accent-soft` + borda).
-- **Conversa**: cabeçalho fixo com avatar, nome, telefone, conexão e ações (secundárias em menu),
+- **Conversa**: cabeçalho fixo com avatar, nome, telefone, conexão e ações diretas (minimizar e
+  painel de informações — ações secundárias, como copiar telefone, vivem no painel do cliente),
   separadores de data em hairline, bolhas recebidas em `surface` e enviadas em `accent`,
   horários em `text-2xs`.
 - **Compositor**: campo com auto-crescimento, atalho `/` abre respostas rápidas (somente insere
   texto; nunca envia), anexos existentes e indicador de envio.
 - **Painel do cliente**: seções separadas por hairline (identidade, dados, etiquetas, vínculos),
   sem um card por informação.
-- **Conexões**: status explícito (conectado/desconectado/erro), código de pareamento em destaque
-  e confirmação separada para desconectar (não destrutivo) e excluir (destrutivo).
+- **Conexões**: página própria com a ação **Nova conexão** no cabeçalho (nenhuma entrada
+  duplicada no topo da aplicação), status explícito (conectado/desconectado/erro), código de
+  pareamento em destaque e confirmação separada para desconectar (não destrutivo) e excluir
+  (destrutivo — tarefa futura).
 
 ## 10. Responsividade
 
@@ -134,6 +137,10 @@ onde é intencional.
 ## 11. Acessibilidade e movimento
 
 - Navegação completa por teclado; foco sempre visível.
+- **Dock de navegação (rail)**: itens só-ícone com `aria-label` e tooltip no hover/foco; efeito de
+  magnificação progressiva por distância (gaussiana, teto ~1.28×) apenas com ponteiro fino e fora
+  de `prefers-reduced-motion: reduce`. A gaveta mobile mantém rótulos visíveis — toque não tem
+  hover, então esconder o texto ali degradaria acessibilidade.
 - Landmarks (`nav`, `main`, `aside`), `aria-current` na navegação, `aria-pressed` no seletor de
   faixas, `aria-live` em feedbacks, `aria-busy` em carregamentos.
 - Contraste mínimo AA para texto informativo (metadados em `ink-subtle`, não em `ink-faint`).
