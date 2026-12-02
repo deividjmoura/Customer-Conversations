@@ -78,11 +78,12 @@ export function identityIsVerified(decision) {
 
 /**
  * A pairing-only session may contain partial credentials after requestPairingCode.
- * Reset automatically for 401/408/516 while the session is not registered.
- * 516 is currently common on some WhatsApp Business accounts right after pair-success.
+ * Reset automatically only for an unregistered session rejected with 401/408.
+ * 516 is handled separately because current WhatsApp Business rollouts may reject
+ * the pairing handshake after pair-success; credentials must be preserved for diagnosis.
  */
 export function shouldResetUnregisteredAuth({ registered, statusCode }) {
-  return registered !== true && (statusCode === 401 || statusCode === 408 || statusCode === 516);
+  return registered !== true && (statusCode === 401 || statusCode === 408);
 }
 
 /** A connected, registered session requires explicit confirmation before reset. */

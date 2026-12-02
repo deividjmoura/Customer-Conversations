@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { Browsers, makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   MultiSessionRuntime,
   baileysCompatibleLogger,
@@ -395,7 +395,7 @@ test("pareia uma conexão secundária sem tocar na sessão principal", async () 
 });
 
 test("duas solicitações simultâneas de pareamento inicializam o socket uma única vez", async () => {
-  const { runtime, sockets } = await createRuntime({
+  const { runtime, sockets, socketOptions } = await createRuntime({
     connectionId: LEGACY_ID,
     phones: { [SECOND_ID]: SECOND_PHONE },
   });
@@ -408,7 +408,38 @@ test("duas solicitações simultâneas de pareamento inicializam o socket uma ú
 
   assert.equal(sockets.length, 1, "connect() concorrente compartilha a mesma promise");
   assert.equal(a.code, b.code);
+  assert.deepEqual(
+    socketOptions[0].browser,
+    Browsers.macOS("Chrome"),
+    "novas sessões devem anunciar um navegador reconhecível durante o pareamento por código",
+  );
   assert.equal(sockets[0].pairingRequests.length, 1, "um único código é solicitado ao WhatsApp");
+});
+
+test("516 no pareamento Business preserva credenciais e interrompe retries automáticos", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  await session.connect();
+  assert.equal(sockets.length, 1);
+  const authStateBeforeClose = session.authState;
+
+  await sockets[0].emit("connection.update", {
+    connection: "close",
+    lastDisconnect: { error: { output: { statusCode: 516 } } },
+  });
+
+  assert.equal(session.disabled, true);
+  assert.equal(session.lastCloseCode, 516);
+  assert.equal(session.authState, authStateBeforeClose, "auth state deve permanecer disponível");
+  assert.equal(await session.readMarker(SESSION_MARKERS.disabled), true);
+  assert.equal(sockets.length, 1, "não deve iniciar socket/retry automático");
+  assert.ok(
+    supabase.calls.some((call) => call.op === "status" && call.status === "error"),
+    "a conexão deve ser marcada com erro para exigir ação explícita",
+  );
 });
 
 test("reutiliza o código durante o cooldown", async () => {

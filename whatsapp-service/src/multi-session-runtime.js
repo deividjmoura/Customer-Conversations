@@ -42,7 +42,7 @@ import {
  */
 function logPairingStageFailure(logger, connectionId, stage, error) {
   const cause = error instanceof Error ? error.cause : null;
-  logger.warn("WhatsApp pairing stage failed.", {
+  logger.warn({
     connectionId,
     stage,
     errorName: error instanceof Error ? error.name : typeof error,
@@ -50,7 +50,7 @@ function logPairingStageFailure(logger, connectionId, stage, error) {
       (cause && typeof cause === "object" && typeof cause.code === "string" && cause.code) ||
       (error && typeof error === "object" && typeof error.code === "string" && error.code) ||
       "",
-  });
+  }, "WhatsApp pairing stage failed.");
 }
 
 const VERSION_FETCH_TIMEOUT_MS = 10_000;
@@ -212,6 +212,7 @@ export class WhatsAppSession {
     this.codeTimer = null;
     this.authResetInProgress = false;
     this.lastCloseCode = null;
+    this.lastPairingIsNewLogin = false;
     this.lastConnectedAt = null;
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
@@ -359,7 +360,15 @@ export class WhatsAppSession {
           keys: makeCacheableSignalKeyStore(state.keys, this.logger),
         },
         logger: this.logger,
-        browser: Browsers.ubuntu("Desktop"),
+        // O WhatsApp exige uma identidade de navegador reconhecível durante
+        // o fluxo de vinculação por código. "Ubuntu/Desktop" funciona para
+        // sessões já autenticadas, mas não é uma identidade de navegador
+        // suficientemente específica para o handshake de pairing code.
+        // Novas sessões usam Chrome desktop; sessões registradas preservam
+        // a identidade anterior para manter o comportamento de histórico.
+        browser: state.creds?.registered
+          ? Browsers.ubuntu("Desktop")
+          : Browsers.macOS("Chrome"),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
         syncFullHistory: true,
@@ -391,12 +400,20 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect }) => {
+    socket.ev.on("connection.update", async ({ connection, qr, lastDisconnect, isNewLogin }) => {
       // Ignore events from sockets that were already replaced or closed by
       // this session. This is what prevents an old secondary socket from
       // changing the status of the active session.
       if (socket !== this.socket) return;
 
+      if (isNewLogin) {
+        this.lastPairingIsNewLogin = true;
+        this.logger.info({
+          connectionId: this.connectionId,
+          registered: Boolean(state.creds?.registered),
+          hasIdentity: Boolean(state.creds?.me),
+        }, "WhatsApp reported a new paired login.");
+      }
       if (connection === "connecting" || qr) this.socketPairingReady = true;
 
       if (connection === "open") {
@@ -525,14 +542,23 @@ export class WhatsAppSession {
     this.socketPairingReady = false;
     this.registered = Boolean(state.creds.registered);
 
-    const statusCode = lastDisconnect?.error?.output?.statusCode;
-    this.lastCloseCode = Number.isInteger(statusCode) ? statusCode : null;
+    const disconnectError = lastDisconnect?.error;
+    const statusCandidates = [
+      disconnectError?.output?.statusCode,
+      disconnectError?.statusCode,
+    ];
+    const statusCode = statusCandidates.find((value) => Number.isInteger(value)) ?? null;
+    this.lastCloseCode = statusCode;
     const loggedOut = statusCode === DisconnectReason.loggedOut;
     this.clearPairingCode();
-    this.logger.error("WhatsApp connection closed.", {
+    this.logger.error({
       connectionId: this.connectionId,
       statusCode: this.lastCloseCode,
-    });
+      registered: Boolean(state.creds?.registered),
+      hasIdentity: Boolean(state.creds?.me),
+      isNewLogin: this.lastPairingIsNewLogin,
+      disconnectErrorName: disconnectError instanceof Error ? disconnectError.name : typeof disconnectError,
+    }, "WhatsApp connection closed.");
 
     if (this.disabled) {
       // Explicit disconnect: never reconnect and never rewrite the status
@@ -540,11 +566,33 @@ export class WhatsAppSession {
       return;
     }
 
-    if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode })) {
-      this.logger.warn("Unregistered WhatsApp pairing state expired or rejected; resetting auth data.", {
+    // WhatsApp Business accounts have a known 516 rejection after pair-success
+    // in a current server-side rollout. Repeatedly clearing partial credentials
+    // loses the evidence needed to recover and loops forever. Preserve the
+    // secondary session's auth directory and stop automatic retries until an
+    // operator explicitly retries/resets it after the upstream issue is fixed.
+    if (statusCode === 516 && state.creds?.registered !== true) {
+      this.disabled = true;
+      this.clearReconnectTimer();
+      await this.writeMarker(SESSION_MARKERS.disabled);
+      await this.setStatus("error");
+      this.logger.error({
         connectionId: this.connectionId,
         statusCode,
-      });
+        registered: false,
+        hasIdentity: Boolean(state.creds?.me),
+        authPreserved: true,
+      }, "WhatsApp rejected the unregistered Business pairing handshake; auth state preserved and automatic retries stopped.");
+      return;
+    }
+
+    if (shouldResetUnregisteredAuth({ registered: state.creds.registered, statusCode })) {
+      this.logger.warn({
+        connectionId: this.connectionId,
+        statusCode,
+        registered: false,
+        hasIdentity: Boolean(state.creds?.me),
+      }, "Unregistered WhatsApp pairing state expired; resetting auth data.");
       await this.resetUnregisteredAuthAndReconnect();
       return;
     }
