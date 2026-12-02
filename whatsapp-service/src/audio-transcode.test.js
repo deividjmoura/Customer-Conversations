@@ -28,8 +28,8 @@ test("transcodes browser audio into an Ogg stream", async () => {
       },
     });
     child.stdin.on("finish", () => {
+      child.stdout.once("end", () => child.emit("close", 0));
       child.stdout.end(Buffer.from("OggSopus-data"));
-      queueMicrotask(() => child.emit("close", 0));
     });
     return child;
   };
