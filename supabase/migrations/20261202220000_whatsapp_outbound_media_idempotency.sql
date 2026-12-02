@@ -108,16 +108,41 @@ begin
 
   if found then return true; end if;
 
-  return exists (
-    select 1
-    from public.whatsapp_outbound_media_requests r
-    where r.connection_id = p_connection_id
-      and r.request_id = p_request_id
-      and r.status = 'sent'
-      and r.external_message_id = p_external_message_id
-  );
+  update public.whatsapp_outbound_media_requests
+  set media_stored = coalesce(p_media_stored, false), updated_at = now()
+  where connection_id = p_connection_id
+    and request_id = p_request_id
+    and status = 'sent'
+    and external_message_id = p_external_message_id;
+
+  return found;
 end;
-$$;
+$;
+
+create or replace function public.release_whatsapp_outbound_media_request(
+  p_connection_id uuid,
+  p_request_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+  if p_connection_id is null or p_request_id is null then
+    raise exception 'invalid_media_request' using errcode = '22023';
+  end if;
+
+  delete from public.whatsapp_outbound_media_requests
+  where connection_id = p_connection_id
+    and request_id = p_request_id
+    and status = 'pending';
+  return found;
+end;
+$;
 
 revoke all on function public.claim_whatsapp_outbound_media_request(uuid, uuid)
   from public, anon, authenticated;
@@ -126,6 +151,10 @@ revoke all on function public.complete_whatsapp_outbound_media_request(uuid, uui
 grant execute on function public.claim_whatsapp_outbound_media_request(uuid, uuid)
   to service_role;
 grant execute on function public.complete_whatsapp_outbound_media_request(uuid, uuid, text, boolean)
+  to service_role;
+revoke all on function public.release_whatsapp_outbound_media_request(uuid, uuid)
+  from public, anon, authenticated;
+grant execute on function public.release_whatsapp_outbound_media_request(uuid, uuid)
   to service_role;
 
 commit;
