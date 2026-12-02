@@ -605,6 +605,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 tags={tags}
                 selectedId={selectedId}
                 onSelect={handleSelect}
+                onOpenContactInfo={(id) => {
+                  handleSelect(id);
+                  setInfoOpen(true);
+                }}
                 mobileLane={mobileLane}
                 onMobileLaneChange={setMobileLane}
               />
