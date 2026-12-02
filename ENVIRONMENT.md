@@ -62,7 +62,7 @@ demonstração. Para o modo real, veja a tabela abaixo.
 - **O que é:** URL pública da aplicação, usada em redirecionamentos de
   autenticação (OAuth callback).
 - **Ex. local:** `http://localhost:3000`
-- **Ex. produção (Vercel):** `https://sua-aplicacao.vercel.app`
+- **Ex. produção (Railway):** `https://<dominio-do-servico>.up.railway.app`
 
 ---
 
@@ -92,11 +92,14 @@ Crie o `.env.local` na raiz do projeto com `NEXT_PUBLIC_SUPABASE_URL`,
 - Sem as duas primeiras variáveis → roda em **demo** (dados fictícios).
 - Com as duas primeiras → roda no **modo Supabase real**.
 
-### Produção (Vercel)
+### Produção (Railway)
 
-Em vez de arquivo, defina as variáveis no painel do Vercel
-(**Project → Settings → Environment Variables**). Uma chave
-`NEXT_PUBLIC_*` definida no Vercel é exposta ao browser automaticamente.
+Em vez de arquivo, defina as variáveis no painel do Railway
+(**Serviço → Variables**). Uma chave `NEXT_PUBLIC_*` definida no
+Railway é embutida no build da aplicação.
+
+O serviço Baileys usa o próprio conjunto de variáveis
+([whatsapp-service/ENVIRONMENT.md](./whatsapp-service/ENVIRONMENT.md)).
 
 Veja o passo a passo em [DEPLOY.md](./DEPLOY.md).
 
@@ -109,4 +112,4 @@ Veja o passo a passo em [DEPLOY.md](./DEPLOY.md).
 - [ ] `SUPABASE_SERVICE_ROLE_KEY` definida **somente** para tarefas server-side.
 - [ ] `NEXT_PUBLIC_SITE_URL` apontando para a URL pública do site.
 - [ ] `.env.local` **não** está sendo commitado.
-- [ ] Para produção, as variáveis estão definidas no Vercel.
+- [ ] Para produção, as variáveis estão definidas no Railway (por serviço).

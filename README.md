@@ -58,8 +58,8 @@ O projeto roda automaticamente em um dos dois modos:
 - **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
   — ordem de aplicação das migrações, deploy, verificação e rollback do
   pareamento por número.
-- **[DEPLOY.md](./DEPLOY.md)** — histórico do primeiro deploy na Vercel (não é
-  o ambiente de produção).
+- **[DEPLOY.md](./DEPLOY.md)** — fluxo de deploy no Railway (migrations →
+  Baileys → web) e checklist.
 
 ## Começando
 

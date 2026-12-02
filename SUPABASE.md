@@ -12,7 +12,7 @@ Em **Project Settings → API**, use somente:
 - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
 - **anon public key** → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 
-A chave `service_role` não é necessária no frontend e nunca deve receber o prefixo `NEXT_PUBLIC_` nem ser colocada no navegador ou na Vercel. O serviço Baileys independente a utiliza somente nas variáveis privadas da Railway para chamar RPCs restritas.
+A chave `service_role` não é necessária no frontend e nunca deve receber o prefixo `NEXT_PUBLIC_` nem ser colocada no navegador. O serviço Baileys independente a utiliza somente nas variáveis privadas da Railway para chamar RPCs restritas.
 
 ## 2. Conectar o Next.js
 
@@ -51,8 +51,29 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 19 | `0020_quick_replies.sql` | Respostas rápidas por organização com RLS. |
 | 20 | `0021_message_history_and_pagination.sql` | `messages.source`, índice de paginação, ingestão v2 (histórico não gera não lidas) e paginação por cursor. |
 | 21 | `0022_prevent_whatsapp_connection_phone_reassignment.sql` | Endurece `register_whatsapp_connection`: impede reassociação de telefone, valida `p_account_type` (incluindo NULL) e rejeita telefone/ID de outra conexão. |
+| 22 | `0023_crm_notes_workflow_and_safe_connection_delete.sql` | Notas do cliente, workflow de status das conversas e exclusão segura de conexão via RPC confiável do serviço Baileys. |
+| 23 | `0024_crm_rpc_invoker_rls.sql` | Converte as RPCs client-callable do CRM para `SECURITY INVOKER` com políticas RLS por organização e grants colunares. |
+| 24 | `0025_whatsapp_media_storage.sql` | Bucket privado `whatsapp-media` e anexação de mídia às mensagens (RPC restrita ao serviço). |
+| 25 | `0026_global_whatsapp_phone_uniqueness.sql` | Índice único **global** de `phone_number` — fecha corridas de registro concorrente; falha fechada (23505) se existirem duplicados, sem apagar/reassociar nada. |
+| 26 | `0027_restore_active_seller_connections.sql` | Restaura o filtro `s.active = true` em `list_baileys_connections` (inventário de restauração apenas de vendedores ativos), preservando o superconjunto de colunas da 0018. |
 
-> As migrações `0016`–`0022` são **aditivas** (nenhuma apaga dados, credenciais
+### Status das migrations (atualizado em 2026-12-02)
+
+> Fontes de evidência: arquivos no repositório, suíte de contrato
+> (`src/migrations-contract.test.ts`), corpo do PR #13 e
+> `docs/railway-operations.md`. **Este repositório não tem acesso ao projeto
+> Supabase de produção** — a aplicação em produção deve ser confirmada no
+> SQL Editor/painel antes de qualquer deploy que dependa dela.
+
+| Estado | Migrations | Evidência |
+| --- | --- | --- |
+| **No repositório** | `0001`–`0027` (completas, na ordem) | `supabase/migrations/` |
+| **Validadas em ambiente local/isolado** | contrato estático de todas (CI); validação comportamental de `0018`/`0022` em PostgreSQL isolado (59/59 asserções, descrita em `docs/integracao-producao-estabilizacao.md`) | testes do repositório |
+| **Aplicadas em produção** | `0001`–`0019` (documentado no corpo do PR #13 e no checklist de `docs/railway-operations.md`) | evidência documental, não re-verificada neste repositório |
+| **Pendentes de aplicação/confirmação em produção** | `0020`–`0027` | aplicar na ordem, uma por vez, antes do deploy correspondente; `0026` falha se houver telefones duplicados (resolvê-los deliberadamente antes) |
+
+
+> As migrações `0016`–`0027` são **aditivas** (nenhuma apaga dados, credenciais
 > ou mensagens) e necessárias para o pareamento de um segundo número, para as
 > etiquetas/respostas rápidas, para a paginação do histórico e para o endureci-
 > mento anti-reassociação. Aplique-as na ordem, antes de fazer deploy do app.
@@ -209,7 +230,7 @@ Nunca execute essa instrução sem confirmar o slug e o ambiente.
 
 ## 8. Conector WhatsApp Baileys
 
-O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. Ele usa uma sessão vinculada via Baileys e chama exclusivamente as RPCs `ingest_baileys_message` e `set_baileys_connection_status`. A chave `SUPABASE_SERVICE_ROLE_KEY` deve existir somente nas variáveis privadas do serviço Railway. Nunca a configure na Vercel ou em variáveis `NEXT_PUBLIC_*`.
+O serviço de conexão é independente do Next.js e está em `whatsapp-service/`. Ele usa uma sessão vinculada via Baileys e chama exclusivamente as RPCs `ingest_baileys_message` e `set_baileys_connection_status`. A chave `SUPABASE_SERVICE_ROLE_KEY` deve existir somente nas variáveis privadas do serviço Railway. Nunca a configure em variáveis `NEXT_PUBLIC_*`.
 
 Antes de iniciar o serviço, aplique a migration `0011_baileys_ingestion.sql`, crie uma linha válida em `whatsapp_connections` vinculada a um vendedor da mesma organização e configure o volume persistente `/app/data`. O cadastro de vendedor/conexão ainda não tem tela administrativa; faça essa preparação por operação administrativa controlada, nunca com credenciais privilegiadas no navegador. Configure `WHATSAPP_CONNECT_ENABLED=true` somente quando migration, conexão, variáveis e volume estiverem prontos. O conector captura mensagens diretas recebidas e enviadas pela conta vinculada, sem envio ou resposta automática. Grupos, histórico, status, broadcasts, JIDs LID e mídias binárias ficam fora do escopo. Veja `whatsapp-service/README.md` para pareamento e configuração da Railway.
 

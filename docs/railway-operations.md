@@ -50,6 +50,9 @@ Seguir `whatsapp-service/docs/multi-session-rollout.md`:
 
 1. backup do Supabase confirmado;
 2. migrações `0016` → `0019` aplicadas no SQL Editor (nesta ordem);
+   > Estado atual de TODAS as migrations (até `0027`, incluindo o que já
+   > está em produção e o que está pendente): veja a seção **Status das
+   > migrations** em [SUPABASE.md](../SUPABASE.md).
 3. deploy do serviço Baileys mantendo `WHATSAPP_CONNECTION_ID` e o volume;
 4. verificação `/health`, `/connections`, `/connections/<principal>/status`;
 5. deploy do app web;
