@@ -12,8 +12,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   if (!isConnectionId(id)) return NextResponse.json({ error: "Identificador de conexão inválido." }, { status: 400 });
 
   const { defaultConnectionId } = getServiceConfig();
-  if (id === defaultConnectionId) {
-    return NextResponse.json({ error: "O número principal protegido não pode ser excluído por esta operação." }, { status: 409 });
+  if (!defaultConnectionId || id === defaultConnectionId) {
+    return NextResponse.json({ error: "Não foi possível identificar com segurança a conexão principal. A exclusão foi bloqueada." }, { status: 409 });
   }
 
   let body: { expectedPhone?: unknown };
