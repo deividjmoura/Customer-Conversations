@@ -51,8 +51,6 @@ export function transcodeWebmToOgg(buffer, { spawnProcess = spawn, timeoutMs = 3
       }
       chunks.push(Buffer.from(chunk));
     });
-    child.stderr.on("data", (chunk) => {
-    });
     child.on("error", () => finish(new Error("audio_transcoder_unavailable")));
     child.on("close", (code) => {
       if (settled) return;
