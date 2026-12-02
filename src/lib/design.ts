@@ -39,7 +39,7 @@ export const LANES: LaneDefinition[] = [
   },
   {
     id: "resolved",
-    title: "Resolvidas",
+    title: "Concluídas",
     hint: "Atendimentos concluídos",
     tone: "success",
   },
