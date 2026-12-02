@@ -269,6 +269,19 @@ test("reivindica e conclui envio de mídia com chave idempotente escopada à con
   } finally {
     completionStub.restore();
   }
+
+  const releaseStub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await rpc.releaseOutboundMediaRequest(CONFIG.connectionId, "b1e2a3c4-d5f6-4789-8123-456789abcdef");
+    assert.match(releaseStub.calls[0].url, /release_whatsapp_outbound_media_request$/);
+    assert.deepEqual(releaseStub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_request_id: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+    });
+  } finally {
+    releaseStub.restore();
+  }
 });
 
 test("recusa MIME de mídia não permitido antes de enviar ao Storage", async () => {
