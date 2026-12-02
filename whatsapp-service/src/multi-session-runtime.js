@@ -282,15 +282,36 @@ export function createMultiSessionRuntime({ config, supabase }) {
       return { status: 400, body: { error: "Informe uma conexão e um telefone válidos." } };
     }
 
-    const session = getSession(connectionId);
-    if (!session) return { status: 404, body: { error: "Conexão WhatsApp não encontrada." } };
-    if (session.authState?.creds?.registered) {
-      return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
-    }
-
     const configuredPhone = await supabase.getConfiguredPhone(connectionId);
     if (!ownerIdentityMatchesPhone([phone + "@s.whatsapp.net"], configuredPhone)) {
       return { status: 400, body: { error: "O telefone não corresponde ao cadastro desta conexão." } };
+    }
+
+    let session = getSession(connectionId);
+    if (!session) {
+      session = {
+        id: connectionId,
+        phoneNumber: configuredPhone,
+        accountType: "business",
+        authDir: authDirectory(connectionId),
+        socket: null,
+        authState: null,
+        connecting: false,
+        pairingReady: false,
+        pairingCode: null,
+        identityVerified: false,
+        identityRejected: false,
+        loggedOut: false,
+        status: "pending",
+        reconnectAttempts: 0,
+        reconnectTimer: null,
+        metrics: { ingestionSucceeded: 0, ingestionFailed: 0 },
+      };
+      sessions.set(connectionId, session);
+      void connectSession(session).catch(() => scheduleReconnect(session));
+    }
+    if (session.authState?.creds?.registered) {
+      return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
     }
 
     const now = Date.now();
