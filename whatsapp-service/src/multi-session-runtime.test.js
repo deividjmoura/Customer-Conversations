@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
-import { MultiSessionRuntime, baileysCompatibleLogger } from "./multi-session-runtime.js";
+import {
+  MultiSessionRuntime,
+  baileysCompatibleLogger,
+  resolveWhatsAppVersion,
+} from "./multi-session-runtime.js";
 import { SESSION_MARKERS } from "./multi-session-helpers.js";
 
 const LEGACY_ID = "11111111-1111-4111-8111-111111111111";
@@ -1122,4 +1126,56 @@ test("pareamento preserva o motivo técnico original em logs sanitizados (issue 
   assert.ok(stanzaLog.includes('"errorName":"TimeoutError"'), stanzaLog);
   assert.ok(!stanzaLog.includes(MAIN_PHONE), "log não pode conter telefone");
   assert.ok(!stanzaLog.includes("ABCD-1234"), "log não pode conter código de pareamento");
+});
+
+
+test("prefere a revisão do WhatsApp Web ao helper de versão do repositório", async () => {
+  let liveOptions = null;
+  let fallbackCalls = 0;
+  const version = await resolveWhatsAppVersion({
+    async fetchLiveVersion(options) {
+      liveOptions = options;
+      return { version: [2, 3000, 1056653580], isLatest: true };
+    },
+    async fetchBaileysVersion() {
+      fallbackCalls += 1;
+      return { version: [2, 3000, 1043857760], isLatest: true };
+    },
+    logger: silentLogger,
+  });
+
+  assert.deepEqual(version, [2, 3000, 1056653580]);
+  assert.ok(liveOptions?.signal, "a consulta live deve ter timeout");
+  assert.equal(fallbackCalls, 0, "a versão de fallback não deve substituir a revisão live");
+});
+
+test("usa a versão do repositório quando o endpoint live não confirma uma revisão válida", async () => {
+  let fallbackCalls = 0;
+  const version = await resolveWhatsAppVersion({
+    async fetchLiveVersion() {
+      return { version: [2, 3000, 1043857760], isLatest: false };
+    },
+    async fetchBaileysVersion() {
+      fallbackCalls += 1;
+      return { version: [2, 3000, 1050000000], isLatest: true };
+    },
+    logger: silentLogger,
+  });
+
+  assert.deepEqual(version, [2, 3000, 1050000000]);
+  assert.equal(fallbackCalls, 1);
+});
+
+test("retorna null quando nenhuma fonte fornece uma versão utilizável", async () => {
+  const version = await resolveWhatsAppVersion({
+    async fetchLiveVersion() {
+      throw new Error("live endpoint unavailable");
+    },
+    async fetchBaileysVersion() {
+      return { version: [2, 3000], isLatest: false };
+    },
+    logger: silentLogger,
+  });
+
+  assert.equal(version, null);
 });
