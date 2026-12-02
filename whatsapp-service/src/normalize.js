@@ -42,16 +42,25 @@ function extractPayload(message) {
   for (const [key, type] of candidates) {
     const media = node[key];
     if (!media) continue;
+    const filename = typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null;
+    const suppliedMimeType = typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null;
+    const isGif = (key === "videoMessage" && media.gifPlayback === true)
+      || suppliedMimeType?.split(";")[0].trim().toLowerCase() === "image/gif"
+      || /\\.gif$/i.test(filename ?? "");
+    // WhatsApp may wrap an animated GIF as documentMessage. Treat it as an
+    // image attachment so it enters the media download queue and the chat can
+    // render the original animation instead of an inert document card.
+    const normalizedType = type === "document" && isGif ? "image" : type;
+    const mimeType = !suppliedMimeType && isGif ? "image/gif" : suppliedMimeType;
     return {
-      type,
+      type: normalizedType,
       content: typeof media.caption === "string" ? media.caption : null,
       media: {
-        mime_type: typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null,
-        filename: typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null,
+        mime_type: mimeType,
+        filename,
         size_bytes: Number.isSafeInteger(Number(media.fileLength))
           ? Number(media.fileLength) : null,
-        is_gif: key === "videoMessage" && media.gifPlayback === true
-          || typeof media.mimetype === "string" && media.mimetype.toLowerCase() === "image/gif",
+        is_gif: isGif,
       },
     };
   }
