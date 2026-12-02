@@ -135,6 +135,37 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     fetchMock.mockRestore();
   });
 
+  it("propaga erro HTTP 500 (auth_reset_failed) quando a redefinição falha no serviço", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse(
+        { error: "Não foi possível reiniciar o estado de autenticação.", code: "auth_reset_failed" },
+        500,
+      ),
+    );
+    const response = await call("reset", { confirm: true });
+    const payload = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(payload.code).toBe("auth_reset_failed");
+    expect(payload.error).toContain("reiniciar o estado de autenticação");
+    fetchMock.mockRestore();
+  });
+
+  it("retorna 502 com código específico quando o serviço está inacessível na redefinição", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      }),
+    );
+    const response = await call("reset", { confirm: true });
+    const payload = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(payload.code).toBe("connection_refused");
+    expect(payload.error).toContain("indisponível");
+    fetchMock.mockRestore();
+  });
+
   it("rejeita ação desconhecida e identificador inválido", async () => {
     expect((await call("delete")).status).toBe(404);
     expect((await call("disconnect", {}, "not-a-uuid")).status).toBe(400);

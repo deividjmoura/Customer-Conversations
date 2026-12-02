@@ -5,9 +5,10 @@ import type { ConnectionOverview } from "@/lib/types";
 import { prettyPhone } from "@/lib/design";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
+import { TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
 import { DropdownMenu } from "@/components/ui/menu";
-import { RefreshIcon, TrashIcon } from "@/components/ui/icons";
+import { TrashIcon } from "@/components/ui/icons";
 
 interface ConnectionDeleteControlProps {
   connection: ConnectionOverview;
@@ -15,52 +16,39 @@ interface ConnectionDeleteControlProps {
 }
 
 /**
- * Isola ações avançadas/destrutivas dentro do menu "⋯" com confirmação simples,
- * sem exigir digitação burocrática do telefone completo.
+ * Isola a ação destrutiva de exclusão de conexão dentro do menu "⋯" com
+ * confirmação em segunda etapa (foco inicial em "Cancelar", não fecha por clique fora).
  */
 export function ConnectionDeleteControl({
   connection,
   onDeleted,
 }: ConnectionDeleteControlProps) {
   const [open, setOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const close = () => {
     if (busy) return;
     setOpen(false);
+    setConfirmation("");
     setError(null);
   };
 
-  const resetSession = async () => {
-    if (resetting) return;
-    setResetting(true);
-    try {
-      await fetch(`/api/whatsapp/connections/${connection.id}/reset`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirm: false }),
-      });
-      onDeleted();
-    } finally {
-      setResetting(false);
-    }
-  };
-
   const remove = async () => {
-    if (busy) return;
+    if (confirmation.trim() !== connection.phone_number || busy) return;
     setBusy(true);
     setError(null);
     try {
       const response = await fetch(`/api/whatsapp/connections/${connection.id}/delete`, {
         method: "DELETE",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ expectedPhone: connection.phone_number }),
+        body: JSON.stringify({ expectedPhone: confirmation.trim() }),
       });
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) throw new Error(body.error || "Não foi possível excluir o cadastro.");
       setOpen(false);
+      setConfirmation("");
       onDeleted();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao excluir o cadastro.");
@@ -69,34 +57,21 @@ export function ConnectionDeleteControl({
     }
   };
 
-  const menuItems = [
-    ...(connection.connection_status !== "connected"
-      ? [
-          {
-            label: resetting ? "Redefinindo sessão…" : "Redefinir sessão",
-            icon: <RefreshIcon />,
-            onSelect: () => {
-              void resetSession();
-            },
-          },
-        ]
-      : []),
-    {
-      label: "Excluir conexão",
-      icon: <TrashIcon />,
-      tone: "danger" as const,
-      onSelect: () => {
-        setOpen(true);
-        setError(null);
-      },
-    },
-  ];
-
   return (
     <>
       <DropdownMenu
         label={`Mais ações para ${prettyPhone(connection.phone_number)}`}
-        items={menuItems}
+        items={[
+          {
+            label: "Excluir conexão",
+            icon: <TrashIcon />,
+            tone: "danger",
+            onSelect: () => {
+              setOpen(true);
+              setError(null);
+            },
+          },
+        ]}
       />
 
       <Dialog
@@ -106,7 +81,7 @@ export function ConnectionDeleteControl({
         icon={<TrashIcon />}
         iconTone="danger"
         title="Excluir conexão"
-        description="Remove apenas cadastros sem sessão ativa e sem conversas vinculadas. O histórico permanece protegido."
+        description="Esta operação remove somente um cadastro sem sessão ativa e sem conversas vinculadas. O histórico e as credenciais existentes permanecem protegidos."
         size="confirm"
         footer={
           <>
@@ -122,20 +97,28 @@ export function ConnectionDeleteControl({
               variant="danger-solid"
               loading={busy}
               onClick={() => void remove()}
-              disabled={busy}
+              disabled={busy || confirmation.trim() !== connection.phone_number}
             >
-              {busy ? "Excluindo…" : "Excluir conexão"}
+              {busy ? "Verificando…" : "Excluir conexão"}
             </Button>
           </>
         }
       >
         <p className="text-aux leading-5 text-ink-2">
-          Deseja remover o cadastro do número{" "}
-          <span className="whitespace-nowrap font-semibold tabular-nums text-ink">
-            {prettyPhone(connection.phone_number)}
+          Para confirmar o número exato, digite{" "}
+          <span className="whitespace-nowrap font-mono font-semibold text-ink">
+            {connection.phone_number}
           </span>
-          ?
+          :
         </p>
+        <TextInput
+          value={confirmation}
+          onChange={(event) => setConfirmation(event.target.value)}
+          placeholder={connection.phone_number}
+          autoComplete="off"
+          className="mt-3 font-mono tabular-nums"
+          aria-label="Confirme o telefone exato"
+        />
         {error && (
           <Alert tone="danger" className="mt-3">
             {error}

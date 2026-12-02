@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { getDemoDashboardData } from "@/lib/data/demo-data";
 import { prettyPhone } from "@/lib/design";
-import { DashboardShell } from "./dashboard-shell";
+import {
+  DashboardShell,
+  findConnectionForPhone,
+  shouldAutoForceResetPairing,
+} from "./dashboard-shell";
 import LoginPage from "@/app/login/page";
 
 vi.mock("next/navigation", () => ({
@@ -90,3 +94,74 @@ describe("LoginPage", () => {
     }
   });
 });
+
+describe("decisão automática de forceReset no pareamento", () => {
+  it("preserva sessões registradas desconectadas ou em erro (nunca envia forceReset automático)", () => {
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "disconnected",
+        service_connected: false,
+        service_registered: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "error",
+        service_connected: false,
+        service_registered: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("preserva sessões conectadas, estado desconhecido (serviço indisponível) e números novos", () => {
+    expect(shouldAutoForceResetPairing(undefined)).toBe(false);
+    expect(shouldAutoForceResetPairing(null)).toBe(false);
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "connected",
+        service_connected: true,
+        service_registered: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "disconnected",
+        service_connected: false,
+        service_registered: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("habilita forceReset automático apenas quando o serviço confirma ausência de registro", () => {
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "disconnected",
+        service_connected: false,
+        service_registered: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldAutoForceResetPairing({
+        connection_status: "pending",
+        service_connected: false,
+        service_registered: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("localiza conexão existente mesmo com zero de operadora, formatação local ou variação de 9º dígito", () => {
+    const connections = [
+      { id: "main", phone_number: "+5547996162721" },
+      { id: "second", phone_number: "+554792209877" },
+    ];
+
+    expect(findConnectionForPhone(connections, "(47) 99616-2721")?.id).toBe("main");
+    expect(findConnectionForPhone(connections, "047 99616-2721")?.id).toBe("main");
+    expect(findConnectionForPhone(connections, "47 9616-2721")?.id).toBe("main");
+    expect(findConnectionForPhone(connections, "47 99220-9877")?.id).toBe("second");
+    expect(findConnectionForPhone(connections, "11 98888-7777")).toBeUndefined();
+  });
+});
+

@@ -62,6 +62,66 @@ interface PageState {
 
 const PAGE_SIZE = 50;
 
+export function canonicalPhoneDigits(rawPhone: string): string {
+  const trimmed = rawPhone.trim();
+  let digits = trimmed.replace(/\D/g, "");
+  if (!trimmed.startsWith("+") && digits.startsWith("0") && (digits.length === 11 || digits.length === 12)) {
+    digits = digits.slice(1);
+  }
+  if (!trimmed.startsWith("+") && (digits.length === 10 || digits.length === 11)) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+function areBrazilianMobileVariants(a: string, b: string): boolean {
+  if (!a.startsWith("55") || !b.startsWith("55")) return false;
+  const [longer, shorter] = a.length >= b.length ? [a, b] : [b, a];
+  if (longer.length !== 13 || shorter.length !== 12) return false;
+  return (
+    longer.slice(0, 4) === shorter.slice(0, 4) &&
+    longer[4] === "9" &&
+    longer.slice(5) === shorter.slice(4)
+  );
+}
+
+export function findConnectionForPhone<T extends Pick<ConnectionOverview, "phone_number">>(
+  connections: readonly T[],
+  rawPhone: string,
+): T | undefined {
+  const target = canonicalPhoneDigits(rawPhone);
+  if (!target) return undefined;
+  return connections.find((item) => {
+    const candidate = canonicalPhoneDigits(item.phone_number);
+    return candidate === target || areBrazilianMobileVariants(candidate, target);
+  });
+}
+
+/**
+ * Decide se o pareamento automático deve enviar `forceReset: true`.
+ *
+ * Preserva SEMPRE:
+ * - conexões inexistentes ou não encontradas (`false`);
+ * - sessões já conectadas (`connection_status === "connected"` ou `service_connected === true`);
+ * - sessões registradas válidas (`service_registered === true`, mesmo desconectadas ou em erro);
+ * - estados desconhecidos (`service_registered === null`, ex.: serviço temporariamente indisponível).
+ *
+ * Só retorna `true` quando o serviço confirma explicitamente que a conexão
+ * ainda NÃO possui sessão registrada (`service_registered === false`).
+ */
+export function shouldAutoForceResetPairing(
+  connection:
+    | Pick<ConnectionOverview, "connection_status" | "service_connected" | "service_registered">
+    | null
+    | undefined,
+): boolean {
+  if (!connection) return false;
+  if (connection.connection_status === "connected" || connection.service_connected === true) {
+    return false;
+  }
+  return connection.service_registered === false;
+}
+
 export function DashboardShell({ data, initialConversationId }: DashboardShellProps) {
   const router = useRouter();
 
@@ -637,17 +697,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     setPairingCode(null);
     setPairingExpiresAt(null);
     try {
-      const typedDigits = phone.replace(/\D/g, "");
-      const normalizedDigits =
-        !phone.trim().startsWith("+") && (typedDigits.length === 10 || typedDigits.length === 11)
-          ? `55${typedDigits}`
-          : typedDigits;
-      const existing = connections.find(
-        (item) => item.phone_number.replace(/\D/g, "") === normalizedDigits,
-      );
-      const isAlreadyConnected =
-        existing?.connection_status === "connected" || existing?.service_connected === true;
-      const forceReset = overrideForceReset ?? !isAlreadyConnected;
+      const existing = findConnectionForPhone(connections, phone);
+      const forceReset = overrideForceReset ?? shouldAutoForceResetPairing(existing);
 
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
