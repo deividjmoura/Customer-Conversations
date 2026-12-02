@@ -13,6 +13,7 @@ import { StatusPill } from "@/components/ui/badge";
 import { List, ListItem } from "@/components/ui/list";
 import { PhoneIcon, PlugIcon, PlusIcon } from "@/components/ui/icons";
 import { ConnectionDeleteControl } from "./connection-delete-control";
+import { ConnectionResetControl } from "./connection-reset-control";
 
 interface ConnectionsPanelProps {
   open: boolean;
@@ -263,6 +264,8 @@ export function ConnectionsContent({
                   >
                     Novo código
                   </Button>
+
+                  <ConnectionResetControl connection={connection} onReset={onChanged} />
 
                   <ConnectionDeleteControl connection={connection} onDeleted={onChanged} />
                 </div>
