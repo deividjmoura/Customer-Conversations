@@ -8,7 +8,7 @@ import { formatFullDateTime, formatShortDate } from "@/lib/format";
 import { connectionTone } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
-import { Avatar } from "@/components/ui/avatar";
+import { CustomerAvatar } from "./customer-avatar";
 import { StatusPill } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/inputs";
@@ -247,9 +247,10 @@ export function CustomerInfoPanel({
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {/* 1. Identidade */}
         <div className="flex flex-col items-center px-5 pb-5 pt-6 text-center">
-          <Avatar
+          <CustomerAvatar
+            conversationId={conversation.id}
             name={conversation.customer_name}
-            src={conversation.customer_avatar}
+            fallbackSrc={conversation.customer_avatar}
             size="2xl"
             statusDot={conversation.connection_status === "connected" ? "online" : null}
           />
