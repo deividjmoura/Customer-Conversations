@@ -27,7 +27,7 @@ describe("DashboardShell", () => {
     expect(html).toContain("Demonstração");
 
     // Colunas do quadro (estados reais do modelo)
-    for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Resolvidas"]) {
+    for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
       expect(html).toContain(lane);
     }
 

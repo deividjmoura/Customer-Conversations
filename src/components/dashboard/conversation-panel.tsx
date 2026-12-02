@@ -355,6 +355,8 @@ export function ConversationPanel({
               label={infoOpen ? "Fechar informações do cliente" : "Informações do cliente"}
               onClick={onToggleInfo}
               variant={infoOpen ? "soft" : "ghost"}
+              aria-expanded={infoOpen}
+              aria-controls="customer-info-drawer"
             >
               <PanelRightIcon />
             </IconButton>

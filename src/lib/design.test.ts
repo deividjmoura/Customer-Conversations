@@ -40,9 +40,10 @@ function conversation(overrides: Partial<ConversationSummary> = {}): Conversatio
 }
 
 describe("laneForConversation", () => {
-  it("coloca resolvidas e encerradas em Resolvidas", () => {
+  it("coloca resolvidas e encerradas em Concluídas quando não há mensagens não lidas", () => {
     expect(laneForConversation(conversation({ status: "resolved" }))).toBe("resolved");
-    expect(laneForConversation(conversation({ status: "closed", unread_count: 3 }))).toBe("resolved");
+    expect(laneForConversation(conversation({ status: "closed" }))).toBe("resolved");
+    expect(laneForConversation(conversation({ status: "closed", unread_count: 3 }))).toBe("unread");
   });
 
   it("prioriza a fila de não lidas", () => {
