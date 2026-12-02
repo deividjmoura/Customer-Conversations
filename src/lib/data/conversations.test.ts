@@ -10,7 +10,7 @@ const { createClientMock, supabaseMock, getDataModeMock, getDemoMessagesMock } =
   return {
     createClientMock: vi.fn(),
     supabaseMock: supabase,
-    getDataModeMock: vi.fn(() => "supabase"),
+    getDataModeMock: vi.fn((): string => "supabase"),
     getDemoMessagesMock: vi.fn(),
   };
 });
