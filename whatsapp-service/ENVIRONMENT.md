@@ -54,3 +54,12 @@ $WHATSAPP_AUTH_DIR/connections/<uuid>/   <- sessão de cada conexão adicional
 - `error`: logout, divergência de identidade ou limite de tentativas. Verifique o telefone cadastrado; use reconectar ou redefinir sessão.
 
 Logout e divergência de identidade nunca são reconectados automaticamente e nunca apagam credenciais.
+
+
+## Mídia outbound
+
+- O serviço aceita arquivos de até 25 MiB por envio.
+- MIME, assinatura binária e extensão são validados no serviço; o frontend não é uma fronteira de segurança.
+- O bucket `whatsapp-media` permanece privado e a leitura continua passando pela rota autenticada que emite URL assinada.
+- O container Docker instala FFmpeg para converter gravações WebM do navegador em Ogg/Opus antes do envio como áudio/nota de voz.
+- As migrations `20261202210000_whatsapp_document_media.sql` e `20261202220000_whatsapp_outbound_media_idempotency.sql` precisam estar aplicadas no Supabase de destino antes de habilitar o envio de documentos.
