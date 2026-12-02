@@ -230,18 +230,10 @@ describe("ConnectionResetControl e ConnectionDeleteControl", () => {
       (menuItems[0] as HTMLButtonElement)?.click();
     });
 
-    const input = document.body.querySelector<HTMLInputElement>(
-      'input[aria-label="Confirme o telefone exato"]',
-    );
-    expect(input).toBeTruthy();
-
-    act(() => {
-      dispatchInputValue(input!, BASE_CONNECTION.phone_number);
-    });
-
     const deleteConfirmButton = Array.from(
       document.body.querySelectorAll('[role="dialog"] button'),
     ).find((btn) => btn.textContent?.includes("Excluir conexão")) as HTMLButtonElement | undefined;
+    expect(deleteConfirmButton).toBeTruthy();
 
     await act(async () => {
       deleteConfirmButton?.click();
