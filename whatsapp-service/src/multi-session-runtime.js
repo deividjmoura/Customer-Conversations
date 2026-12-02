@@ -805,6 +805,29 @@ export class WhatsAppSession {
   }
 
   async performPairing(phone, { forceReset = false } = {}) {
+    // Valida a identidade da conexão antes de qualquer limpeza de credenciais.
+    // Um telefone incorreto ou falha no lookup nunca pode apagar uma sessão existente.
+    let configuredPhone;
+    try {
+      configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
+    } catch (error) {
+      if (error instanceof PairingError) throw error;
+      logPairingStageFailure(this.logger, this.connectionId, "get_configured_phone", error);
+      throw new PairingError(
+        "identity_lookup_failed",
+        "Não foi possível confirmar o número cadastrado para esta conexão.",
+        503,
+      );
+    }
+
+    if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
+      throw new PairingError(
+        "phone_mismatch",
+        "O telefone informado não corresponde ao número cadastrado para esta conexão. Atualize o cadastro ou use a conexão correta.",
+        400,
+      );
+    }
+
     const currentlyConnected = Boolean(this.socket?.user);
     const diskState = !this.authState ? await this.inspect() : null;
     const alreadyRegistered = Boolean(
@@ -829,28 +852,6 @@ export class WhatsAppSession {
           409,
         );
       }
-    }
-
-    let configuredPhone;
-    try {
-      configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
-    } catch (error) {
-      if (error instanceof PairingError) throw error;
-      // Issue #27: preserva o motivo técnico (banco/ rede) em log sanitizado.
-      logPairingStageFailure(this.logger, this.connectionId, "get_configured_phone", error);
-      throw new PairingError(
-        "identity_lookup_failed",
-        "Não foi possível confirmar o número cadastrado para esta conexão.",
-        503,
-      );
-    }
-
-    if (!ownerIdentityMatchesPhone([`${phone}@s.whatsapp.net`], configuredPhone)) {
-      throw new PairingError(
-        "phone_mismatch",
-        "O telefone informado não corresponde ao número cadastrado para esta conexão. Atualize o cadastro ou use a conexão correta.",
-        400,
-      );
     }
 
     // Um pareamento explícito supersede estado e marcadores antigos de desconexão /
