@@ -6,10 +6,12 @@ begin;
 alter table public.customers
   add column if not exists name_source text not null default 'phone';
 
+-- Existing non-phone labels may have been entered manually in the CRM.
+-- Their origin cannot be reconstructed safely, so preserve them as manual.
 update public.customers
 set name_source = case
   when name = phone_number then 'phone'
-  else 'whatsapp'
+  else 'manual'
 end
 where name_source = 'phone';
 
