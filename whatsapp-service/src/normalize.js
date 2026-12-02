@@ -109,14 +109,18 @@ export function normalizeBaileysMessage(message) {
     customer_phone: `+${phoneDigits}`,
     customer_name: key.fromMe === true
       ? null
-      : typeof message.pushName === "string"
-        ? message.pushName.trim().slice(0, 120) || null
-        : null,
+      : (typeof message.pushName === "string" && message.pushName.trim()
+          ? message.pushName.trim()
+          : typeof message.verifiedBizName === "string"
+            ? message.verifiedBizName.trim()
+            : "").slice(0, 120) || null,
     sender_name: key.fromMe === true
       ? null
-      : typeof message.pushName === "string"
-        ? message.pushName.trim().slice(0, 120) || null
-        : null,
+      : (typeof message.pushName === "string" && message.pushName.trim()
+          ? message.pushName.trim()
+          : typeof message.verifiedBizName === "string"
+            ? message.verifiedBizName.trim()
+            : "").slice(0, 120) || null,
     sent_at: sentAt,
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
