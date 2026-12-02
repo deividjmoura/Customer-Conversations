@@ -33,6 +33,23 @@ export async function POST(
     return NextResponse.json({ error: "Ação não suportada para a conexão." }, { status: 404 });
   }
 
+  // Reset apaga credenciais: além do papel admin, confirme a propriedade do
+  // recurso sob RLS antes de enviar o UUID ao serviço privilegiado.
+  if (action === "reset") {
+    const { data: connection, error: connectionError } = await supabase
+      .from("whatsapp_connections")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (connectionError) {
+      console.error("WhatsApp connection ownership check failed.");
+      return NextResponse.json({ error: "Não foi possível verificar a conexão." }, { status: 500 });
+    }
+    if (!connection) {
+      return NextResponse.json({ error: "Conexão não encontrada nesta organização." }, { status: 404 });
+    }
+  }
+
   let body: Record<string, unknown> = {};
   if (action === "reset") {
     try {
