@@ -55,6 +55,8 @@ describe("ConnectionsContent", () => {
     expect(html).toContain("Desconectar");
     expect(html).toContain("Reconectar");
     expect(html).toContain("Novo código");
+    expect(html).toContain("Redefinir sessão");
+    expect(html).toContain("Desconecte para redefinir");
     expect(html).toContain('aria-haspopup="menu"');
   });
 
