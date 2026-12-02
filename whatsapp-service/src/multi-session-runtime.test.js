@@ -898,6 +898,17 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
     supabase.mediaRequests.get(`${SECOND_ID}:b1e2a3c4-d5f6-4789-8123-456789abcdef`).status,
     "sent",
   );
+
+  const duplicate = await runtime.sendMedia(SECOND_ID, "5547996162733", {
+    base64: pdf.toString("base64"),
+    mimeType: "application/pdf",
+    filename: "contrato.pdf",
+    caption: "Segue o contrato",
+    requestId: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+  });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.messageId, outcome.messageId);
+  assert.equal(sockets[1].sentMessages.length, 1, "reenvio com a mesma chave não deve duplicar a mensagem");
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
