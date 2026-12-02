@@ -149,3 +149,20 @@ test("não trata telefone, espaços ou contato sem nome como nome", () => {
   assert.equal(normalizeBaileysContactName(null), null);
   assert.equal(normalizeBaileysContactName({}), null);
 });
+
+
+test("sanitiza pushName e ignora nomes de mensagem que são apenas telefone", () => {
+  const numeric = normalizeBaileysMessage({
+    ...base,
+    pushName: "+55 (47) 99999-0000",
+  });
+  assert.equal(numeric.customer_name, null);
+  assert.equal(numeric.sender_name, null);
+
+  const human = normalizeBaileysMessage({
+    ...base,
+    pushName: "  Ana\n Costa  ",
+  });
+  assert.equal(human.customer_name, "Ana Costa");
+  assert.equal(human.sender_name, "Ana Costa");
+});
