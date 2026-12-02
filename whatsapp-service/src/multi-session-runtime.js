@@ -1189,14 +1189,22 @@ export class MultiSessionRuntime {
       throw new PairingError("invalid_phone_confirmation", "Confirme o telefone exato antes de excluir.", 400);
     }
     const session = this.getSession(connectionId);
-    if (session.stopping || session.connecting || session.connectPromise || session.authResetInProgress || session.socket || session.pairingInFlight.size > 0) {
+    if (session.stopping || session.connecting || session.connectPromise || session.authResetInProgress || session.socket || session.authState || session.registered || session.pairingInFlight.size > 0) {
       throw new PairingError("connection_session_busy", "A conexão está em uso ou iniciando. A exclusão foi bloqueada.", 409);
     }
     // Fecha a janela para um novo pareamento enquanto o estado é verificado e a RPC executa.
     session.stopping = true;
     try {
-      const inspection = await session.inspect();
-      if (inspection.hasCredentials || inspection.registered !== false || session.registered || session.socket || session.pairingInFlight.size > 0) {
+      let hasCredentials = false;
+      try {
+        await session.fsOps.stat(session.authFile("creds.json"));
+        hasCredentials = true;
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          throw new PairingError("session_state_unavailable", "Não foi possível verificar com segurança as credenciais desta conexão.", 503);
+        }
+      }
+      if (hasCredentials || session.registered || session.socket || session.authState || session.pairingInFlight.size > 0) {
         throw new PairingError("connection_session_present", "Há credenciais ou estado de sessão associado a este número. A exclusão foi bloqueada.", 409);
       }
       if (!this.supabase?.deleteUnpairedConnection) {
@@ -1207,6 +1215,16 @@ export class MultiSessionRuntime {
       return result;
     } catch (error) {
       session.stopping = false;
+      const messages = {
+        connection_has_conversations: "Este número já possui conversas. O cadastro não pode ser excluído para preservar o histórico.",
+        connection_active: "Esta conexão está ativa e não pode ser excluída.",
+        phone_confirmation_mismatch: "O telefone digitado não corresponde ao cadastro.",
+        connection_not_found: "Conexão não encontrada.",
+      };
+      if (messages[error?.code]) {
+        const status = error.code === "phone_confirmation_mismatch" ? 400 : error.code === "connection_not_found" ? 404 : 409;
+        throw new PairingError(error.code, messages[error.code], status);
+      }
       throw error;
     }
   }
