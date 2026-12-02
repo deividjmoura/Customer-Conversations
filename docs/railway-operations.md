@@ -16,7 +16,7 @@
 | `whatsapp-baileys` | Online | Uma réplica ativa; volume persistente montado; sem falhas recentes. |
 | `conversations` | Online | Serviço de referência preservado, sem alteração nesta revisão. |
 
-## Como confirmar o estado atual (requer acesso)
+## Checklist de observabilidade contínua
 
 Para cada serviço, registrar capturas/valores de:
 
