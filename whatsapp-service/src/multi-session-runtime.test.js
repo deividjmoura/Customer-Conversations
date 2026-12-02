@@ -95,6 +95,9 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
       });
       return true;
     },
+    async releaseOutboundMediaRequest(connectionId, requestId) {
+      return mediaRequests.delete(`${connectionId}:${requestId}`);
+    },
     async listConnections() {
       return connections;
     },
