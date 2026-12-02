@@ -147,8 +147,8 @@ function DockEntry({
     const rowClasses = cn(
       "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors duration-150",
       active
-        ? "bg-accent text-white shadow-card"
-        : "text-sidebar-ink/90 hover:bg-white/[0.05] hover:text-white",
+        ? "bg-[var(--rail-active-bg)] text-[var(--rail-on-active)] shadow-card"
+        : "text-sidebar-ink/90 hover:bg-[var(--rail-drawer-hover-bg)] hover:text-[var(--rail-drawer-ink-strong)]",
     );
     const inner = (
       <>
@@ -157,7 +157,7 @@ function DockEntry({
         </span>
         <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
         {badge && (
-          <span className="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          <span className="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rail-on-active)]">
             {badge}
           </span>
         )}
@@ -299,12 +299,12 @@ export function AppSidebar({
           rail ? "justify-center px-0" : "px-3",
         )}
       >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-card">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--rail-logo-bg)] text-[var(--rail-logo-fg)] shadow-card">
           <MessageSquareIcon className="h-4.5 w-4.5" />
         </span>
         {!rail && (
           <div className="min-w-0">
-            <p className="truncate text-[13px] font-semibold tracking-tight text-white">Customer</p>
+            <p className="truncate text-[13px] font-semibold tracking-tight text-[var(--rail-drawer-ink-strong)]">Customer</p>
             <p className="truncate text-[11px] text-sidebar-muted">Conversations</p>
           </div>
         )}
@@ -347,7 +347,7 @@ export function AppSidebar({
           <span
             className={cn(
               "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-              rail ? "bg-ink/5 text-ink-muted" : "bg-white/10 text-white",
+              rail ? "bg-[var(--rail-avatar-bg)] text-[var(--rail-avatar-fg)]" : "bg-[var(--rail-drawer-avatar-bg)] text-[var(--rail-drawer-ink-strong)]",
             )}
             title={
               rail
@@ -363,7 +363,7 @@ export function AppSidebar({
           </span>
           {!rail && (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[12px] font-medium text-white">
+              <p className="truncate text-[12px] font-medium text-[var(--rail-drawer-ink-strong)]">
                 {userEmail?.split("@")[0] ?? "Conta"}
               </p>
               <p className="truncate text-[10.5px] text-sidebar-muted">
@@ -380,7 +380,7 @@ export function AppSidebar({
                 "flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring",
                 rail
                   ? "text-ink-subtle hover:bg-ink/5 hover:text-ink"
-                  : "text-sidebar-muted hover:bg-white/10 hover:text-white",
+                  : "text-sidebar-muted hover:bg-[var(--rail-drawer-avatar-bg)] hover:text-[var(--rail-drawer-ink-strong)]",
               )}
             >
               <LogoutIcon className="h-4 w-4" />
