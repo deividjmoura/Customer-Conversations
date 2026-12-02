@@ -22,7 +22,7 @@ interface MessageComposerProps {
    * resposta rápida NUNCA envia: apenas preenche o campo.
    */
   onSendMessage?: (text: string) => Promise<void>;
-  onSendMedia?: (file: File, caption: string, ptt: boolean, requestId: string, onProgress: (progress: number) => void) => Promise<void>;
+  onSendMedia?: (file: File, caption: string, ptt: boolean, requestId: string, onProgress: (progress: number) => void) => Promise<string | null>;
   centered?: boolean;
 }
 
@@ -141,12 +141,22 @@ export function MessageComposer({
     setSendError(null);
     setUploadProgress(0);
     try {
-      await onSendMedia(selectedFile, text.trim(), selectedFile.type.startsWith("audio/") && selectedFile.name.startsWith("gravacao-"), mediaRequestId ?? crypto.randomUUID(), setUploadProgress);
-      setSelectedFile(null);
-      setMediaRequestId(null);
-      setText("");
-      setTrigger(null);
-      setUploadProgress(0);
+      const warning = await onSendMedia(
+        selectedFile,
+        text.trim(),
+        selectedFile.type.startsWith("audio/") && selectedFile.name.startsWith("gravacao-"),
+        mediaRequestId ?? crypto.randomUUID(),
+        setUploadProgress,
+      );
+      if (warning) {
+        setSendError(warning);
+      } else {
+        setSelectedFile(null);
+        setMediaRequestId(null);
+        setText("");
+        setTrigger(null);
+        setUploadProgress(0);
+      }
     } catch (error) {
       setSendError(error instanceof Error ? error.message : "Não foi possível enviar o arquivo.");
     } finally {
@@ -222,7 +232,7 @@ export function MessageComposer({
       if (event.key === "Escape") setTrigger(null);
       if (event.key === "Enter" && !event.shiftKey && canSend) {
         event.preventDefault();
-        void handleSend();
+        void (selectedFile ? handleSendMedia() : handleSend());
       }
       return;
     }
