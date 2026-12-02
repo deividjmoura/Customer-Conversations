@@ -912,6 +912,29 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.messageId, outcome.messageId);
   assert.equal(sockets[1].sentMessages.length, 1, "reenvio com a mesma chave não deve duplicar a mensagem");
+
+  const rejectedRequestId = "c2e3b4d5-e6f7-4890-9234-56789abcdef0";
+  const originalSendMessage = sockets[1].sendMessage.bind(sockets[1]);
+  sockets[1].sendMessage = async () => { throw new Error("definite_rejection"); };
+  await assert.rejects(
+    () => runtime.sendMedia(SECOND_ID, "5547996162733", {
+      base64: pdf.toString("base64"),
+      mimeType: "application/pdf",
+      filename: "contrato.pdf",
+      requestId: rejectedRequestId,
+    }),
+    (error) => error.code === "send_media_failed",
+  );
+  assert.equal(supabase.mediaRequests.has(`${SECOND_ID}:${rejectedRequestId}`), false);
+  sockets[1].sendMessage = originalSendMessage;
+  const retried = await runtime.sendMedia(SECOND_ID, "5547996162733", {
+    base64: pdf.toString("base64"),
+    mimeType: "application/pdf",
+    filename: "contrato.pdf",
+    requestId: rejectedRequestId,
+  });
+  assert.equal(retried.mediaStored, true);
+  assert.equal(sockets[1].sentMessages.length, 2, "rejeição definitiva permite nova tentativa com a mesma chave");
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
