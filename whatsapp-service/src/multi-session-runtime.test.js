@@ -45,9 +45,19 @@ function createFakeSocket() {
     async sendMessage(jid, payload) {
       socket.sentMessages = socket.sentMessages ?? [];
       socket.sentMessages.push({ jid, payload });
+      let message;
+      if (payload.text) {
+        message = { conversation: payload.text };
+      } else if (payload.image) {
+        message = { imageMessage: { mimetype: payload.mimetype, fileLength: payload.image.length, caption: payload.caption } };
+      } else if (payload.document) {
+        message = { documentMessage: { mimetype: payload.mimetype, fileLength: payload.document.length, fileName: payload.fileName, caption: payload.caption } };
+      } else if (payload.audio) {
+        message = { audioMessage: { mimetype: payload.mimetype, fileLength: payload.audio.length, ptt: payload.ptt } };
+      }
       const sent = {
         key: { id: `outbound-${socket.sentMessages.length}`, fromMe: true, remoteJid: jid },
-        message: { conversation: payload.text },
+        message,
         messageTimestamp: Math.floor(Date.now() / 1000),
       };
       return sent;
@@ -824,6 +834,50 @@ test("pareia a segunda conta, conecta, envia texto e persiste outbound pela sess
   assert.equal(ingestCall.event.content, "Mensagem de teste");
   assert.equal(ingestCall.event.source, "live", "coluna de origem aceita apenas live/history");
   assert.equal(runtime.metrics.outboundSent, 1);
+});
+
+test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia privada", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE, [SECOND_ID]: SECOND_PHONE },
+    connections: [
+      { connection_id: LEGACY_ID, auto_connect: true },
+      { connection_id: SECOND_ID, auto_connect: true },
+    ],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  await waitFor(() => sockets.length === 1);
+  sockets[0].user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await sockets[0].emit("connection.update", { connection: "open" });
+
+  const pairingPromise = runtime.requestPairing(SECOND_ID, SECOND_PHONE);
+  await waitFor(() => sockets.length === 2);
+  await sockets[1].emit("connection.update", { connection: "connecting" });
+  await pairingPromise;
+  sockets[1].user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  await sockets[1].emit("connection.update", { connection: "open" });
+
+  const pdf = Buffer.from("%PDF-1.7\\nconteudo");
+  const outcome = await runtime.sendMedia(SECOND_ID, "5547996162733", {
+    base64: pdf.toString("base64"),
+    mimeType: "application/pdf",
+    filename: "contrato.pdf",
+    caption: "Segue o contrato",
+  });
+
+  assert.equal(outcome.messageId, "outbound-1");
+  assert.equal(outcome.mediaStored, true);
+  assert.equal(sockets[1].sentMessages[0].payload.document.length, pdf.length);
+  assert.equal(sockets[1].sentMessages[0].payload.fileName, "contrato.pdf");
+  assert.equal(sockets[0].sentMessages, undefined, "a sessão principal não pode receber a mídia");
+
+  const ingested = supabase.calls.find((call) => call.op === "ingest" && call.connectionId === SECOND_ID && call.event.message_type === "document");
+  assert.ok(ingested, "o documento enviado deve ser persistido na conversa");
+  assert.equal(ingested.event.content, "Segue o contrato");
+  assert.equal(supabase.mediaUploads.length, 1);
+  assert.equal(supabase.mediaUploads[0].externalMessageId, "outbound-1");
+  assert.equal(supabase.mediaUploads[0].metadata.mimeType, "application/pdf");
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
