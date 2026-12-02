@@ -101,7 +101,6 @@ test("classifica GIF enviado como documento pelo MIME e preserva a animação", 
     message: {
       documentMessage: {
         mimetype: "image/gif",
-        mimetype: "application/octet-stream",
         fileName: "animacao.gif",
         fileLength: 4096,
         caption: "GIF",
@@ -115,11 +114,12 @@ test("classifica GIF enviado como documento pelo MIME e preserva a animação", 
   assert.equal(event.content, "GIF");
 });
 
-test("reconhece GIF enviado como documento quando o MIME não vem informado", () => {
+test("reconhece GIF enviado como documento quando o MIME é genérico", () => {
   const event = normalizeBaileysMessage({
     ...base,
     message: {
       documentMessage: {
+        mimetype: "application/octet-stream",
         fileName: "animacao.gif",
         fileLength: 4096,
       },
