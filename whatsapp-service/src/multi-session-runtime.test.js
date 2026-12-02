@@ -78,6 +78,7 @@ test("restores isolated sessions, pairs a second account and protects registered
     );
     assert.equal(sockets.length, 2);
 
+    await new Promise(resolve => setTimeout(resolve, 30));
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     const healthBody = await health.json();
     assert.equal(healthBody.connectionCount, 2);
