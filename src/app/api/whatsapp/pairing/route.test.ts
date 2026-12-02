@@ -51,7 +51,7 @@ describe("POST /api/whatsapp/pairing", () => {
     });
     const response = await POST(request);
     const payload = await response.json();
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(503);
     expect(payload.error).toContain("mesmo número");
     expect(supabaseMock.rpc).toHaveBeenCalledWith("register_whatsapp_connection", expect.objectContaining({
       p_phone_number: "+554796162721",
