@@ -402,6 +402,25 @@ export function createMultiSessionRuntime({
       if (!messageId) {
         return { status: 502, body: { error: "O WhatsApp não confirmou o identificador da mensagem enviada." } };
       }
+      const normalized = normalizeBaileysMessage(result);
+      if (!normalized) {
+        return {
+          status: 502,
+          body: { error: "A mensagem pode ter sido enviada, mas não foi possível confirmar sua persistência. Confira a conversa antes de tentar novamente." },
+        };
+      }
+      try {
+        // Persist synchronously before reporting success. The messages.upsert
+        // listener may also ingest this event; the database unique key makes
+        // that duplicate delivery harmless.
+        await supabase.ingest(normalized, session.id);
+      } catch {
+        console.warn("Outbound WhatsApp message persistence failed.", { connectionId });
+        return {
+          status: 502,
+          body: { error: "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente." },
+        };
+      }
       return { status: 200, body: { accepted: true, messageId } };
     } catch {
       console.warn("WhatsApp outbound message request failed or timed out.", { connectionId });
