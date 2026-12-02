@@ -35,7 +35,7 @@ const sellerB = (await c.query("insert into sellers (organization_id, name, phon
 const connA = (await c.query("insert into whatsapp_connections (organization_id, seller_id, phone_number, account_type, connection_status, auto_connect) values ($1,$2,'+554790000001','business','connected',true) returning id", [orgA, sellerA])).rows[0].id;
 const connB = (await c.query("insert into whatsapp_connections (organization_id, seller_id, phone_number, account_type, connection_status, auto_connect) values ($1,$2,'+554790000003','business','connected',true) returning id", [orgB, sellerB])).rows[0].id;
 
-const custA = (await c.query("insert into customers (organization_id, name, phone_number) values ($1,'Customer A','+554791111111') returning id", [orgA])).rows[0].id;
+const custA = (await c.query("insert into customers (organization_id, name, phone_number) values ($1,'+554791111111','+554791111111') returning id", [orgA])).rows[0].id;
 const custB = (await c.query("insert into customers (organization_id, name, phone_number) values ($1,'Customer B','+554792222222') returning id", [orgB])).rows[0].id;
 
 const convA = (await c.query("insert into conversations (organization_id, customer_id, seller_id, whatsapp_connection_id, status) values ($1,$2,$3,$4,'open') returning id", [orgA, custA, sellerA, connA])).rows[0].id;
