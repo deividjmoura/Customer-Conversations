@@ -33,6 +33,18 @@ test("descarta mensagens enviadas pela própria conta", () => {
   assert.equal(event, null);
 });
 
+test("usa remoteJidAlt para resolver histórico endereçado por LID", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    key: {
+      ...base.key,
+      remoteJid: "opaque123@lid",
+      remoteJidAlt: "5511888888888@s.whatsapp.net",
+    },
+  });
+  assert.equal(event.customer_phone, "+5511888888888");
+});
+
 test("ignora grupos, status, broadcast e identificadores LID", () => {
   for (const remoteJid of [
     "123@g.us",
