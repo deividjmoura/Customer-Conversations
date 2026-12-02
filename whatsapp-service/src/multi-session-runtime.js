@@ -1533,7 +1533,12 @@ export class MultiSessionRuntime {
           // Foto privada/ausente ou falha de rede não impede atualizar o nome.
         }
       }
-      if (socket !== session.socket) return;
+      if (socket !== session.socket) {
+        // A sessão foi substituída durante o lookup. Não mantenha cache longo
+        // para uma resposta pertencente ao socket antigo.
+        this.customerProfileCache.delete(cacheKey);
+        return;
+      }
       const synced = await this.supabase.syncCustomerProfile(session.connectionId, {
         phone: event.customer_phone,
         name: event.customer_name,
