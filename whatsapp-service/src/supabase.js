@@ -18,6 +18,16 @@ function mediaExtension(mimeType) {
     "audio/webm": "webm",
     "video/mp4": "mp4",
     "video/3gpp": "3gp",
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "text/csv": "csv",
+    "application/rtf": "rtf",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
   };
   return known[String(mimeType || "").toLowerCase()] ?? null;
 }
@@ -171,7 +181,7 @@ export function createSupabaseRpc(config) {
       }
       const mimeType = String(metadata?.mimeType || "").split(";")[0].trim().toLowerCase();
       const extension = mediaExtension(mimeType);
-      if (!extension || !["image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))) {
+      if (!extension) {
         throw new Error("unsupported_media_type");
       }
       const objectId = Buffer.from(String(externalMessageId)).toString("base64url").slice(0, 96);
