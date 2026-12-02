@@ -31,6 +31,7 @@ import {
   PhoneIcon,
   RefreshIcon,
   VideoIcon,
+  XIcon,
 } from "@/components/ui/icons";
 import { MessageComposer } from "./message-composer";
 import { TagChips } from "./tag-chips";
@@ -48,6 +49,7 @@ interface ConversationPanelProps {
   mode: "supabase" | "demo";
   infoOpen: boolean;
   onBack: () => void;
+  onClose: () => void;
   onMinimize: () => void;
   onToggleInfo: () => void;
   onLoadOlder: () => void;
@@ -242,6 +244,7 @@ export function ConversationPanel({
   mode,
   infoOpen,
   onBack,
+  onClose,
   onMinimize,
   onToggleInfo,
   onLoadOlder,
@@ -350,6 +353,9 @@ export function ConversationPanel({
           <div className="flex shrink-0 items-center gap-0.5">
             <IconButton label="Minimizar conversa" onClick={onMinimize} variant="ghost">
               <ChevronDownIcon />
+            </IconButton>
+            <IconButton label="Fechar conversa" onClick={onClose} variant="ghost">
+              <XIcon />
             </IconButton>
             <IconButton
               label={infoOpen ? "Fechar informações do cliente" : "Informações do cliente"}
