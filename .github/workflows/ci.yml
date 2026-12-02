@@ -51,7 +51,7 @@ jobs:
         run: npm test
 
   rls-audit:
-    name: PostgreSQL multi-tenant / migration audit
+    name: PostgreSQL 16 multi-tenant / migration audit
     runs-on: ubuntu-latest
     services:
       postgres:
