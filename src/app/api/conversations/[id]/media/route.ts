@@ -63,6 +63,10 @@ export async function POST(
   const captionValue = form.get("caption");
   const caption = typeof captionValue === "string" ? captionValue.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
   const ptt = form.get("ptt") === "true";
+  const requestId = form.get("requestId");
+  if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+    return NextResponse.json({ error: "Identificador de envio inválido." }, { status: 400 });
+  }
 
   const { data: sendScope, error: sendScopeError } = await supabase.rpc(
     "send_outbound_message",
@@ -96,6 +100,7 @@ export async function POST(
     filename,
     caption,
     ptt,
+    requestId,
   };
 
   void (async () => {
