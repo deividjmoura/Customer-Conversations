@@ -11,6 +11,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { validateOutboundMedia, MAX_OUTBOUND_MEDIA_BYTES } from "./media-validation.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
@@ -1086,6 +1087,102 @@ export class WhatsAppSession {
     return { messageId, conversationPhone: event.customer_phone };
   }
 
+  async sendMedia(phone, media) {
+    if (this.stopping || this.disabled || !this.socket?.user) {
+      throw new PairingError(
+        this.stopping ? "service_stopping" : "session_not_connected",
+        this.stopping
+          ? "O serviço está reiniciando. Tente novamente em alguns segundos."
+          : "A conta WhatsApp selecionada não está conectada e verificada.",
+        this.stopping ? 503 : 409,
+      );
+    }
+
+    const jid = `${phone}@s.whatsapp.net`;
+    let content;
+    if (media.kind === "image") {
+      content = { image: media.buffer, mimetype: media.mimeType, caption: media.caption || undefined };
+    } else if (media.kind === "document") {
+      content = {
+        document: media.buffer,
+        mimetype: media.mimeType,
+        fileName: media.filename,
+        caption: media.caption || undefined,
+      };
+    } else if (media.kind === "audio") {
+      content = { audio: media.buffer, mimetype: media.mimeType, ptt: media.ptt === true };
+    } else {
+      throw new PairingError("unsupported_media_type", "Este tipo de arquivo não é suportado.", 415);
+    }
+
+    let result;
+    try {
+      result = await promiseWithTimeout(this.socket.sendMessage(jid, content), 60_000);
+    } catch {
+      this.logger.warn("WhatsApp outbound media request failed or timed out.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "send_media_failed",
+        "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
+    const event = normalizeBaileysMessage(result);
+    if (!messageId || !event) {
+      throw new PairingError(
+        "send_media_persist_unverified",
+        "A mídia pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    try {
+      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
+      this.runtime.metrics.outboundSent += 1;
+    } catch {
+      this.runtime.metrics.outboundPersistFailures += 1;
+      this.logger.warn("Outbound WhatsApp media persistence failed.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "send_media_persist_failed",
+        "A mídia pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    let mediaStored = false;
+    try {
+      await this.supabase.uploadMedia(
+        this.connectionId,
+        messageId,
+        media.buffer,
+        { mimeType: media.mimeType, filename: media.filename },
+      );
+      mediaStored = true;
+    } catch {
+      try {
+        await this.supabase.setMediaStatus(
+          this.connectionId,
+          messageId,
+          "failed",
+          { mimeType: media.mimeType, filename: media.filename, sizeBytes: media.buffer.length },
+        );
+      } catch {}
+      this.logger.warn("Outbound WhatsApp media archive failed after delivery.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+    }
+
+    return { messageId, conversationPhone: event.customer_phone, mediaStored };
+  }
+
   status() {
     return {
       connectionId: this.connectionId,
@@ -1240,6 +1337,43 @@ export class MultiSessionRuntime {
     const session = this.getSession(connectionId);
     const outcome = await session.sendText(normalizedPhone, message);
     return { connectionId: session.connectionId, ...outcome };
+  }
+
+  async sendMedia(connectionId, phone, input) {
+    const normalizedPhone = String(phone ?? "").replace(/\\D/g, "");
+    if (!isConnectionId(connectionId) || !/^[1-9]\\d{9,14}$/.test(normalizedPhone)) {
+      throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
+    }
+    let buffer;
+    try {
+      buffer = Buffer.from(String(input?.base64 ?? ""), "base64");
+      if (buffer.toString("base64").replace(/=+$/, "") !== String(input?.base64 ?? "").replace(/=+$/, "")) {
+        throw new Error("invalid_base64");
+      }
+      const metadata = validateOutboundMedia({
+        buffer,
+        mimeType: input?.mimeType,
+        filename: input?.filename,
+      });
+      const caption = typeof input?.caption === "string" ? input.caption.replace(/\\u0000/g, "").trim().slice(0, 1024) : "";
+      return await this.getSession(connectionId).sendMedia(normalizedPhone, {
+        ...metadata,
+        buffer,
+        caption,
+        ptt: input?.ptt === true,
+      });
+    } catch (error) {
+      if (error instanceof PairingError) throw error;
+      const code = typeof error?.message === "string" ? error.message : "";
+      const known = new Set(["invalid_media_size", "unsupported_media_type", "media_mime_mismatch", "media_extension_mismatch"]);
+      const message = known.has(code) ? code : "invalid_media";
+      const status = message === "unsupported_media_type" ? 415 : message === "invalid_media_size" ? 413 : 400;
+      throw new PairingError(message, message === "unsupported_media_type"
+        ? "Formato de arquivo não suportado."
+        : message === "invalid_media_size"
+          ? "O arquivo deve ter até 25 MB."
+          : "O arquivo não corresponde ao tipo declarado ou está inválido.", status);
+    }
   }
 
   getSession(connectionId) {
