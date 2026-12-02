@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { MultiSessionRuntime } from "./multi-session-runtime.js";
+import { MultiSessionRuntime, baileysCompatibleLogger } from "./multi-session-runtime.js";
 import { SESSION_MARKERS } from "./multi-session-helpers.js";
 
 const LEGACY_ID = "11111111-1111-4111-8111-111111111111";
@@ -149,6 +149,14 @@ test("usa cache em memória para chaves Signal sem remover o store persistente",
   assert.equal(typeof auth?.keys?.get, "function");
   assert.equal(typeof auth?.keys?.set, "function");
 
+  // O logger entregue ao Baileys precisa da superfície completa: o Baileys
+  // chama `logger?.trace` no cache de Signal keys e `logger.trace`/`logger.child`
+  // sem optional chaining em outros pontos (regressão do TypeError visto no CI).
+  const baileysLogger = socketOptions[0]?.logger;
+  for (const method of ["trace", "debug", "info", "warn", "error", "fatal", "child"]) {
+    assert.equal(typeof baileysLogger?.[method], "function", `logger.${method} ausente`);
+  }
+
   const key = new Uint8Array([1, 2, 3, 4]);
   await auth.keys.set({ session: { "cache-test": key } });
   const loaded = await auth.keys.get("session", ["cache-test"]);
@@ -161,6 +169,59 @@ test("usa cache em memória para chaves Signal sem remover o store persistente",
     true,
   );
   assert.equal(runtime.sessions.has(LEGACY_ID), false);
+});
+
+test("baileysCompatibleLogger completa métodos ausentes preservando os existentes", () => {
+  const calls = [];
+  const minimal = {
+    info(message) {
+      calls.push(message);
+    },
+    child() {
+      return minimal;
+    },
+  };
+
+  const logger = baileysCompatibleLogger(minimal);
+
+  for (const method of ["trace", "debug", "info", "warn", "error", "fatal", "child"]) {
+    assert.equal(typeof logger[method], "function", `logger.${method} ausente`);
+  }
+
+  // Métodos existentes continuam delegando ao logger original.
+  logger.info("registrado-no-original");
+  assert.deepEqual(calls, ["registrado-no-original"]);
+
+  // Métodos ausentes viram no-ops (antes: TypeError `logger?.trace is not a function`).
+  logger.trace("sem-destino");
+  logger.debug("sem-destino");
+  logger.fatal("sem-destino");
+
+  // O resultado de child() também precisa da superfície completa.
+  const child = logger.child({ class: "ns" });
+  for (const method of ["trace", "debug", "info", "warn", "error", "fatal", "child"]) {
+    assert.equal(typeof child[method], "function", `child().${method} ausente`);
+  }
+});
+
+test("baileysCompatibleLogger repassa logger completo sem alterações", () => {
+  const pinoLike = {
+    trace() {},
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+    fatal() {},
+    child() {
+      return pinoLike;
+    },
+  };
+  assert.equal(baileysCompatibleLogger(pinoLike), pinoLike);
+});
+
+test("baileysCompatibleLogger repassa logger ausente sem alterações", () => {
+  assert.equal(baileysCompatibleLogger(null), null);
+  assert.equal(baileysCompatibleLogger(undefined), undefined);
 });
 
 test("não restaura sessão secundária sem credenciais válidas", async () => {

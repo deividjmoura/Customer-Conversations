@@ -55,6 +55,35 @@ function naiveLogger() {
 }
 
 /**
+ * O Baileys chama métodos do logger sem optional chaining (ex.: `logger.trace`
+ * em addTransactionCapability, `logger.child` no noise handler) e outros com
+ * (`logger?.trace` no cache de Signal keys). O logger padrão do serviço é pino
+ * e implementa toda a superfície, mas loggers injetados podem ser mais enxutos.
+ * Completa os métodos ausentes com no-ops, preservando os originais por
+ * delegação. Não altera o comportamento do cache nem a persistência das chaves.
+ */
+const BAILEYS_LOGGER_METHODS = ["trace", "debug", "info", "warn", "error", "fatal"];
+
+export function baileysCompatibleLogger(logger) {
+  if (!logger) return logger;
+  const complete =
+    BAILEYS_LOGGER_METHODS.every((method) => typeof logger[method] === "function") &&
+    typeof logger.child === "function";
+  if (complete) return logger;
+  const shim = {};
+  for (const method of BAILEYS_LOGGER_METHODS) {
+    shim[method] =
+      typeof logger[method] === "function" ? logger[method].bind(logger) : () => {};
+  }
+  // O resultado de child() também precisa da superfície completa.
+  shim.child =
+    typeof logger.child === "function"
+      ? (...args) => baileysCompatibleLogger(logger.child(...args))
+      : () => baileysCompatibleLogger(shim);
+  return shim;
+}
+
+/**
  * Uma conexão WhatsApp: socket, credenciais, contadores e fila de reconexão.
  * Cada instância é totalmente isolada: diretório de autenticação, socket,
  * timers, código de pareamento e tentativas de reconexão. Uma falha em uma
@@ -76,7 +105,7 @@ export class WhatsAppSession {
     this.authDir = authDir;
     this.legacy = legacy;
     this.runtime = runtime;
-    this.logger = logger;
+    this.logger = baileysCompatibleLogger(logger);
     this.supabase = supabase;
     this.fsOps = fsOps;
     this.makeSocket = makeSocket;
