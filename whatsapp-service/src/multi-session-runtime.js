@@ -1317,6 +1317,7 @@ export class MultiSessionRuntime {
     this.sessions = new Map();
     this.stopping = false;
     this.versionPromise = null;
+    this.mediaCleanupTimer = null;
     this.metrics = {
       reconnects: 0,
       ingestionSucceeded: 0,
@@ -1543,6 +1544,32 @@ export class MultiSessionRuntime {
     return { targets, byId };
   }
 
+  async cleanupOrphanedMedia() {
+    if (
+      typeof this.supabase?.listOrphanedMedia !== "function" ||
+      typeof this.supabase?.deleteMediaObject !== "function"
+    ) return 0;
+
+    try {
+      const orphans = await this.supabase.listOrphanedMedia(100);
+      if (!Array.isArray(orphans) || orphans.length === 0) return 0;
+      let deleted = 0;
+      for (const item of orphans) {
+        if (typeof item?.storage_path !== "string") continue;
+        try {
+          if (await this.supabase.deleteMediaObject(item.storage_path)) deleted += 1;
+        } catch {
+          this.logger.warn("Orphaned WhatsApp media cleanup failed for one object.");
+        }
+      }
+      if (deleted > 0) this.logger.info("Orphaned WhatsApp media objects cleaned.", { deleted });
+      return deleted;
+    } catch {
+      this.logger.warn("Orphaned WhatsApp media cleanup query failed.");
+      return 0;
+    }
+  }
+
   async init() {
     const { targets } = await this.restoreTargets();
     for (const [connectionId, row] of targets) {
@@ -1571,6 +1598,11 @@ export class MultiSessionRuntime {
         await session.setStatus("error");
         session.scheduleReconnect();
       });
+    }
+    if (!this.mediaCleanupTimer && typeof this.supabase?.listOrphanedMedia === "function") {
+      void this.cleanupOrphanedMedia();
+      this.mediaCleanupTimer = setInterval(() => void this.cleanupOrphanedMedia(), 6 * 60 * 60 * 1000);
+      this.mediaCleanupTimer.unref?.();
     }
     return this.listStatus();
   }
@@ -1957,6 +1989,8 @@ export class MultiSessionRuntime {
 
   async shutdown() {
     this.stopping = true;
+    if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
+    this.mediaCleanupTimer = null;
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
   }
 
