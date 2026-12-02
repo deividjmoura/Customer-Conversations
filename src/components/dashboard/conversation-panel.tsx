@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
 import {
@@ -350,25 +350,73 @@ export function ConversationPanel({
   onSendMessage,
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const firstMessageId = messages.length > 0 ? messages[0].id : null;
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  const initializedConversationRef = useRef<string | null>(null);
+  const firstMessageIdRef = useRef<string | null>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const olderLoadScrollHeightRef = useRef<number | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [hasNew, setHasNew] = useState(false);
 
-  useEffect(() => {
-    setAtBottom(true);
-    setHasNew(false);
-  }, [conversation.id]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
-    if (atBottom || lastMessageId === null) {
+
+    // Captura a altura antes da resposta de paginação alterar o DOM.
+    if (loadingOlder) {
+      if (olderLoadScrollHeightRef.current === null) {
+        olderLoadScrollHeightRef.current = element.scrollHeight;
+      }
+      return;
+    }
+
+    if (loading) return;
+
+    // Na primeira renderização com o histórico pronto (ou ao trocar de chat),
+    // posiciona no fim antes da pintura, sem animar o histórico desde o topo.
+    if (initializedConversationRef.current !== conversation.id) {
+      initializedConversationRef.current = conversation.id;
+      firstMessageIdRef.current = firstMessageId;
+      lastMessageIdRef.current = lastMessageId;
+      olderLoadScrollHeightRef.current = null;
+      element.scrollTop = element.scrollHeight;
+      setAtBottom(true);
+      setHasNew(false);
+      return;
+    }
+
+    // Ao anexar mensagens antigas no topo, compensa o aumento da altura para
+    // manter exatamente o mesmo conteúdo visível na mesma posição.
+    if (olderLoadScrollHeightRef.current !== null) {
+      const previousHeight = olderLoadScrollHeightRef.current;
+      olderLoadScrollHeightRef.current = null;
+      if (firstMessageId !== firstMessageIdRef.current) {
+        element.scrollTop += element.scrollHeight - previousHeight;
+      }
+      firstMessageIdRef.current = firstMessageId;
+      lastMessageIdRef.current = lastMessageId;
+      return;
+    }
+
+    // Mudança apenas no primeiro ID também pode ocorrer por reconciliação;
+    // não deve provocar auto-scroll nem alterar o ponto de leitura.
+    if (lastMessageId === lastMessageIdRef.current) {
+      firstMessageIdRef.current = firstMessageId;
+      return;
+    }
+
+    lastMessageIdRef.current = lastMessageId;
+    firstMessageIdRef.current = firstMessageId;
+
+    // Só acompanha mensagens novas quando o usuário já estava no fim.
+    if (atBottom) {
       element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+      setHasNew(false);
     } else {
       setHasNew(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessageId, conversation.id, loading]);
+  }, [firstMessageId, lastMessageId, conversation.id, loading, loadingOlder, atBottom]);
 
   const handleScroll = () => {
     const element = scrollRef.current;
