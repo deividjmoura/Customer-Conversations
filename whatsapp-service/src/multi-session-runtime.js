@@ -354,12 +354,11 @@ export function createMultiSessionRuntime({ config, supabase }) {
   async function handleRequest(request, response) {
     const path = new URL(request.url || "/", "http://localhost").pathname;
     if (request.method === "GET" && path === "/health") {
-      const list = [...sessions.values()].map(publicStatus);
+      const list = [...sessions.values()];
       return sendJson(response, 200, {
         ok: true,
         connectionCount: list.length,
-        connectedCount: list.filter(item => item.connected).length,
-        connections: list,
+        connectedCount: list.filter(item => Boolean(item.socket?.user && item.identityVerified)).length,
       });
     }
     if (!matchesBearerToken(request.headers.authorization, config.pairingToken)) {
@@ -479,7 +478,11 @@ export function createMultiSessionRuntime({ config, supabase }) {
     });
 
     for (const session of sessions.values()) {
-      void connectSession(session).catch(() => scheduleReconnect(session));
+      try {
+        await connectSession(session);
+      } catch {
+        scheduleReconnect(session);
+      }
     }
   }
 
