@@ -126,14 +126,14 @@ export async function POST(
 
   // A auditoria é iniciada junto com o envio, não depois dele. Assim,
   // mantemos o registro obrigatório sem acrescentar uma viagem sequencial.
-  const auditPromise = supabase
+  const auditPromise = Promise.resolve(supabase
     .rpc("record_admin_access", {
       p_conversation_id: id,
       p_action: "send_message",
     })
     .then(({ error: auditError }) => {
       if (auditError) console.warn("Outbound message audit failed.");
-    })
+    }))
     .catch(() => {
       console.warn("Outbound message audit failed.");
     });
