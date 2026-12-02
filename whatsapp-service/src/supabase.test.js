@@ -210,3 +210,44 @@ test("recusa MIME de mídia não permitido antes de enviar ao Storage", async ()
     stub.restore();
   }
 });
+
+
+test("sincroniza nomes de contatos pela RPC escopada à conexão", async () => {
+  const stub = stubFetch(() => jsonResponse(2));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const updated = await rpc.syncContactNames(CONFIG.connectionId, [
+      { phone_number: "+5547990001111", display_name: "Contato A" },
+      { phone_number: "+5547990002222", display_name: "Contato B" },
+      { phone_number: "telefone-inválido", display_name: "Ignorado" },
+      { phone_number: "+5547990003333", display_name: "   " },
+    ]);
+    assert.equal(updated, 2);
+    assert.match(stub.calls[0].url, /sync_baileys_contact_names$/);
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_contacts: [
+        { phone_number: "+5547990001111", display_name: "Contato A" },
+        { phone_number: "+5547990002222", display_name: "Contato B" },
+      ],
+    });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("não chama a RPC de nomes quando não há contato válido", async () => {
+  const stub = stubFetch(() => jsonResponse(0));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const updated = await rpc.syncContactNames(CONFIG.connectionId, [
+      { phone_number: "inválido", display_name: "Contato" },
+      { phone_number: "+5547990001111", display_name: "" },
+    ]);
+    assert.equal(updated, 0);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});
