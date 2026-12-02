@@ -13,10 +13,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
   }
 
-  let body: { status?: unknown; markUnread?: unknown };
-  try { body = await request.json(); } catch {
+  let payload: unknown;
+  try { payload = await request.json(); } catch {
     return NextResponse.json({ error: "Corpo da solicitação inválido." }, { status: 400 });
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return NextResponse.json({ error: "Corpo da solicitação inválido." }, { status: 400 });
+  }
+  const body = payload as { status?: unknown; markUnread?: unknown };
   const status = typeof body.status === "string" ? body.status : null;
   const markUnread = body.markUnread === true;
   if ((status !== null && !STATUSES.has(status)) || (status === null && !markUnread)) {
