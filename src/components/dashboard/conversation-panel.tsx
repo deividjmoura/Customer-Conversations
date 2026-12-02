@@ -13,7 +13,7 @@ import { cn, formatBytes } from "@/lib/utils";
 import { prettyPhone } from "@/lib/design";
 import { formatDaySeparator, formatMessageTime } from "@/lib/format";
 import { conversationTone } from "@/lib/status";
-import { Avatar } from "@/components/ui/avatar";
+import { CustomerAvatar } from "./customer-avatar";
 import { StatusPill } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState, Skeleton, Spinner } from "@/components/ui/feedback";
@@ -847,9 +847,10 @@ export function ConversationPanel({
               infoOpen && "bg-surface-2",
             )}
           >
-            <Avatar
+            <CustomerAvatar
+              conversationId={conversation.id}
               name={conversation.customer_name}
-              src={conversation.customer_avatar}
+              fallbackSrc={conversation.customer_avatar}
               size="md"
               statusDot={conversation.connection_status === "connected" ? "online" : null}
             />
