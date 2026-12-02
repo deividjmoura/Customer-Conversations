@@ -1370,7 +1370,7 @@ export class MultiSessionRuntime {
   async syncCustomerProfile(session, event, force = false) {
     if (typeof this.supabase?.syncCustomerProfile !== "function") return;
     const socket = session.socket;
-    if (typeof socket?.profilePictureUrl !== "function") return;
+    if (!socket) return;
 
     const phoneDigits = String(event.customer_phone ?? "").replace(/\D/g, "");
     if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return;
@@ -1383,18 +1383,26 @@ export class MultiSessionRuntime {
 
     try {
       const jid = `${phoneDigits}@s.whatsapp.net`;
-      const pictureUrl = await promiseWithTimeout(socket.profilePictureUrl(jid, "image"), 8_000);
-      if (socket !== session.socket) return;
       let avatarUrl = null;
-      if (typeof pictureUrl === "string" && pictureUrl) {
-        const parsed = new URL(pictureUrl);
-        if (
-          parsed.protocol === "https:" &&
-          (parsed.hostname === "whatsapp.net" || parsed.hostname.endsWith(".whatsapp.net"))
-        ) {
-          avatarUrl = parsed.toString();
+      // A foto é opcional: se o contato a ocultou ou o WhatsApp falhar,
+      // ainda persistimos o nome recebido pelo evento de contatos.
+      if (typeof socket.profilePictureUrl === "function") {
+        try {
+          const pictureUrl = await promiseWithTimeout(socket.profilePictureUrl(jid, "image"), 8_000);
+          if (typeof pictureUrl === "string" && pictureUrl) {
+            const parsed = new URL(pictureUrl);
+            if (
+              parsed.protocol === "https:" &&
+              (parsed.hostname === "whatsapp.net" || parsed.hostname.endsWith(".whatsapp.net"))
+            ) {
+              avatarUrl = parsed.toString();
+            }
+          }
+        } catch {
+          // Sem foto pública; a atualização do nome continua normalmente.
         }
       }
+      if (socket !== session.socket) return;
       await this.supabase.syncCustomerProfile(session.connectionId, {
         phone: event.customer_phone,
         name: event.customer_name,
