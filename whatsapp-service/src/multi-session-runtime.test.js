@@ -14,6 +14,7 @@ test("restores isolated sessions, pairs a second account and protects registered
   const authDirectories = [];
   const removedDirectories = [];
   const sockets = [];
+  const sentMessages = [];
   const statusUpdates = [];
   const supabase = {
     async listConnections() {
@@ -54,6 +55,10 @@ test("restores isolated sessions, pairs a second account and protects registered
           ev,
           user: registered ? { id: "5547996162721@s.whatsapp.net" } : null,
           requestPairingCode: async () => "1234-5678",
+          async sendMessage(jid, payload) {
+            sentMessages.push({ jid, payload });
+            return { key: { id: "outbound-message-1" } };
+          },
           end() {},
         };
         sockets.push(socket);
@@ -103,6 +108,29 @@ test("restores isolated sessions, pairs a second account and protects registered
     });
     assert.equal(pairing.status, 200);
     assert.equal((await pairing.json()).code, "1234-5678");
+
+    sockets[1].user = { id: "5547996162722@s.whatsapp.net" };
+    sockets[1].ev.emit("connection.update", { connection: "open" });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const send = await fetch(`http://127.0.0.1:${port}/send`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer a-test-token-with-more-than-32-characters",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        connectionId: secondaryId,
+        phone: "5547996162721",
+        text: "Mensagem de teste",
+      }),
+    });
+    assert.equal(send.status, 200);
+    assert.equal((await send.json()).messageId, "outbound-message-1");
+    assert.deepEqual(sentMessages, [{
+      jid: "5547996162721@s.whatsapp.net",
+      payload: { text: "Mensagem de teste" },
+    }]);
 
     const reset = await fetch(`http://127.0.0.1:${port}/reset`, {
       method: "POST",
