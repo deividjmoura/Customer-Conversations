@@ -331,8 +331,9 @@ async function connect() {
       browser: Browsers.ubuntu("Chrome"),
       connectTimeoutMs: 60_000,
       keepAliveIntervalMs: 30_000,
+      // Do not request the full archive, but keep Baileys default incremental
+      // sync so it can initialize LID mappings needed for stable sessions.
       syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
       markOnlineOnConnect: false,
       emitOwnEvents: true,
     });
