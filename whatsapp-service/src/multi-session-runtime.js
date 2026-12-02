@@ -1406,6 +1406,12 @@ export class MultiSessionRuntime {
       lastConnectedAt: this.metrics.lastConnectedAt,
       pairingCodes: this.metrics.pairingCodes,
       restoreSkipped: this.metrics.restoreSkipped,
+      mediaQueueDepth: this.mediaQueue.length,
+      activeMediaDownloads: this.activeMediaDownloads,
+      mediaQueued: this.metrics.mediaQueued,
+      mediaDownloaded: this.metrics.mediaDownloaded,
+      mediaDownloadFailed: this.metrics.mediaDownloadFailed,
+      mediaDownloadSkipped: this.metrics.mediaDownloadSkipped,
     };
   }
 }
