@@ -4,7 +4,7 @@
 /.pnp
 .pnp.js
 
- # next.js
+# next.js
 /.next/
 /.vercel/
 /out/
