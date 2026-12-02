@@ -16,11 +16,11 @@ const { getMessagesMock, createClientMock, supabaseMock } = vi.hoisted(() => {
 
 vi.mock("@/lib/data/conversations", () => ({ getConversationMessages: getMessagesMock }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
-vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://old-domain.example" }));
+vi.mock("@/lib/supabase/config", () => ({ getSiteUrl: () => "https://legacy.example.com" }));
 
 import { GET, POST } from "./route";
 
-const SITE = "https://customer-conversations.vercel.app";
+const SITE = "https://app.example.com";
 
 function call(query: string, id = "conversation-1") {
   return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`), {
