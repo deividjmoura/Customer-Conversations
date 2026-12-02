@@ -9,6 +9,12 @@ export function matchesBearerToken(header, token) {
 
 export function promiseWithTimeout(promise, timeoutMs) {
   let timer;
+  // Registra um handler de segurança na promise original ANTES da race. Se o
+  // timeout vencer a corrida, a operação continua em background; sem este
+  // handler, uma rejeição tardia se tornaria unhandled (podendo derrubar o
+  // processo ou gerar falha fantasma). O motivo real continua sendo o reject
+  // do timeout, retornado ao caller.
+  promise.catch(() => {});
   return Promise.race([
     promise,
     new Promise((_, reject) => {

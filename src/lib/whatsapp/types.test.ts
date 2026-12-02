@@ -94,3 +94,29 @@ describe("isInboundEvent", () => {
     expect(isInboundEvent(status)).toBe(false);
   });
 });
+
+describe("validateInboundEvent — contrato de integridade (escopo #8, #10)", () => {
+  it("exige connection_phone válido (campo obrigatório do contrato)", () => {
+    expect(validateInboundEvent({ ...validInbound, connection_phone: undefined })).toBeNull();
+    expect(validateInboundEvent({ ...validInbound, connection_phone: "11999999999" })).toBeNull();
+  });
+
+  it("recusa external_message_id ausente, vazio ou acima do limite", () => {
+    expect(validateInboundEvent({ ...validInbound, external_message_id: "" })).toBeNull();
+    expect(
+      validateInboundEvent({ ...validInbound, external_message_id: "a".repeat(201) }),
+    ).toBeNull();
+  });
+
+  it("recusa timestamp inválido", () => {
+    expect(validateInboundEvent({ ...validInbound, timestamp: "not-a-date" })).toBeNull();
+    expect(
+      validateInboundEvent({ ...validInbound, timestamp: "2026-13-40T00:00:00Z" }),
+    ).toBeNull();
+  });
+
+  it("trunca content para o limite de 65536 caracteres", () => {
+    const ev = validateInboundEvent({ ...validInbound, content: "x".repeat(70000) });
+    expect(ev?.content?.length).toBe(65536);
+  });
+});

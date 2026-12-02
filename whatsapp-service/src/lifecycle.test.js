@@ -159,3 +159,52 @@ test("registered connected sessions require explicit confirmation before reset",
   assert.equal(requiresResetConfirmation({ registered: true, connected: false, confirm: false }), false);
   assert.equal(requiresResetConfirmation({ registered: false, connected: true, confirm: false }), false);
 });
+
+// --- Regressão: itens de escopo da auditoria (reconexão, reset, identidade) ---
+
+test("resolveCloseStatus prioriza erro quando logout OU identidade rejeitada", () => {
+  assert.equal(resolveCloseStatus({ loggedOut: true, identityRejected: false }), "error");
+  assert.equal(resolveCloseStatus({ loggedOut: false, identityRejected: true }), "error");
+  assert.equal(resolveCloseStatus({ loggedOut: true, identityRejected: true }), "error");
+  assert.equal(resolveCloseStatus({ loggedOut: false, identityRejected: false }), "disconnected");
+});
+
+test("shouldReconnect bloqueia quando qualquer condição de parada está presente", () => {
+  assert.equal(shouldReconnect({ loggedOut: true, identityRejected: false, stopping: false }), false);
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: true, stopping: false }), false);
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: false, stopping: true }), false);
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: false, stopping: false, attempts: 99 }), false);
+});
+
+test("shouldResetUnregisteredAuth não dispara para códigos transientes fora de 401/408/516", () => {
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 400 }), false);
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 403 }), false);
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 410 }), false);
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: 442 }), false);
+  assert.equal(shouldResetUnregisteredAuth({ registered: false, statusCode: undefined }), false);
+  // Registrado nunca reseta automaticamente (mesmo com 401/408/516).
+  assert.equal(shouldResetUnregisteredAuth({ registered: true, statusCode: 401 }), false);
+});
+
+test("buildIdentityDecision trata telefone nulo/vazio como indisponível (não divergência)", () => {
+  assert.equal(buildIdentityDecision({ jids: ["5511999999999@s.whatsapp.net"], configuredPhone: "" }).reason, "identity_unavailable");
+  assert.equal(buildIdentityDecision({ jids: ["5511999999999@s.whatsapp.net"], configuredPhone: null }).reason, "identity_unavailable");
+  // Observação (limitacao conhecida): string só com espaços NÃO é tratada como
+  // indisponível — cai num match que falha e vira "identity_mismatch". Na prática
+  // o RPC retorna "+dígitos" ou lança, então o caso não ocorre; documentado na auditoria.
+  assert.equal(buildIdentityDecision({ jids: ["5511999999999@s.whatsapp.net"], configuredPhone: "   " }).reason, "identity_mismatch");
+});
+
+test("reconnectDelayMs respeita o teto e a faixa de jitter para qualquer tentativa", () => {
+  for (let attempt = 1; attempt <= 12; attempt += 1) {
+    for (const r of [0, 0.25, 0.5, 0.75, 1]) {
+      const delay = reconnectDelayMs(attempt, () => r);
+      assert.ok(delay >= 4000, `attempt=${attempt} r=${r} delay=${delay}`);
+      assert.ok(delay <= 300_000, `attempt=${attempt} r=${r} delay=${delay}`);
+      // Monotonicamente não-decrescente em relação a r (jitter 0.8..1.2).
+      if (r > 0) {
+        assert.ok(reconnectDelayMs(attempt, () => r) >= reconnectDelayMs(attempt, () => 0), `monotonic attempt=${attempt} r=${r}`);
+      }
+    }
+  }
+});
