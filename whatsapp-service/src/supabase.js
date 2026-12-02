@@ -2,6 +2,26 @@
 // Todas as operações recebem o connection ID explicitamente: o serviço pode
 // atender várias conexões e nenhuma chamada pode herdar o ID de outra sessão.
 
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+function mediaExtension(mimeType) {
+  const known = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/heic": "heic",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/webm": "webm",
+    "video/mp4": "mp4",
+    "video/3gpp": "3gp",
+  };
+  return known[String(mimeType || "").toLowerCase()] ?? null;
+}
+
 export function createSupabaseRpc(config) {
   async function rpc(name, payload) {
     const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
@@ -81,6 +101,70 @@ export function createSupabaseRpc(config) {
       return rpc("delete_unpaired_whatsapp_connection", {
         p_connection_id: connectionId,
         p_expected_phone: expectedPhone,
+      });
+    },
+    async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
+      if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
+        throw new Error("invalid_media_size");
+      }
+      const mimeType = String(metadata?.mimeType || "").toLowerCase();
+      const extension = mediaExtension(mimeType);
+      if (!extension || !/^(image|audio|video)\\//.test(mimeType)) {
+        throw new Error("unsupported_media_type");
+      }
+      const objectId = Buffer.from(String(externalMessageId)).toString("base64url").slice(0, 96);
+      const storagePath = `${connectionId}/${objectId}.${extension}`;
+      const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
+      const upload = await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
+        method: "POST",
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          "Content-Type": mimeType,
+          "Cache-Control": "private, max-age=3600",
+          "x-upsert": "true",
+        },
+        body: buffer,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!upload.ok) {
+        throw new Error(`media_upload_failed_${upload.status}`);
+      }
+      try {
+        await rpc("attach_baileys_message_media", {
+          p_connection_id: connectionId,
+          p_external_message_id: externalMessageId,
+          p_storage_path: storagePath,
+          p_media_mime_type: mimeType,
+          p_media_filename: metadata?.filename ?? null,
+          p_media_size_bytes: buffer.length,
+          p_media_is_gif: metadata?.isGif === true,
+          p_status: "ready",
+        });
+      } catch (error) {
+        // Não deixa um objeto órfão se a associação ao registro falhar.
+        await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
+          method: "DELETE",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => {});
+        throw error;
+      }
+      return { storagePath };
+    },
+    setMediaStatus(connectionId, externalMessageId, status, metadata = {}) {
+      return rpc("attach_baileys_message_media", {
+        p_connection_id: connectionId,
+        p_external_message_id: externalMessageId,
+        p_storage_path: null,
+        p_media_mime_type: metadata.mimeType ?? null,
+        p_media_filename: metadata.filename ?? null,
+        p_media_size_bytes: metadata.sizeBytes ?? null,
+        p_media_is_gif: metadata.isGif === true,
+        p_status: status,
       });
     },
   };
