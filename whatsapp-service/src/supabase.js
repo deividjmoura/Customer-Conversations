@@ -17,15 +17,20 @@ export function createSupabaseRpc(config) {
     return response.status === 204 ? null : response.json();
   }
 
+  const resolveConnectionId = (connectionId) => connectionId || config.connectionId;
+
   return {
-    getConfiguredPhone() {
+    listConnections() {
+      return rpc("list_baileys_connections", {});
+    },
+    getConfiguredPhone(connectionId) {
       return rpc("get_baileys_connection_identity", {
-        p_connection_id: config.connectionId,
+        p_connection_id: resolveConnectionId(connectionId),
       });
     },
-    ingest(event) {
+    ingest(event, connectionId) {
       return rpc("ingest_baileys_message", {
-        p_connection_id: config.connectionId,
+        p_connection_id: resolveConnectionId(connectionId),
         p_external_message_id: event.external_message_id,
         p_direction: event.direction,
         p_message_type: event.message_type,
@@ -39,9 +44,9 @@ export function createSupabaseRpc(config) {
         p_media_size_bytes: event.media_size_bytes,
       });
     },
-    setStatus(status) {
+    setStatus(status, connectionId) {
       return rpc("set_baileys_connection_status", {
-        p_connection_id: config.connectionId,
+        p_connection_id: resolveConnectionId(connectionId),
         p_status: status,
       });
     },
