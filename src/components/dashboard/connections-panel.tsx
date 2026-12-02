@@ -199,7 +199,9 @@ export function ConnectionsContent({
                   </div>
 
                   <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-ink-subtle">
-                    <span>{connection.seller_name || "Vendedor"}</span>
+                    {/* TODO(vendedores): exibição do vendedor oculta
+                        temporariamente — funcionalidade "Vendedores" removida
+                        da interface. connection.seller_name segue no modelo. */}
                     <span aria-hidden>·</span>
                     <span>{ACCOUNT_TYPE_LABELS[connection.account_type]}</span>
                     {!connection.auto_connect && (
