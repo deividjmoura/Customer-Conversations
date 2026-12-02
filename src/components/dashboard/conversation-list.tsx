@@ -61,15 +61,17 @@ export function ConversationList({
   onSelect,
 }: ConversationListProps) {
   const [search, setSearch] = useState("");
-  const [sellerFilter, setSellerFilter] = useState("all");
+  const [connectionFilter, setConnectionFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("all");
 
-  const sellerOptions = useMemo(
+  const connectionOptions = useMemo(
     () => [
-      { value: "all", label: "Todos os vendedores" },
-      ...sellers.map((s) => ({ value: s.id, label: s.name })),
+      { value: "all", label: "Todos os telefones" },
+      ...Array.from(new Set(conversations.map((conversation) => conversation.connection_phone)))
+        .sort()
+        .map((phone) => ({ value: phone, label: formatPhone(phone) })),
     ],
-    [sellers],
+    [conversations],
   );
 
   const filtered = useMemo(() => {
@@ -83,7 +85,7 @@ export function ConversationList({
     const dayMs = 86_400_000;
 
     return conversations.filter((c) => {
-      if (sellerFilter !== "all" && c.seller_id !== sellerFilter) return false;
+      if (connectionFilter !== "all" && c.connection_phone !== connectionFilter) return false;
 
       if (dateFilter !== "all") {
         const t = c.last_message_at ? new Date(c.last_message_at).getTime() : 0;
@@ -97,6 +99,7 @@ export function ConversationList({
           c.customer_name,
           c.customer_phone,
           c.seller_name,
+          c.connection_phone,
           previewText(c),
         ]
           .join(" ")
@@ -105,7 +108,7 @@ export function ConversationList({
       }
       return true;
     });
-  }, [conversations, search, sellerFilter, dateFilter]);
+  }, [conversations, search, connectionFilter, dateFilter]);
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -121,9 +124,9 @@ export function ConversationList({
         />
         <div className="grid grid-cols-2 gap-2">
           <Select
-            value={sellerFilter}
-            onChange={(e) => setSellerFilter(e.target.value)}
-            options={sellerOptions}
+            value={connectionFilter}
+            onChange={(e) => setConnectionFilter(e.target.value)}
+            options={connectionOptions}
           />
           <Select
             value={dateFilter}
@@ -198,7 +201,7 @@ export function ConversationList({
                         )}
                       </div>
                       <div className="mt-1 text-[11px] text-slate-400">
-                        {c.seller_name} · {formatRelative(c.last_message_at)}
+                        WhatsApp {formatPhone(c.connection_phone)} · {formatRelative(c.last_message_at)}
                       </div>
                     </div>
                   </button>
