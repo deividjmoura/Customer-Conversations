@@ -50,7 +50,7 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
 
   return (
     <>
-      <Button size="sm" variant="danger" className="h-8" disabled={busy}
+      <Button size="sm" variant="danger" className="h-8" disabled={busy || connection.service_connected === true}
         onClick={() => { setOpen(true); setError(null); }}>
         Redefinir sessão
       </Button>
