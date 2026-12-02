@@ -18,6 +18,17 @@ export function createSupabaseRpc(config) {
       // Avoid echoing PostgREST error bodies, which may include submitted data.
       const error = new Error(`Supabase RPC ${name} failed (${response.status})`);
       error.status = response.status;
+      if (name === "delete_unpaired_whatsapp_connection") {
+        const detail = await response.clone().json().catch(() => null);
+        const message = typeof detail?.message === "string" ? detail.message : "";
+        const knownCodes = [
+          "connection_has_conversations",
+          "connection_active",
+          "phone_confirmation_mismatch",
+          "connection_not_found",
+        ];
+        error.code = knownCodes.find((code) => message.includes(code)) ?? "connection_delete_failed";
+      }
       throw error;
     }
     return response.status === 204 ? null : response.json();
