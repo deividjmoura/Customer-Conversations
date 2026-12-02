@@ -225,6 +225,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
               return;
             }
             session.identityRejected = false;
+            session.identityVerified = true;
             session.loggedOut = false;
             session.reconnectAttempts = 0;
             await persistStatus(session, "connected");
