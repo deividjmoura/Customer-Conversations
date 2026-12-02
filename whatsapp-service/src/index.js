@@ -338,12 +338,14 @@ async function connect() {
       logger,
       // Prefer a standard Chrome fingerprint on Ubuntu. Custom names have
       // historically caused pairing friction on some accounts.
-      browser: Browsers.ubuntu("Chrome"),
+      // Desktop identity is required for WhatsApp to offer the full chat archive.
+      browser: Browsers.ubuntu("Desktop"),
       connectTimeoutMs: 60_000,
       keepAliveIntervalMs: 30_000,
-      // Do not request the full archive, but keep Baileys default incremental
-      // sync so it can initialize LID mappings needed for stable sessions.
-      syncFullHistory: false,
+      // Import the existing chat archive after the already-paired session reconnects.
+      // Messages are persisted in batches; media binaries are not downloaded.
+      syncFullHistory: true,
+      shouldSyncHistoryMessage: () => true,
       markOnlineOnConnect: false,
       emitOwnEvents: true,
     });
