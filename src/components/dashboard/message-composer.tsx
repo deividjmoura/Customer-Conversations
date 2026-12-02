@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickReply } from "@/lib/types";
 import {
   applyQuickReply,
@@ -22,6 +22,7 @@ interface MessageComposerProps {
    * resposta rápida NUNCA envia: apenas preenche o campo.
    */
   onSendMessage?: (text: string) => Promise<void>;
+  onSendMedia?: (file: File, caption: string, ptt: boolean, onProgress: (progress: number) => void) => Promise<void>;
   centered?: boolean;
 }
 
@@ -35,6 +36,7 @@ export function MessageComposer({
   quickReplies,
   disabledReason = "Envio não disponível nesta versão",
   onSendMessage,
+  onSendMedia,
   centered = false,
 }: MessageComposerProps) {
   const [text, setText] = useState("");
@@ -42,10 +44,30 @@ export function MessageComposer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [recording, setRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<BlobPart[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const canSend = Boolean(onSendMessage);
+  const canSendMedia = Boolean(onSendMedia);
   const hasText = Boolean(text.trim());
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
 
   const suggestions = useMemo(
     () => (trigger ? filterQuickReplies(quickReplies, trigger.query) : []),
@@ -101,6 +123,68 @@ export function MessageComposer({
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSendMedia = async () => {
+    if (!selectedFile || !onSendMedia || sending) return;
+    setSending(true);
+    setSendError(null);
+    setUploadProgress(0);
+    try {
+      await onSendMedia(selectedFile, text.trim(), selectedFile.type.startsWith("audio/") && selectedFile.name.startsWith("gravacao-"), setUploadProgress);
+      setSelectedFile(null);
+      setText("");
+      setTrigger(null);
+      setUploadProgress(0);
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Não foi possível enviar o arquivo.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startAudioRecording = async () => {
+    setRecordingError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordingError("A gravação de áudio não é suportada neste navegador.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const candidates = ["audio/ogg;codecs=opus", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
+      const mimeType = candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      if (!mimeType) {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecordingError("Este navegador não oferece um formato de gravação compatível.");
+        return;
+      }
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordingStreamRef.current = stream;
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType });
+        const extension = recorder.mimeType.includes("ogg") ? "ogg" : recorder.mimeType.includes("mp4") ? "m4a" : "webm";
+        setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
+        recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+        recordingStreamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+      };
+      recorder.start(250);
+      setRecording(true);
+    } catch {
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+      recordingStreamRef.current = null;
+      setRecordingError("Não foi possível acessar o microfone. Verifique a permissão do navegador.");
+    }
+  };
+
+  const stopAudioRecording = () => {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
   };
 
   const openSuggestions = () => {
@@ -195,6 +279,28 @@ export function MessageComposer({
           </div>
         )}
 
+        {selectedFile && (
+          <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2 p-3">
+            {previewUrl && selectedFile.type.startsWith("image/") ? (
+              <img src={previewUrl} alt="Prévia do anexo" className="h-14 w-14 rounded-md object-cover" />
+            ) : previewUrl && selectedFile.type.startsWith("audio/") ? (
+              <audio controls preload="metadata" src={previewUrl} className="h-9 max-w-full" />
+            ) : (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface text-ink-2">▤</span>
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-body font-medium text-ink">{selectedFile.name}</span>
+              <span className="block text-caption text-ink-3">{(selectedFile.size / 1024 / 1024).toFixed(2).replace(".", ",")} MB</span>
+            </span>
+            <button type="button" onClick={() => setSelectedFile(null)} disabled={sending} aria-label="Remover anexo" className="rounded-control px-2 py-1 text-body text-ink-2 hover:bg-surface">Remover</button>
+          </div>
+        )}
+        {recordingError && <p role="alert" className="mb-2 text-aux text-danger">{recordingError}</p>}
+        {selectedFile && sending && (
+          <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={uploadProgress} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full bg-primary transition-[width]" style={{ width: `${uploadProgress}%` }} />
+          </div>
+        )}
         <div
           className={cn(
             "flex min-h-[56px] items-end gap-2.5 rounded-xl border border-line-strong bg-surface px-3 py-2",
@@ -202,6 +308,27 @@ export function MessageComposer({
             "focus-within:border-primary focus-within:shadow-[0_0_0_5px_var(--focus-ring)]",
           )}
         >
+          {canSendMedia && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv,application/rtf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/webm"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null;
+                  if (file) {
+                    setSelectedFile(file);
+                    setRecordingError(null);
+                    setSendError(null);
+                  }
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button type="button" onClick={() => fileInputRef.current?.click()} disabled={sending || recording} aria-label="Anexar arquivo" title="Anexar imagem, documento ou áudio" className="mb-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xl text-ink-2 hover:bg-surface-2 disabled:opacity-40">＋</button>
+              <button type="button" onClick={recording ? stopAudioRecording : () => void startAudioRecording()} disabled={sending || Boolean(selectedFile)} aria-label={recording ? "Parar gravação" : "Gravar áudio"} title={recording ? "Parar gravação" : "Gravar áudio"} className={cn("mb-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold", recording ? "bg-danger text-white" : "text-ink-2 hover:bg-surface-2")}>{recording ? "■" : "●"}</button>
+            </>
+          )}
           <button
             type="button"
             onClick={openSuggestions}
@@ -236,13 +363,13 @@ export function MessageComposer({
           {canSend ? (
             <button
               type="button"
-              onClick={() => void handleSend()}
-              disabled={sending || !hasText}
-              title={hasText ? "Enviar mensagem" : "Digite uma mensagem para enviar"}
-              aria-label="Enviar mensagem"
+              onClick={() => void (selectedFile ? handleSendMedia() : handleSend())}
+              disabled={sending || (!hasText && !selectedFile)}
+              title={selectedFile ? "Enviar anexo" : hasText ? "Enviar mensagem" : "Digite uma mensagem para enviar"}
+              aria-label={selectedFile ? "Enviar anexo" : "Enviar mensagem"}
               className={cn(
                 "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-emphasized",
-                hasText && !sending
+                (hasText || selectedFile) && !sending
                   ? "bg-primary text-on-primary hover:bg-primary-hover active:bg-primary-press"
                   : "cursor-not-allowed bg-surface-2 text-ink-3",
               )}
