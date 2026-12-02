@@ -66,7 +66,10 @@ export function MessageComposer({
       window.requestAnimationFrame(() => {
         const element = textareaRef.current;
         if (!element) return;
-        element.focus();
+        // preventScroll: o foco programático não pode deslocar os ancestrais
+        // overflow-hidden do painel (o browser rola todos os ancestrais
+        // scrolláveis para expor o alvo, inclusive a raiz h-[100dvh]).
+        element.focus({ preventScroll: true });
         element.setSelectionRange(result.caret, result.caret);
       });
     },
@@ -101,7 +104,7 @@ export function MessageComposer({
     window.requestAnimationFrame(() => {
       const element = textareaRef.current;
       if (!element) return;
-      element.focus();
+      element.focus({ preventScroll: true });
       element.setSelectionRange(next.length, next.length);
     });
   };

@@ -263,7 +263,7 @@ describe("POST /api/conversations/[id]/messages", () => {
       return Promise.resolve({ error: null });
     });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ accepted: true, messageId: "msg-1" }), { status: 202 }),
+      new Response(JSON.stringify({ accepted: true, messageId: "msg-1" }), { status: 200 }),
     );
     const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
       method: "POST",
@@ -277,6 +277,91 @@ describe("POST /api/conversations/[id]/messages", () => {
     expect(payload.accepted).toBe(true);
     expect(payload.messageId).toBe("msg-1");
     expect(fetchMock).toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  // -------------------------------------------------------------------------
+  // Origem e tenant — testes de origem/tenant (PR #43), adaptados ao fluxo A2.
+  // A fonte confiável é `request.nextUrl.origin` (o host que REALMENTE
+  // recebeu a requisição, derivado da conexão pelo runtime — nunca de
+  // headers do cliente). `Forwarded`/`X-Forwarded-*` são forjáveis e por
+  // isso NUNCA entram na decisão; `Origin` ausente cai para `Referer`.
+  // -------------------------------------------------------------------------
+
+  it("aceita referer same-origin quando o Origin está ausente", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "outbound-ref" }), { status: 200 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { referer: `${SITE}/dashboard`, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(200);
+    fetchMock.mockRestore();
+  });
+
+  it("headers forwarded forjados pelo cliente não liberam origem cross-site", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: {
+        origin: "https://attacker.example",
+        // Forjados: tentativa de fazer o backend acreditar que o pedido
+        // chegou por HTTPS no domínio público. A rota os ignora.
+        forwarded: "for=10.0.0.1;host=app.example.com;proto=https",
+        "x-forwarded-host": SITE.replace("https://", ""),
+        "x-forwarded-proto": "https",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("origem ausente e inválida é bloqueada antes de qualquer acesso", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(403);
+    expect(createClientMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("conversa de outro tenant é recusada pelo RPC de envio com escopo", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    // A2: o RPC send_outbound_message valida a org e recusa conversa alheia.
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_message") {
+        const error = new Error("conversation_not_found");
+        (error as { code?: string }).code = "22023";
+        return Promise.resolve({ error, data: null });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.error).toContain("sem permissão");
+    expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
 });

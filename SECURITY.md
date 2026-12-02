@@ -42,7 +42,7 @@ As únicas escritas permitidas ao cliente autenticado são de organização
 | Alterar `profiles.full_name` | Não | Sim, somente o próprio perfil via RLS |
 | Gravar auditoria | Não | Apenas via RPC `record_admin_access` |
 
-O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas variáveis privadas do serviço Railway Baileys; nunca no navegador, Vercel ou em variáveis `NEXT_PUBLIC_*`.
+O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas variáveis privadas do serviço Railway Baileys; nunca no navegador e nunca em variáveis `NEXT_PUBLIC_*`.
 - A migration `0011_baileys_ingestion.sql` expõe duas RPCs apenas para `service_role`. A RPC de ingestão deriva organização e vendedor da conexão cadastrada, rejeita conexão inválida e atualiza `unread_count` somente quando a mensagem é realmente inserida.
 - A unicidade `(organization_id, customer_id, whatsapp_connection_id)` impede conversas duplicadas; `(conversation_id, external_message_id)` torna a ingestão idempotente.
 - A sessão Baileys é mantida em volume persistente privado na Railway. Nunca versionar credenciais, QR/códigos de pareamento ou o conteúdo do volume.
@@ -134,3 +134,10 @@ mas não substitui um teste end-to-end com duas contas reais.
 - Testar upload/entrega de mídias com URLs privadas e expiração.
 - Definir retenção, exclusão e exportação de dados pessoais antes de
   receber conversas reais.
+
+## Documentos legais relacionados
+
+Política de Segurança, resposta a incidentes, uso aceitável, retenção e
+exclusão e checklist de revisão jurídica vivem em
+[docs/legal/](./docs/legal/README.md) (rascunhos operacionais pendentes de
+revisão profissional — não constituem parecer jurídico).

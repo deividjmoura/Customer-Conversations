@@ -1,19 +1,19 @@
 # Configuração — Guia Passo a Passo
 
 Este guia cobre instalação, configuração do Supabase, autenticação,
-validação de segurança e publicação na Vercel.
+validação de segurança e publicação no Railway.
 
 Documentação relacionada:
 - [ENVIRONMENT.md](./ENVIRONMENT.md) — variáveis de ambiente
 - [SUPABASE.md](./SUPABASE.md) — migrations, Auth e RLS
 - [SECURITY.md](./SECURITY.md) — controles e matriz de permissões
-- [DEPLOY.md](./DEPLOY.md) — publicação na Vercel
+- [DEPLOY.md](./DEPLOY.md) — deploy no Railway
 
 ## 0. Requisitos
 
 - Node.js `>= 18.18.0`
 - npm
-- Contas no GitHub, Supabase e Vercel
+- Contas no GitHub, Supabase e Railway
 
 ## 1. Obter o código
 
@@ -121,18 +121,23 @@ Acesse `http://localhost:3000/login`, autentique-se e valide a
 interface. A lista de conversas permanecerá vazia até que dados
 válidos sejam importados por uma integração confiável.
 
-## 9. Publicar na Vercel
+## 9. Publicar no Railway
 
-1. Importe o repositório no Vercel com preset Next.js.
-2. Configure as variáveis de ambiente no escopo correto:
+1. Crie/conecte o serviço web (`customer-conversations-web`) ao repositório.
+2. Configure as variáveis de ambiente no escopo correto
+   (veja [ENVIRONMENT.md](./ENVIRONMENT.md)):
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `NEXT_PUBLIC_SITE_URL`
-3. Faça deploy de Preview e valide antes de qualquer release.
+3. Valide o ambiente antes de apontar o domínio de produção
+   (autenticação, RLS e fluxo de dados).
 4. Configure Redirect URLs correspondentes no Supabase Auth.
+5. Para o serviço Baileys, siga
+   [whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)
+   preservando `WHATSAPP_CONNECTION_ID` e o volume `whatsapp-auth`.
 
-Não publique variáveis secretas no navegador. Não promova um Preview
-para produção antes de validar autenticação, RLS e fluxo de dados.
+Não publique variáveis secretas no navegador. Não exponha o domínio de
+produção antes de validar autenticação, RLS e fluxo de dados.
 
 ## 10. Critérios de aceitação
 
@@ -142,15 +147,16 @@ para produção antes de validar autenticação, RLS e fluxo de dados.
 - [ ] Visualização de conversas e mensagens após ingestão confiável.
 - [ ] Auditoria de acesso funcional.
 - [ ] Testes, typecheck e build aprovados.
-- [ ] Preview validado antes de produção.
+- [ ] Ambiente validado antes de apontar produção.
 
 ## 11. Pendências
 
-A integração real com WhatsApp ainda não está implementada. A próxima
-etapa técnica é criar um conector confiável (WhatsApp pessoal ou
-Business, conforme o provedor e as regras aplicáveis), validar
-assinaturas/webhooks, normalizar eventos e gravar mensagens no banco
-sem expor credenciais no cliente.
+A integração WhatsApp multi-conta está implementada (serviço Baileys
+isolado por número, pareamento por código, envio de texto pelo painel,
+CRM com etiquetas/respostas rápidas e Kanban). Pendências atuais:
 
-O escopo atual continua sendo somente leitura: não há envio de
-mensagens, CRM, Kanban ou automações comerciais.
+- Confirmar a aplicação das migrations `0020`–`0027` no projeto Supabase de
+  produção (status em [SUPABASE.md](./SUPABASE.md)).
+- Revisão jurídica profissional dos documentos de `docs/legal/` (rascunhos).
+- Validação visual/E2E do painel em navegadores reais (viewports desktop e
+  mobile).
