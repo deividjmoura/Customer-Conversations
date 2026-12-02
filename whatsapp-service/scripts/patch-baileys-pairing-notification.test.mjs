@@ -67,7 +67,7 @@ test("patch is idempotent", () => {
 
 test("unsupported Baileys versions fail closed", () => {
   assert.doesNotThrow(() => assertSupportedVersion("7.0.0"));
-  assert.throws(() => assertSupportedVersion("7.0.1"), /expected @whiskeysockets\\/baileys 7\\.0\\.0/);
+  assert.throws(() => assertSupportedVersion("7.0.1"), (error) => error.message.includes("expected @whiskeysockets/baileys 7.0.0"));
 });
 
 test("unexpected upstream source fails closed", () => {
