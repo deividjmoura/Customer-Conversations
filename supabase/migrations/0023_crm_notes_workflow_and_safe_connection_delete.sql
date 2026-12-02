@@ -1,7 +1,6 @@
 -- CRM notes, conversation workflow actions and safe removal of unused WhatsApp registrations.
 -- Additive only. This migration is not applied automatically.
 
-begin;
 create table if not exists public.customer_notes (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -20,7 +19,6 @@ create policy customer_notes_select on public.customer_notes
 grant select on public.customer_notes to authenticated;
 revoke insert, update, delete, truncate, references, trigger
   on public.customer_notes from anon, authenticated;
-commit;
 
 create or replace function public.update_conversation_workflow(
   p_conversation_id uuid, p_status text default null, p_mark_unread boolean default false
