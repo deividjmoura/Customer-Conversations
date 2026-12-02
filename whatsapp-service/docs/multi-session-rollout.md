@@ -46,6 +46,15 @@ Não aplique `0003_seed_demo.sql` em produção (ela agora bloqueia a execução
 - A ordem migrações → deploy do serviço segue recomendada, mas uma reinicialização
   do serviço antigo no intervalo **não** derruba mais a sessão principal.
 
+**Escopo da restauração (`s.active`)**: a 0018 perdeu o filtro da 0016 e passou a
+devolver também conexões de vendedores **inativos**, que o serviço restaurava no
+boot. A 0027 restaura o contrato — `where s.active = true` — sem alterar dados:
+somente conexões de vendedores ativos entram no inventário de restauração. A
+conexão legada (`WHATSAPP_CONNECTION_ID`) segue restaurada mesmo ausente do
+inventário (o runtime a trata como alvo próprio). Encerrar o socket **ao vivo**
+de um vendedor recém-desativado é encerramento de ciclo de vida e permanece sob
+responsabilidade própria do fluxo de ciclo de vida do serviço.
+
 Verificação rápida após aplicar:
 
 ```sql
