@@ -45,9 +45,14 @@ function hasValidSignature(buffer, mimeType) {
     case "application/vnd.ms-powerpoint":
       return starts(buffer, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+      return (starts(buffer, [0x50, 0x4b, 0x03, 0x04]) || starts(buffer, [0x50, 0x4b, 0x05, 0x06]))
+        && buffer.toString("latin1").includes("word/document.xml");
     case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+      return (starts(buffer, [0x50, 0x4b, 0x03, 0x04]) || starts(buffer, [0x50, 0x4b, 0x05, 0x06]))
+        && buffer.toString("latin1").includes("xl/workbook.xml");
     case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
-      return starts(buffer, [0x50, 0x4b, 0x03, 0x04]) || starts(buffer, [0x50, 0x4b, 0x05, 0x06]);
+      return (starts(buffer, [0x50, 0x4b, 0x03, 0x04]) || starts(buffer, [0x50, 0x4b, 0x05, 0x06]))
+        && buffer.toString("latin1").includes("ppt/presentation.xml");
     case "text/plain":
     case "text/csv":
       return validText(buffer);
