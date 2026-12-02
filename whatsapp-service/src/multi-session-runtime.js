@@ -125,6 +125,7 @@ const PAIRING_REQUEST_TIMEOUT_MS = 15_000;
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_QUEUED_MEDIA = 100;
 const MEDIA_DOWNLOAD_CONCURRENCY = 2;
+const MAX_CUSTOMER_PROFILE_CACHE_ENTRIES = 1_000;
 
 export const defaultFsOps = {
   readFile,
@@ -1367,6 +1368,16 @@ export class MultiSessionRuntime {
     );
   }
 
+  rememberCustomerProfile(cacheKey, expiresAt) {
+    this.customerProfileCache.delete(cacheKey);
+    this.customerProfileCache.set(cacheKey, expiresAt);
+    while (this.customerProfileCache.size > MAX_CUSTOMER_PROFILE_CACHE_ENTRIES) {
+      const oldestKey = this.customerProfileCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.customerProfileCache.delete(oldestKey);
+    }
+  }
+
   async syncCustomerProfile(session, event, force = false) {
     if (typeof this.supabase?.syncCustomerProfile !== "function") return;
     const socket = session.socket;
@@ -1376,10 +1387,13 @@ export class MultiSessionRuntime {
     if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return;
     const cacheKey = `${session.connectionId}:${phoneDigits}`;
     const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
-    if (!force && cachedUntil > Date.now()) return;
+    if (!force && cachedUntil > Date.now()) {
+      this.rememberCustomerProfile(cacheKey, cachedUntil);
+      return;
+    }
     // Evita rajadas de consultas para a mesma pessoa, inclusive quando não há
     // foto pública. Em falha, a tentativa pode ser repetida após cinco minutos.
-    this.customerProfileCache.set(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
+    this.rememberCustomerProfile(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
 
     try {
       const jid = `${phoneDigits}@s.whatsapp.net`;
@@ -1411,12 +1425,12 @@ export class MultiSessionRuntime {
       // Eventos de contatos podem chegar antes da primeira conversa existir.
       // Se a RPC não encontrou conversa desta conexão, tenta novamente em
       // breve em vez de manter um cache longo para um perfil ainda não salvo.
-      this.customerProfileCache.set(
+      this.rememberCustomerProfile(
         cacheKey,
         Date.now() + (synced === false ? 5 * 60 * 1000 : 6 * 60 * 60 * 1000),
       );
     } catch {
-      this.customerProfileCache.set(cacheKey, Date.now() + 5 * 60 * 1000);
+      this.rememberCustomerProfile(cacheKey, Date.now() + 5 * 60 * 1000);
       this.logger.debug?.("WhatsApp customer profile enrichment skipped.", {
         connectionId: session.connectionId,
       });
