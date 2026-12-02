@@ -1216,6 +1216,83 @@ test("retorna null quando nenhuma fonte fornece uma versão utilizável", async 
 });
 
 
+test("consulta foto de perfil exclusivamente pelo socket da conexão proprietária", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  const owner = runtime.getSession(SECOND_ID);
+  const other = runtime.getSession(LEGACY_ID);
+  const calls = [];
+
+  owner.socket = {
+    user: { id: `${SECOND_PHONE}@s.whatsapp.net` },
+    async profilePictureUrl(jid, imageType) {
+      calls.push({ owner: SECOND_ID, jid, imageType });
+      return "https://pps.whatsapp.net/profile/owner.jpg";
+    },
+  };
+  other.socket = {
+    user: { id: `${MAIN_PHONE}@s.whatsapp.net` },
+    async profilePictureUrl() {
+      calls.push({ owner: LEGACY_ID });
+      return "https://pps.whatsapp.net/profile/wrong-session.jpg";
+    },
+  };
+
+  const result = await runtime.profilePicture(SECOND_ID, SECOND_PHONE);
+  assert.deepEqual(result, { url: "https://pps.whatsapp.net/profile/owner.jpg" });
+  assert.deepEqual(calls, [
+    {
+      owner: SECOND_ID,
+      jid: `${SECOND_PHONE}@s.whatsapp.net`,
+      imageType: "image",
+    },
+  ]);
+  await runtime.shutdown();
+});
+
+test("foto indisponível ou sessão desconectada retorna fallback sem erro", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  const session = runtime.getSession(SECOND_ID);
+
+  session.socket = null;
+  assert.deepEqual(await runtime.profilePicture(SECOND_ID, SECOND_PHONE), {
+    url: null,
+    reason: "session_unavailable",
+  });
+
+  session.socket = {
+    user: { id: `${SECOND_PHONE}@s.whatsapp.net` },
+    async profilePictureUrl() {
+      throw new Error("private profile");
+    },
+  };
+  assert.deepEqual(await runtime.profilePicture(SECOND_ID, SECOND_PHONE), {
+    url: null,
+    reason: "unavailable",
+  });
+  await runtime.shutdown();
+});
+
+test("consulta de foto rejeita telefone inválido e nunca aceita URL não HTTPS", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  const session = runtime.getSession(SECOND_ID);
+  let calls = 0;
+  session.socket = {
+    user: { id: `${SECOND_PHONE}@s.whatsapp.net` },
+    async profilePictureUrl() {
+      calls += 1;
+      return "http://insecure.example/avatar.jpg";
+    },
+  };
+
+  await assert.rejects(
+    () => runtime.profilePicture(SECOND_ID, "123"),
+    (error) => error?.code === "invalid_phone",
+  );
+  assert.deepEqual(await runtime.profilePicture(SECOND_ID, SECOND_PHONE), { url: null });
+  assert.equal(calls, 1);
+  await runtime.shutdown();
+});
+
 test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolvendo LIDs", async () => {
   const { runtime, authDir, sockets, supabase } = await createRuntime({
     connectionId: LEGACY_ID,
