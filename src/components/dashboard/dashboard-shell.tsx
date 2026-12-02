@@ -310,14 +310,16 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     const remaining = openChatIds.filter((item) => item !== id);
     setOpenChatIds(remaining);
     setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
-    setSelectedId((current) => current === id ? (remaining.filter((item) => !minimizedChatIds.includes(item)).at(-1) ?? null) : current);
+    const remainingVisible = remaining.filter((item) => !minimizedChatIds.includes(item));
+    setSelectedId((current) => current === id ? (remainingVisible[remainingVisible.length - 1] ?? null) : current);
     setInfoOpen(false);
   }, [openChatIds, minimizedChatIds]);
 
   const minimizeChat = useCallback((id: string) => {
     setMinimizedChatIds((previous) => previous.includes(id) ? previous : [...previous, id]);
+    const remainingVisible = openChatIds.filter((item) => item !== id && !minimizedChatIds.includes(item));
     setSelectedId((current) => current === id
-      ? (openChatIds.filter((item) => item !== id && !minimizedChatIds.includes(item)).at(-1) ?? null)
+      ? (remainingVisible[remainingVisible.length - 1] ?? null)
       : current);
     setInfoOpen(false);
   }, [openChatIds, minimizedChatIds]);
@@ -500,7 +502,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           <div
             className={cn(
               "min-w-0 flex-1",
-              visibleChatIds.length > 0 ? "hidden xl:block" : "block",
+              visibleChatIds.length > 0 ? "xl:flex-[0_0_38%]" : "block",
             )}
           >
             <ConversationBoard
@@ -525,9 +527,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                   <div
                     key={chatId}
                     className={cn(
-                      "min-h-0 w-full min-w-0 shrink-0 flex-col border-line xl:flex xl:min-w-[min(28rem,100%)] xl:flex-1 xl:border-l",
-                      isActive ? "flex" : "hidden",
+                      "min-h-0 w-full min-w-[22rem] shrink-0 flex-col border-line xl:flex xl:border-l",
+                      isActive ? "flex" : "hidden xl:flex",
                     )}
+                    style={{ width: `${100 / visibleChatIds.length}%` }}
                   >
                     <ConversationPanel
                       conversation={conversation}
