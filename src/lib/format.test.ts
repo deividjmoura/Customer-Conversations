@@ -75,8 +75,8 @@ describe("formatShortDate", () => {
 });
 
 describe("formatRelative", () => {
-  it("retorna um texto relativo", () => {
-    expect(formatRelative(iso(today))).toMatch(/há/);
+  it("retorna um texto relativo para um instante no passado", () => {
+    expect(formatRelative(iso(new Date(Date.now() - 60_000)))).toMatch(/há/);
   });
   it("retorna vazio para null", () => {
     expect(formatRelative(null)).toBe("");
