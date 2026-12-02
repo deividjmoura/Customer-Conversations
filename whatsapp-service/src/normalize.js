@@ -59,11 +59,9 @@ function extractPayload(message) {
 export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
-  // This connector is strictly inbound-only: never persist messages sent by the linked account.
-  // This early discard fully covers outgoing-message protection. An outgoing echo guard
-  // (fingerprint + TTL, as in SEGA_stats_bot) is NOT needed here because the service never
-  // sends messages and thus receives no echoes of its own sends. See docs/echo-guard-decision.md.
-  if (key.fromMe === true) return null;
+  // Persist both directions. For fromMe messages Baileys' remoteJid is the
+  // customer/recipient, so it remains the conversation identity. The service
+  // never sends messages itself; these are WhatsApp-originated account sends.
   const remoteJid = typeof key.remoteJid === "string" ? key.remoteJid : "";
   const remoteJidAlt = typeof key.remoteJidAlt === "string" ? key.remoteJidAlt : "";
   if (
@@ -91,16 +89,20 @@ export function normalizeBaileysMessage(message) {
 
   return {
     external_message_id: key.id.slice(0, 200),
-    direction: "inbound",
+    direction: key.fromMe === true ? "outbound" : "inbound",
     message_type: payload.type,
     content,
     customer_phone: `+${phoneDigits}`,
-    customer_name: typeof message.pushName === "string" && !key.fromMe
-      ? message.pushName.trim().slice(0, 120) || null
-      : null,
-    sender_name: typeof message.pushName === "string" && !key.fromMe
-      ? message.pushName.trim().slice(0, 120) || null
-      : null,
+    customer_name: key.fromMe === true
+      ? null
+      : typeof message.pushName === "string"
+        ? message.pushName.trim().slice(0, 120) || null
+        : null,
+    sender_name: key.fromMe === true
+      ? null
+      : typeof message.pushName === "string"
+        ? message.pushName.trim().slice(0, 120) || null
+        : null,
     sent_at: sentAt,
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
