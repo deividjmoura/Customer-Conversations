@@ -187,7 +187,7 @@ describe("0028 — autorização de envio com escopo de tenant", () => {
 
   it("valida o cliente na mesma organização e telefone E.164 antes de liberar os dados", () => {
     expect(sendBody0028).toContain("cu.organization_id = v_org_id");
-    expect(sendBody0028).toContain("cu.phone_number ~ '^\\\\+[1-9][0-9]{7,14}$'");
+    expect(sendBody0028).toContain("cu.phone_number ~ '^\\+[1-9][0-9]{7,14}$'");
     expect(sendBody0028).toContain("'connection_id', v_connection_id");
     expect(sendBody0028).toContain("'phone', v_phone");
   });
