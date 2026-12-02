@@ -124,21 +124,38 @@ export async function POST(
     return NextResponse.json({ error: "O serviço WhatsApp ainda não está configurado." }, { status: 503 });
   }
 
-  try {
-    const response = await fetch(`${serviceUrl}/send`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${serviceToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        connectionId: conversation.whatsapp_connection_id,
-        phone: customer.phone_number,
-        text,
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(35_000),
+  // A auditoria é iniciada junto com o envio, não depois dele. Assim,
+  // mantemos o registro obrigatório sem acrescentar uma viagem sequencial.
+  const auditPromise = supabase
+    .rpc("record_admin_access", {
+      p_conversation_id: id,
+      p_action: "send_message",
+    })
+    .then(({ error: auditError }) => {
+      if (auditError) console.warn("Outbound message audit failed.");
+    })
+    .catch(() => {
+      console.warn("Outbound message audit failed.");
     });
+
+  try {
+    const [response] = await Promise.all([
+      fetch(`${serviceUrl}/send`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${serviceToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          connectionId: conversation.whatsapp_connection_id,
+          phone: customer.phone_number,
+          text,
+        }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(35_000),
+      }),
+      auditPromise,
+    ]);
     const result = await response.json().catch(() => ({})) as {
       accepted?: unknown;
       messageId?: unknown;
@@ -149,15 +166,6 @@ export async function POST(
         ? result.error
         : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
       return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
-    }
-
-    try {
-      await supabase.rpc("record_admin_access", {
-        p_conversation_id: id,
-        p_action: "send_message",
-      });
-    } catch {
-      console.warn("Outbound message audit failed.");
     }
 
     return NextResponse.json(
