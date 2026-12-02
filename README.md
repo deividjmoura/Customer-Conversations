@@ -1,13 +1,12 @@
 # Customer-Conversations
 
-Módulo de **visualização de conversas de clientes** (WhatsApp) integrado
-ao **Supabase**, com arquitetura preparada para uma futura conexão
-real com o WhatsApp.
+Painel de atendimento WhatsApp integrado ao **Supabase**, com múltiplas
+conexões Baileys isoladas por telefone, histórico centralizado e envio de
+mensagens de texto pelo painel.
 
-> **Escopo:** apenas **visualização**. Não é um CRM, não é um Kanban e
-> não há funcionalidades comerciais adicionais. Também **não** há
-> conexão real com o WhatsApp nesta etapa — apenas a arquitetura e
-> os contratos estão prontos.
+O Supabase continua sendo a fonte de verdade para usuários, organizações,
+conexões, conversas e mensagens. O serviço Baileys mantém uma sessão e um
+diretório de credenciais independentes para cada telefone.
 
 ## Stack
 
