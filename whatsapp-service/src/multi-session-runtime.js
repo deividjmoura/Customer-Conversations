@@ -4,6 +4,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  downloadMediaMessage,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -35,6 +36,9 @@ const PAIRING_CODE_COOLDOWN_MS = 45_000;
 const PAIRING_CODE_TTL_MS = 60_000;
 const PAIRING_SOCKET_WAIT_MS = 10_000;
 const PAIRING_REQUEST_TIMEOUT_MS = 15_000;
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const MAX_QUEUED_MEDIA = 100;
+const MEDIA_DOWNLOAD_CONCURRENCY = 2;
 
 export const defaultFsOps = {
   readFile,
@@ -909,6 +913,7 @@ export class MultiSessionRuntime {
     makeSocket = makeWASocket,
     fsOps = defaultFsOps,
     resolveVersion = null,
+    downloadMedia = downloadMediaMessage,
   }) {
     this.config = config;
     this.supabase = supabase;
@@ -916,6 +921,9 @@ export class MultiSessionRuntime {
     this.makeSocket = makeSocket;
     this.fsOps = fsOps;
     this.resolveVersionImpl = resolveVersion;
+    this.downloadMedia = downloadMedia;
+    this.mediaQueue = [];
+    this.activeMediaDownloads = 0;
     this.sessions = new Map();
     this.stopping = false;
     this.versionPromise = null;
@@ -945,6 +953,10 @@ export class MultiSessionRuntime {
       lastConnectedAt: null,
       pairingCodes: 0,
       restoreSkipped: 0,
+      mediaQueued: 0,
+      mediaDownloaded: 0,
+      mediaDownloadFailed: 0,
+      mediaDownloadSkipped: 0,
     };
   }
 
@@ -1119,6 +1131,7 @@ export class MultiSessionRuntime {
   async ingest(session, messages, source) {
     if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
     const events = [];
+    const mediaCandidates = new Map();
     const lidMapping = session.socket?.signalRepository?.lidMapping;
     for (const message of messages) {
       try {
@@ -1142,8 +1155,20 @@ export class MultiSessionRuntime {
         }
 
         const event = normalizeBaileysMessage(candidate);
-        if (event) events.push(event);
-        else this.metrics.ingestionSkipped += 1;
+        if (event) {
+          events.push(event);
+          if (["image", "audio", "video"].includes(event.message_type)) {
+            mediaCandidates.set(event.external_message_id, {
+              message,
+              metadata: {
+                mimeType: event.media_mime_type,
+                filename: event.media_filename,
+                sizeBytes: event.media_size_bytes,
+                isGif: event.media_is_gif === true,
+              },
+            });
+          }
+        } else this.metrics.ingestionSkipped += 1;
       } catch {
         this.metrics.ingestionFailed += 1;
         this.logger.warn(`Inbound ${source} message normalization failed.`);
@@ -1155,9 +1180,14 @@ export class MultiSessionRuntime {
       (event) => this.supabase.ingest(session.connectionId, { ...event, source }),
       5,
     );
-    for (const outcome of outcomes) {
-      if (outcome.status === "fulfilled") this.metrics.ingestionSucceeded += 1;
-      else {
+    for (let index = 0; index < outcomes.length; index += 1) {
+      const outcome = outcomes[index];
+      if (outcome.status === "fulfilled") {
+        this.metrics.ingestionSucceeded += 1;
+        const event = events[index];
+        const media = mediaCandidates.get(event.external_message_id);
+        if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
+      } else {
         this.metrics.ingestionFailed += 1;
         this.logger.warn(`Inbound ${source} message persistence failed.`);
       }
@@ -1173,6 +1203,98 @@ export class MultiSessionRuntime {
         eligible: events.length,
         succeeded: outcomes.filter((item) => item.status === "fulfilled").length,
         failed: outcomes.filter((item) => item.status === "rejected").length,
+      });
+    }
+  }
+
+  enqueueMediaDownload(session, event, message, metadata) {
+    if (typeof this.supabase?.uploadMedia !== "function" || typeof this.downloadMedia !== "function") {
+      return;
+    }
+    if (this.mediaQueue.length >= MAX_QUEUED_MEDIA) {
+      this.metrics.mediaDownloadSkipped += 1;
+      void this.supabase.setMediaStatus?.(
+        session.connectionId,
+        event.external_message_id,
+        "skipped",
+        metadata,
+      ).catch?.(() => {});
+      return;
+    }
+    this.mediaQueue.push({ session, event, message, metadata });
+    this.metrics.mediaQueued += 1;
+    this.pumpMediaQueue();
+  }
+
+  pumpMediaQueue() {
+    while (this.activeMediaDownloads < MEDIA_DOWNLOAD_CONCURRENCY && this.mediaQueue.length > 0) {
+      const item = this.mediaQueue.shift();
+      this.activeMediaDownloads += 1;
+      void this.downloadAndStoreMedia(item).finally(() => {
+        this.activeMediaDownloads -= 1;
+        this.pumpMediaQueue();
+      });
+    }
+  }
+
+  async downloadAndStoreMedia({ session, event, message, metadata }) {
+    const markStatus = async (status) => {
+      if (typeof this.supabase?.setMediaStatus !== "function") return;
+      try {
+        await this.supabase.setMediaStatus(session.connectionId, event.external_message_id, status, metadata);
+      } catch {
+        this.logger.warn("Could not update WhatsApp media download status.", {
+          connectionId: session.connectionId,
+          status,
+        });
+      }
+    };
+
+    if (Number.isFinite(metadata.sizeBytes) && metadata.sizeBytes > MAX_MEDIA_BYTES) {
+      this.metrics.mediaDownloadSkipped += 1;
+      await markStatus("skipped");
+      return;
+    }
+
+    try {
+      const stream = await this.downloadMedia(
+        message,
+        "stream",
+        {},
+        {
+          logger: this.logger,
+          reuploadRequest: session.socket?.updateMediaMessage,
+        },
+      );
+      const chunks = [];
+      let totalBytes = 0;
+      for await (const chunk of stream) {
+        const part = Buffer.from(chunk);
+        totalBytes += part.length;
+        if (totalBytes > MAX_MEDIA_BYTES) {
+          const error = new Error("media_too_large");
+          error.code = "media_too_large";
+          throw error;
+        }
+        chunks.push(part);
+      }
+      if (totalBytes === 0) throw new Error("empty_media_stream");
+      await this.supabase.uploadMedia(
+        session.connectionId,
+        event.external_message_id,
+        Buffer.concat(chunks, totalBytes),
+        { ...metadata, mimeType: metadata.mimeType || "application/octet-stream" },
+      );
+      this.metrics.mediaDownloaded += 1;
+    } catch (error) {
+      const tooLarge = error?.code === "media_too_large";
+      if (tooLarge) this.metrics.mediaDownloadSkipped += 1;
+      else this.metrics.mediaDownloadFailed += 1;
+      await markStatus(tooLarge ? "skipped" : "failed");
+      this.logger.warn("WhatsApp media download failed.", {
+        connectionId: session.connectionId,
+        mediaType: event.message_type,
+        code: tooLarge ? "media_too_large" : typeof error?.code === "string" ? error.code.slice(0, 40) : "download_failed",
       });
     }
   }

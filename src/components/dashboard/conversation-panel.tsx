@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
 import {
   ACCOUNT_TYPE_LABELS,
@@ -92,11 +93,63 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
         : message.message_type === "video"
           ? VideoIcon
           : FileIcon;
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaState, setMediaState] = useState<"loading" | "pending" | "ready" | "failed" | "unavailable">("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    if (!["image", "audio", "video"].includes(message.message_type) || !message.media_download_status) {
+      setMediaState("unavailable");
+      return;
+    }
+
+    const loadMedia = async () => {
+      try {
+        const response = await fetch(
+          `/api/conversations/${message.conversation_id}/messages/${message.id}/media`,
+          { cache: "no-store" },
+        );
+        if (cancelled) return;
+
+        if (response.status === 202 && attempts < 20) {
+          attempts += 1;
+          setMediaState("pending");
+          timer = setTimeout(() => void loadMedia(), 1500);
+          return;
+        }
+        if (!response.ok) {
+          setMediaState("failed");
+          return;
+        }
+
+        const result = await response.json() as { url?: string };
+        if (cancelled || typeof result.url !== "string" || !result.url) return;
+        setMediaUrl(result.url);
+        setMediaState("ready");
+      } catch {
+        if (!cancelled) setMediaState("failed");
+      }
+    };
+
+    if (message.media_download_status === "pending" || message.media_download_status === "ready") {
+      void loadMedia();
+    } else {
+      setMediaState("failed");
+    }
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [message.conversation_id, message.id, message.message_type, message.media_download_status]);
 
   return (
     <div
       className={cn(
-        "mt-1.5 max-w-xs rounded-xl p-2.5",
+        "mt-1.5 max-w-sm rounded-xl p-2.5",
         outbound
           ? "bg-white/12 ring-1 ring-inset ring-white/15"
           : "bg-raised ring-1 ring-inset ring-line",
@@ -117,32 +170,77 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
           </p>
           <p className={cn("text-[11px]", outbound ? "text-white/70" : "text-ink-faint")}>
             {formatBytes(message.media_size_bytes) || MESSAGE_TYPE_LABELS[message.message_type]}
+            {mediaState === "pending" || mediaState === "loading" ? " · preparando" : ""}
+            {mediaState === "failed" || mediaState === "unavailable" ? " · indisponível" : ""}
           </p>
         </div>
-        <span
-          title="Download indisponível nesta versão"
-          className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-lg",
-            outbound ? "text-white/45" : "text-ink-faint",
-          )}
-        >
-          <DownloadIcon className="h-4 w-4" />
-        </span>
+        {mediaUrl ? (
+          <a
+            href={mediaUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            download={message.media_filename ?? undefined}
+            aria-label="Abrir ou baixar mídia"
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded-lg",
+              outbound ? "text-white/85 hover:bg-white/10" : "text-ink-subtle hover:bg-surface",
+            )}
+          >
+            <DownloadIcon className="h-4 w-4" />
+          </a>
+        ) : (
+          <span className={cn("flex h-7 w-7 items-center justify-center", outbound ? "text-white/45" : "text-ink-faint")}>
+            {mediaState === "pending" || mediaState === "loading" ? <Spinner className="h-3.5 w-3.5" /> : <DownloadIcon className="h-4 w-4" />}
+          </span>
+        )}
       </div>
-      {message.message_type === "image" && (
-        <div
-          className={cn(
-            "mt-2 flex h-28 items-center justify-center rounded-lg",
-            outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
-          )}
-        >
+
+      {mediaUrl && message.message_type === "image" && (
+        <div className="mt-2 overflow-hidden rounded-lg bg-surface">
+          <Image
+            src={mediaUrl}
+            alt={message.content || message.media_filename || "Imagem recebida"}
+            width={640}
+            height={480}
+            unoptimized
+            className="h-auto max-h-80 w-full object-contain"
+          />
+        </div>
+      )}
+
+      {mediaUrl && message.message_type === "audio" && (
+        <audio
+          controls
+          preload="metadata"
+          src={mediaUrl}
+          className="mt-2 w-full"
+        />
+      )}
+
+      {mediaUrl && message.message_type === "video" && (
+        <video
+          controls={!message.media_is_gif}
+          autoPlay={message.media_is_gif === true}
+          loop={message.media_is_gif === true}
+          muted={message.media_is_gif === true}
+          playsInline
+          preload="metadata"
+          src={mediaUrl}
+          className="mt-2 max-h-80 w-full rounded-lg bg-black"
+        />
+      )}
+
+      {!mediaUrl && message.message_type === "image" && (
+        <div className={cn(
+          "mt-2 flex h-24 items-center justify-center rounded-lg",
+          outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
+        )}>
           <ImageIcon className="h-6 w-6" />
         </div>
       )}
     </div>
   );
 }
-
 function MessageBubble({ message }: { message: Message }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;

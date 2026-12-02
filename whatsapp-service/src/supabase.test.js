@@ -149,3 +149,45 @@ test("exclusão de cadastro usa RPC service_role com conexão e telefone explíc
     stub.restore();
   }
 });
+
+
+test("envia mídia para bucket privado e associa o objeto à mensagem", async () => {
+  const stub = stubFetch(() => jsonResponse({ ok: true }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.uploadMedia(
+      CONFIG.connectionId,
+      "MSG:123",
+      Buffer.from("fake-image-bytes"),
+      { mimeType: "image/jpeg", filename: "foto.jpg", isGif: false },
+    );
+    assert.match(result.storagePath, new RegExp(`^${CONFIG.connectionId}/`));
+    assert.match(stub.calls[0].url, /\/storage\/v1\/object\/whatsapp-media\//);
+    assert.equal(stub.calls[0].init.method, "POST");
+    assert.equal(stub.calls[0].init.headers["Content-Type"], "image/jpeg");
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    assert.match(stub.calls[1].url, /attach_baileys_message_media$/);
+    assert.equal(stub.calls[1].body.p_status, "ready");
+    assert.equal(stub.calls[1].body.p_storage_path, result.storagePath);
+    assert.equal(stub.calls[1].body.p_external_message_id, "MSG:123");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("recusa MIME de mídia não permitido antes de enviar ao Storage", async () => {
+  const stub = stubFetch(() => jsonResponse({}));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(
+      () => rpc.uploadMedia(CONFIG.connectionId, "MSG:124", Buffer.from("bytes"), {
+        mimeType: "application/x-executable",
+        filename: "payload.bin",
+      }),
+      /unsupported_media_type/,
+    );
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});

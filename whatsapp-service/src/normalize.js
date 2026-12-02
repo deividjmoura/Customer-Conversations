@@ -50,6 +50,8 @@ function extractPayload(message) {
         filename: typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null,
         size_bytes: Number.isSafeInteger(Number(media.fileLength))
           ? Number(media.fileLength) : null,
+        is_gif: key === "videoMessage" && media.gifPlayback === true
+          || typeof media.mimetype === "string" && media.mimetype.toLowerCase() === "image/gif",
       },
     };
   }
@@ -107,5 +109,6 @@ export function normalizeBaileysMessage(message) {
     media_mime_type: payload.media?.mime_type ?? null,
     media_filename: payload.media?.filename ?? null,
     media_size_bytes: payload.media?.size_bytes ?? null,
+    media_is_gif: payload.media?.is_gif === true,
   };
 }
