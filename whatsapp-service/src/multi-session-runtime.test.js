@@ -1199,6 +1199,36 @@ test("sincroniza foto de perfil pela sessão proprietária e respeita cache", as
   assert.equal(calls.length, 1);
 });
 
+test("descarta resultado de foto quando o socket da conexão foi substituído", async () => {
+  const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
+  let resolvePicture;
+  const oldSocket = {
+    profilePictureUrl() {
+      return new Promise((resolve) => {
+        resolvePicture = resolve;
+      });
+    },
+  };
+  const session = { connectionId: LEGACY_ID, socket: oldSocket };
+  let persisted = 0;
+  runtime.supabase.syncCustomerProfile = async () => {
+    persisted += 1;
+    return true;
+  };
+
+  const pending = runtime.syncCustomerProfile(session, {
+    customer_phone: `+${MAIN_PHONE}`,
+    customer_name: "Cliente",
+  });
+  await waitFor(() => typeof resolvePicture === "function");
+  session.socket = { async profilePictureUrl() { return null; } };
+  resolvePicture("https://pps.whatsapp.net/old-session.jpg");
+  await pending;
+
+  assert.equal(persisted, 0);
+  assert.equal(runtime.customerProfileCache.has(`${LEGACY_ID}:${MAIN_PHONE}`), false);
+});
+
 test("limita o cache de perfis e remove primeiro as entradas menos recentes", async () => {
   const { runtime } = await createRuntime({ connectionId: LEGACY_ID });
   runtime.supabase.syncCustomerProfile = async () => true;
