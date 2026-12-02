@@ -17,8 +17,8 @@ const nextConfig = {
     return [
       {
         // Cabeçalhos de segurança para toda a aplicação. O CSP permite
-        // scripts/estilos inline (padrão do Next.js/React) e restringe fontes
-        // a origem da aplicação e ao Supabase Storage (img/connect).
+        // scripts/estilos inline (padrão do Next.js/React), conexões HTTPS
+        // necessárias à aplicação e WebSocket apenas para o Supabase Realtime.
         source: "/(.*)",
         headers: [
           {
