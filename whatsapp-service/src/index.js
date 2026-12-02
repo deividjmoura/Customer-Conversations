@@ -99,6 +99,24 @@ async function handleDisconnect(connectionId, response) {
   }
 }
 
+async function handleDeleteRegistration(connectionId, request, response) {
+  if (requireEnabled(response)) return;
+  let body = {};
+  try {
+    body = await readJson(request);
+  } catch {
+    return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" });
+  }
+  const expectedPhone = typeof body.expectedPhone === "string" ? body.expectedPhone.trim() : "";
+  if (!expectedPhone) return sendJson(response, 400, { error: "Confirme o telefone exato antes de excluir.", code: "invalid_phone_confirmation" });
+  try {
+    const result = await runtime.deleteUnpairedRegistration(connectionId, expectedPhone);
+    return sendJson(response, 200, { ok: true, connection: result });
+  } catch (error) {
+    return failed(response, error, { connectionId, action: "delete-registration" });
+  }
+}
+
 async function handleReset(connectionId, request, response) {
   if (requireEnabled(response)) return;
   let body = {};
@@ -185,6 +203,7 @@ function startHttpServer() {
       if (scoped.action === "reconnect" && request.method === "POST") return handleReconnect(scoped.connectionId, response);
       if (scoped.action === "disconnect" && request.method === "POST") return handleDisconnect(scoped.connectionId, response);
       if (scoped.action === "reset" && request.method === "POST") return handleReset(scoped.connectionId, request, response);
+      if (scoped.action === "delete-registration" && request.method === "DELETE") return handleDeleteRegistration(scoped.connectionId, request, response);
       if (scoped.action === "send" && request.method === "POST") {
         let body = {};
         try {
