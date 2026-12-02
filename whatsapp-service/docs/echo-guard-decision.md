@@ -2,47 +2,40 @@
 
 ## Contexto
 
-No `SEGA_stats_bot/whatsapp-service`, o `createOutgoingEchoGuard` (em
-`src/messageSafety.js`) existe porque o bot **envia** mensagens. O WhatsApp
-ecoa mensagens enviadas de volta para o socket (como eventos `fromMe`) antes
-ou logo após o `sendMessage` retornar. O guard registra fingerprints
-(jid + texto) e IDs de mensagens já enviadas para descartar esses ecos e
-evitar duplicatas ou processamento indevido.
+Este serviço é somente leitura no sentido de que o painel não envia mensagens.
+Ainda assim, o socket Baileys recebe eventos de mensagens enviadas pela própria
+conta vinculada (`key.fromMe === true`) e precisa registrá-las no histórico
+como mensagens `outbound`.
 
-## Por que não é necessário neste serviço
+## Por que não é necessário um echo guard
 
-Este serviço é **estritamente somente leitura**:
+1. O serviço não chama `sendMessage` nem envia respostas pelo painel.
+2. Mensagens próprias recebidas do WhatsApp são eventos legítimos de histórico,
+   não ecos de uma operação de envio iniciada pelo serviço.
+3. A tabela `messages` possui unicidade por conversa e ID externo, e a RPC de
+   ingestão trata entregas duplicadas de forma idempotente.
 
-1. **Não há envio de mensagens.** Sem `sendMessage`, o WhatsApp não gera
-   ecos de mensagens próprias para este socket.
-2. **As mensagens próprias são descartadas antecipadamente.** Em
-   `whatsapp-service/src/normalize.js`, `normalizeBaileysMessage` retorna
-   `null` imediatamente quando `key.fromMe === true`, antes de qualquer
-   tentativa de persistência.
-3. **Não há respostas automáticas, comandos ou processamento de grupos.**
-
-Portanto, o mecanismo de fingerprint + TTL do SEGA não tem utilidade aqui:
-não há mensagens próprias a persistir e não há ecos a descartar.
+Portanto, um fingerprint + TTL para descartar mensagens próprias causaria
+perda de histórico e não oferece benefício neste serviço.
 
 ## Decisão
 
-**Não implementar** o `outgoingEchoGuard`. O descarte antecipado de `fromMe`
-em `normalize.js` já cobre completamente o objetivo "nunca persistir
-mensagens próprias" e "não criar falsos positivos que descartem mensagens
-legítimas de clientes" — implementar o guard adicionaria estado mutável e
-complexidade sem benefício.
+**Não implementar** `outgoingEchoGuard`. Persistir eventos `fromMe` como
+`direction = 'outbound'`, mantendo o painel estritamente somente leitura.
+O painel apenas exibe as mensagens que foram enviadas diretamente no WhatsApp.
 
 ## Garantias mantidas
 
-- Mensagens `fromMe` (próprias da conta) são descartadas antes da persistência.
-- Mensagens de clientes (`notify`/`append`, não `fromMe`) seguem para a
-  normalização e persistência normal.
-- Eventos `requestId` (sincronização de histórico) são descartados
-  defensivemente no `index.js`, independente do eco.
+- Mensagens de clientes são persistidas como `inbound`.
+- Mensagens enviadas pela conta conectada são persistidas como `outbound`.
+- Mensagens próprias não incrementam o contador de não lidas.
+- Eventos `requestId` de sincronização de histórico continuam descartados no
+  `index.js`.
+- Duplicatas são evitadas pela chave externa única por conversa.
+- Mensagens de grupos e status continuam fora do escopo.
 
 ## Testes associados
 
-- `normalize.test.js`: "descarta mensagens enviadas pela própria conta"
-  cobre o descarte de `fromMe`.
-- `normalize.test.js`: "ignora grupos, status, broadcast e identificadores
-  LID" cobre o descarte de eventos não relevantes sem usar eco guard.
+- `normalize.test.js`: verifica mensagens `inbound` e `outbound`.
+- `normalize.test.js`: verifica descarte de grupos, status, broadcast e LIDs
+  sem JID de telefone resolvido.
