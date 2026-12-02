@@ -72,6 +72,25 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  async function handleAvatar(connectionId, request, response) {
+    if (requireEnabled(response)) return;
+    let body = {};
+    try {
+      body = await readJson(request);
+    } catch {
+      return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" });
+    }
+    const normalized = normalizePairingPhone(body.phone);
+    if (!normalized.ok) {
+      return sendJson(response, 400, { error: normalized.error, code: "invalid_phone" });
+    }
+    try {
+      return sendJson(response, 200, await runtime.profilePicture(connectionId, normalized.phone));
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "avatar" });
+    }
+  }
+
   async function handleStatus(connectionId, response) {
     if (requireEnabled(response)) return;
     try {
@@ -201,6 +220,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
       if (!scoped.action) return sendJson(response, 404, { error: "not_found", code: "not_found" });
       if (scoped.action === "pairing" && request.method === "POST") return handlePairing(scoped.connectionId, request, response);
       if (scoped.action === "status" && request.method === "GET") return handleStatus(scoped.connectionId, response);
+      if (scoped.action === "avatar" && request.method === "POST") return handleAvatar(scoped.connectionId, request, response);
       if (scoped.action === "reconnect" && request.method === "POST") return handleReconnect(scoped.connectionId, response);
       if (scoped.action === "disconnect" && request.method === "POST") return handleDisconnect(scoped.connectionId, response);
       if (scoped.action === "reset" && request.method === "POST") return handleReset(scoped.connectionId, request, response);
