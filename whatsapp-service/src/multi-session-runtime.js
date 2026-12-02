@@ -10,7 +10,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { normalizeBaileysMessage } from "./normalize.js";
+import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
@@ -147,6 +147,39 @@ function naiveLogger() {
  * Completa os métodos ausentes com no-ops, preservando os originais por
  * delegação. Não altera o comportamento do cache nem a persistência das chaves.
  */
+function contactPhoneFromValue(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let candidate = value.trim();
+  if (candidate.endsWith("@s.whatsapp.net")) {
+    candidate = candidate.slice(0, -"@s.whatsapp.net".length).split(":")[0];
+  } else if (candidate.includes("@")) {
+    return null;
+  }
+  const digits = candidate.replace(/\D/g, "");
+  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+}
+
+async function resolveBaileysContactPhone(contact, lidMapping) {
+  for (const value of [contact?.phoneNumber, contact?.id, contact?.lid]) {
+    const phone = contactPhoneFromValue(value);
+    if (phone) return phone;
+  }
+
+  if (typeof lidMapping?.getPNForLID !== "function") return null;
+  const lids = [contact?.id, contact?.lid].filter(
+    (value) => typeof value === "string" && value.endsWith("@lid"),
+  );
+  for (const lid of lids) {
+    try {
+      const phone = contactPhoneFromValue(await lidMapping.getPNForLID(lid));
+      if (phone) return phone;
+    } catch {
+      // A missing LID mapping is normal during partial history sync.
+    }
+  }
+  return null;
+}
+
 const BAILEYS_LOGGER_METHODS = ["trace", "debug", "info", "warn", "error", "fatal"];
 
 export function baileysCompatibleLogger(logger) {
@@ -426,7 +459,8 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("messaging-history.set", async ({ messages, syncType, isLatest, progress }) => {
+    socket.ev.on("messaging-history.set", async ({ messages, contacts, syncType, isLatest, progress }) => {
+      if (socket !== this.socket) return;
       const count = Array.isArray(messages) ? messages.length : 0;
       this.historyMessages += count;
       this.runtime.metrics.historyBatches += 1;
@@ -438,7 +472,20 @@ export class WhatsAppSession {
         isLatest: isLatest ?? null,
         progress: progress ?? null,
       });
+      // A lista de contatos faz parte do próprio evento de histórico. Ela deve
+      // ser processada junto com as mensagens, não descartada silenciosamente.
       await this.runtime.ingest(this, messages, "history");
+      await this.runtime.syncContacts(this, contacts);
+    });
+
+    socket.ev.on("contacts.upsert", async (contacts) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, contacts);
+    });
+
+    socket.ev.on("contacts.update", async (contacts) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, contacts);
     });
 
     socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
@@ -1106,6 +1153,10 @@ export class MultiSessionRuntime {
       ingestionSkipped: 0,
       historyBatches: 0,
       historyMessagesReceived: 0,
+      contactsReceived: 0,
+      contactSyncBatches: 0,
+      contactNamesUpdated: 0,
+      contactSyncFailed: 0,
       liveBatches: 0,
       liveMessagesReceived: 0,
       liveNotifyBatches: 0,
@@ -1293,6 +1344,55 @@ export class MultiSessionRuntime {
       throw new PairingError("supabase_unavailable", "Serviço sem acesso ao Supabase.", 503);
     }
     return this.supabase.getConfiguredPhone(connectionId);
+  }
+
+  async syncContacts(session, contacts) {
+    if (
+      !Array.isArray(contacts) ||
+      contacts.length === 0 ||
+      typeof this.supabase?.syncContactNames !== "function"
+    ) return 0;
+
+    this.metrics.contactsReceived += contacts.length;
+    const lidMapping = session.socket?.signalRepository?.lidMapping;
+    const byPhone = new Map();
+
+    for (const contact of contacts) {
+      const name = normalizeBaileysContactName(contact);
+      if (!name) continue;
+      const phone = await resolveBaileysContactPhone(contact, lidMapping);
+      if (!phone) continue;
+
+      // Vários identificadores/eventos podem apontar para o mesmo telefone.
+      // O último contato válido do lote vence, sem duplicar a chamada ao banco.
+      byPhone.set(phone, name);
+    }
+
+    const entries = [...byPhone].map(([phone, name]) => ({
+      phone_number: phone,
+      display_name: name,
+    }));
+    let updatedTotal = 0;
+
+    for (let offset = 0; offset < entries.length; offset += 100) {
+      const batch = entries.slice(offset, offset + 100);
+      try {
+        const result = await this.supabase.syncContactNames(session.connectionId, batch);
+        const updated = Number(result);
+        updatedTotal += Number.isSafeInteger(updated) && updated >= 0 ? updated : batch.length;
+        this.metrics.contactSyncBatches += 1;
+      } catch {
+        this.metrics.contactSyncFailed += 1;
+        // Não registrar telefone, nome nem payload do contato.
+        this.logger.warn("WhatsApp contact name sync failed.", {
+          connectionId: session.connectionId,
+          contacts: batch.length,
+        });
+      }
+    }
+
+    this.metrics.contactNamesUpdated += updatedTotal;
+    return updatedTotal;
   }
 
   async ingest(session, messages, source) {
@@ -1554,6 +1654,10 @@ export class MultiSessionRuntime {
       ingestionSkipped: this.metrics.ingestionSkipped,
       historyBatches: this.metrics.historyBatches,
       historyMessagesReceived: this.metrics.historyMessagesReceived,
+      contactsReceived: this.metrics.contactsReceived,
+      contactSyncBatches: this.metrics.contactSyncBatches,
+      contactNamesUpdated: this.metrics.contactNamesUpdated,
+      contactSyncFailed: this.metrics.contactSyncFailed,
       liveBatches: this.metrics.liveBatches,
       liveMessagesReceived: this.metrics.liveMessagesReceived,
       liveNotifyBatches: this.metrics.liveNotifyBatches,
