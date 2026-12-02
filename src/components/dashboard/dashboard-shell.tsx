@@ -163,7 +163,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         const incoming = body.messages ?? [];
         setMessagesCache((previous) => ({
           ...previous,
-          [id]: older ? mergeConversationMessages(previous[id] ?? [], incoming) : mergeConversationMessages(messagesRef.current[id] ?? [], incoming),
+          [id]: mergeConversationMessages(previous[id] ?? [], incoming),
         }));
         setPageState((previous) => ({
           ...previous,
