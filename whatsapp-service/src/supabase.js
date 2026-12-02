@@ -109,7 +109,7 @@ export function createSupabaseRpc(config) {
       }
       const mimeType = String(metadata?.mimeType || "").split(";")[0].trim().toLowerCase();
       const extension = mediaExtension(mimeType);
-      if (!extension || !/^(image|audio|video)\\//.test(mimeType)) {
+      if (!extension || !["image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))) {
         throw new Error("unsupported_media_type");
       }
       const objectId = Buffer.from(String(externalMessageId)).toString("base64url").slice(0, 96);
