@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { MultiSessionRuntime } from "./multi-session-runtime.js";
 import { SESSION_MARKERS } from "./multi-session-helpers.js";
 
@@ -58,8 +59,12 @@ function createFakeSocket() {
 
 function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const calls = [];
+  const mediaUploads = [];
+  const mediaStatuses = [];
   return {
     calls,
+    mediaUploads,
+    mediaStatuses,
     async listConnections() {
       return connections;
     },
@@ -76,10 +81,24 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
       calls.push({ op: "delete", connectionId, expectedPhone });
       return { connection_id: connectionId, deleted: true };
     },
+    async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
+      mediaUploads.push({ connectionId, externalMessageId, buffer, metadata });
+      return { storagePath: `${connectionId}/media.jpg` };
+    },
+    async setMediaStatus(connectionId, externalMessageId, status, metadata) {
+      mediaStatuses.push({ connectionId, externalMessageId, status, metadata });
+    },
   };
 }
 
-async function createRuntime({ connections = [], phones = {}, config = {}, connectionId = null, multiSession = true } = {}) {
+async function createRuntime({
+  connections = [],
+  phones = {},
+  config = {},
+  connectionId = null,
+  multiSession = true,
+  downloadMedia = async () => Readable.from([Buffer.from("media")]),
+} = {}) {
   const authDir = await mkdtemp(join(tmpdir(), "wa-runtime-"));
   const sockets = [];
   const supabase = createFakeSupabase({ connections, phones });
@@ -93,6 +112,7 @@ async function createRuntime({ connections = [], phones = {}, config = {}, conne
       sockets.push(socket);
       return socket;
     },
+    downloadMedia,
   });
   return { runtime, authDir, sockets, supabase };
 }
@@ -711,4 +731,54 @@ test("bloqueia exclusão enquanto houver socket ou pareamento em andamento", asy
     (error) => error.code === "connection_session_busy" && error.status === 409,
   );
   assert.equal(supabase.calls.some((call) => call.op === "delete"), false);
+});
+
+
+test("baixa mídia em segundo plano e a envia ao armazenamento privado", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async (message, mode, options, context) => {
+      assert.equal(mode, "stream");
+      assert.equal(typeof context.logger.info, "function");
+      return Readable.from([Buffer.from("image-part-1"), Buffer.from("-part-2")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: { imageMessage: { mimetype: "image/jpeg", fileLength: 18, fileName: "foto.jpg" } },
+  };
+
+  await runtime.ingest(session, [message], "live");
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
+  assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
+  assert.equal(supabase.mediaUploads[0].connectionId, SECOND_ID);
+  assert.equal(supabase.mediaUploads[0].externalMessageId, "MEDIA-001");
+  assert.equal(supabase.mediaUploads[0].buffer.toString(), "image-part-1-part-2");
+  assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/jpeg");
+});
+
+test("ignora mídia acima do limite sem tentar baixá-la", async () => {
+  let downloadCalls = 0;
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      downloadCalls += 1;
+      return Readable.from([Buffer.from("too large")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-LARGE", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: { imageMessage: { mimetype: "image/jpeg", fileLength: 26 * 1024 * 1024 } },
+  };
+
+  await runtime.ingest(session, [message], "live");
+  assert.equal(await waitFor(() => supabase.mediaStatuses.length === 1), true);
+  assert.equal(downloadCalls, 0);
+  assert.equal(supabase.mediaStatuses[0].status, "skipped");
 });
