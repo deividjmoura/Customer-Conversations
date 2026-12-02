@@ -110,6 +110,28 @@ test("não engole outros erros do Supabase nem vaza corpo de erro", async () => 
   }
 });
 
+test("persiste metadados de perfil do cliente com RPC escopada por conexão", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.syncCustomerProfile(CONFIG.connectionId, {
+      phone: "+5547990001111",
+      name: "Cliente WhatsApp",
+      avatarUrl: "https://pps.whatsapp.net/profile.jpg",
+    });
+    assert.equal(result, true);
+    assert.match(stub.calls[0].url, /sync_baileys_customer_profile$/);
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_customer_phone: "+5547990001111",
+      p_customer_name: "Cliente WhatsApp",
+      p_avatar_url: "https://pps.whatsapp.net/profile.jpg",
+    });
+  } finally {
+    stub.restore();
+  }
+});
+
 test("usa a chave de serviço nas chamadas ao inventário de conexões", async () => {
   const stub = stubFetch(() =>
     jsonResponse([
