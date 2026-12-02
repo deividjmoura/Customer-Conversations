@@ -106,6 +106,7 @@ Autenticação: `Authorization: Bearer <WHATSAPP_PAIRING_TOKEN>` em todas as rot
 | `POST /connections/<id>/reset` | Limpa o diretório de autenticação; exige `confirm` para sessão registrada e conectada. |
 | `POST /send` | Contrato de produção usado pelo app: `{ connectionId, phone, text }` → `{ accepted: true, messageId }`. Usa apenas a sessão do `connectionId`; persiste outbound (`source=live`) antes do aceite. |
 | `POST /connections/<id>/send` | Mesmo contrato sem `connectionId` no corpo. |
+| `POST /connections/<id>/send-media` | `{ phone, base64, mimeType, filename, caption, ptt, requestId }` → `{ accepted, messageId, mediaStored }`. Valida assinatura real, MIME, extensão e limite de 25 MiB; persiste no bucket privado. A chave `requestId` impede envio duplicado em reenvios e deixa solicitações ambíguas bloqueadas para conferência. |
 | `POST /pairing`, `/reconnect`, `/disconnect`, `/reset`; `GET /status` | Rotas legadas da conexão de `WHATSAPP_CONNECTION_ID`. |
 
 A porta vem de `PORT` (Railway injeta `8080`); o domínio público deve usar o mesmo *target port*. Sintoma de porta divergente: 502 em ~1 ms sem log de pareamento.
