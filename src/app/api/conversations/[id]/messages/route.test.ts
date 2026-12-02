@@ -214,4 +214,102 @@ describe("POST /api/conversations/[id]/messages", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
   });
+
+  // -------------------------------------------------------------------
+  // Origem e tenant — integração do trabalho da PR #13 (6f70ab1):
+  // a fonte confiável é `request.nextUrl.origin` (o host que REALMENTE
+  // recebeu a requisição, derivado da conexão pelo runtime — nunca de
+  // headers do cliente). `Forwarded`/`X-Forwarded-*` são forjáveis e por
+  // isso NUNCA entram na decisão; `Origin` ausente cai para `Referer`
+  // (mesma política do restante das rotas administrativas).
+  // -------------------------------------------------------------------
+
+  it("aceita referer same-origin quando o Origin está ausente", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "outbound-ref" }), { status: 200 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { referer: `${SITE}/dashboard`, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+
+    expect(response.status).toBe(200);
+    fetchMock.mockRestore();
+  });
+
+  it("headers forwarded forjados pelo cliente não liberam origem cross-site", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: {
+        origin: "https://attacker.example",
+        // Forjados: tentativa de fazer o backend acreditar que o pedido
+        // chegou por HTTPS no domínio público. A rota os ignora.
+        forwarded: "for=10.0.0.1;host=app.example.com;proto=https",
+        "x-forwarded-host": SITE.replace("https://", ""),
+        "x-forwarded-proto": "https",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("origem ausente e inválida é bloqueada antes de qualquer acesso", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+
+    expect(response.status).toBe(403);
+    expect(createClientMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("conversa de outro tenant é invisível (RLS devolve null) e o envio é recusado", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    supabaseMock.from.mockImplementation((table: string) => {
+      if (table === "profiles") {
+        return {
+          select: () => ({
+            eq: () => ({ single: async () => ({ data: { role: "admin" } }) }),
+          }),
+        };
+      }
+      // RLS: conversa de outra organização não aparece para o cliente.
+      if (table === "conversations") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    const request = new NextRequest(`${SITE}/api/conversations/conversation-1/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: "conversation-1" }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.error).toContain("sem permissão");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(supabaseMock.rpc).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
 });

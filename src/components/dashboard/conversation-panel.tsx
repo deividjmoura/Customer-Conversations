@@ -2,8 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
-import type { ConversationSummary, Message, QuickReply } from "@/lib/types";
-import {
+import type { ConversationSummary, Message, QuickReply } from "@/lib/types";import {
   ACCOUNT_TYPE_LABELS,
   CONNECTION_STATUS_LABELS,
   CONVERSATION_STATUS_LABELS,
@@ -209,12 +208,14 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
       )}
 
       {mediaUrl && message.message_type === "audio" && (
-        <audio
-          controls
-          preload="metadata"
-          src={mediaUrl}
-          className="mt-2 w-full"
-        />
+        <div className="mt-2 flex h-14 w-full items-center rounded-lg bg-surface px-3 ring-1 ring-line">
+          <audio
+            controls
+            preload="metadata"
+            src={mediaUrl}
+            className="w-full"
+          />
+        </div>
       )}
 
       {mediaUrl && message.message_type === "video" && (
@@ -230,12 +231,34 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
         />
       )}
 
+      {/* Reserva de altura estável enquanto a URL assinada não chegou: evita
+          o salto que escondia as últimas mensagens após o posicionamento
+          inicial. A proporção dos placeholders segue a capa usada na
+          renderização final (imagem 4:3 limitada a max-h-80, vídeo 16:9). */}
       {!mediaUrl && message.message_type === "image" && (
         <div className={cn(
-          "mt-2 flex h-24 items-center justify-center rounded-lg",
+          "mt-2 flex aspect-[4/3] max-h-80 w-full items-center justify-center rounded-lg",
           outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
         )}>
           <ImageIcon className="h-6 w-6" />
+        </div>
+      )}
+
+      {!mediaUrl && message.message_type === "audio" && (
+        <div className={cn(
+          "mt-2 flex h-14 w-full items-center justify-center rounded-lg",
+          outbound ? "bg-white/10 text-white/50" : "bg-surface text-ink-faint ring-1 ring-line",
+        )}>
+          <AudioIcon className="h-5 w-5" />
+        </div>
+      )}
+
+      {!mediaUrl && message.message_type === "video" && (
+        <div className={cn(
+          "mt-2 flex aspect-video max-h-80 w-full items-center justify-center rounded-lg bg-black",
+          outbound ? "text-white/50" : "text-ink-faint",
+        )}>
+          <VideoIcon className="h-6 w-6" />
         </div>
       )}
     </div>
@@ -350,6 +373,7 @@ export function ConversationPanel({
   onSendMessage,
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const firstMessageId = messages.length > 0 ? messages[0].id : null;
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
   const initializedConversationRef = useRef<string | null>(null);
@@ -358,6 +382,22 @@ export function ConversationPanel({
   const olderLoadScrollHeightRef = useRef<number | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [hasNew, setHasNew] = useState(false);
+  // Espelho de atBottom para o ResizeObserver decidir sem recriar o observer
+  // (e sem capturar valor obsoleto em closure).
+  const atBottomRef = useRef(true);
+  const loadingOlderRef = useRef(false);
+  loadingOlderRef.current = loadingOlder;
+  const hasMessages = !loading && !error && messages.length > 0;
+
+  // `behavior: "smooth"` em JS ignora o CSS `scroll-behavior` (e, portanto, a
+  // preferência reduced-motion). Respeitar explicitamente.
+  const preferredScrollBehavior = (): ScrollBehavior =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth";
+
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -381,6 +421,7 @@ export function ConversationPanel({
       lastMessageIdRef.current = lastMessageId;
       olderLoadScrollHeightRef.current = null;
       element.scrollTop = element.scrollHeight;
+      atBottomRef.current = true;
       setAtBottom(true);
       setHasNew(false);
       return;
@@ -411,24 +452,70 @@ export function ConversationPanel({
 
     // Só acompanha mensagens novas quando o usuário já estava no fim.
     if (atBottom) {
-      element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+      element.scrollTo({ top: element.scrollHeight, behavior: preferredScrollBehavior() });
       setHasNew(false);
     } else {
       setHasNew(true);
     }
   }, [firstMessageId, lastMessageId, conversation.id, loading, loadingOlder, atBottom]);
 
+  /**
+   * C1/C3 — reancoragem por mudança REAL de altura do conteúdo.
+   *
+   * Mídia (imagem/áudio/vídeo) monta depois que a URL assinada chega e o
+   * placeholder cresce para o tamanho final; o efeito por IDs não enxerga
+   * isso (nenhum ID muda) e o fundo real descia sem correção, escondendo as
+   * mensagens mais recentes atrás do campo de digitação. O ResizeObserver
+   * observa o conteúdo interno e, enquanto o usuário está no fundo (ou logo
+   * após o posicionamento inicial), reaplica `scrollTop = scrollHeight`
+   * SEM animação — assim rajadas do Realtime não perseguem um alvo
+   * obsoleto de `scrollTo({ behavior: "smooth" })`.
+   *
+   * - Usuário lendo mensagens antigas (`atBottom === false`): não reancora.
+   * - `loadingOlder`: observer fica em pausa; a compensação de altura da
+   *   paginação (`olderLoadScrollHeightRef`) permanece a única fonte.
+   * - Sem loop: ajustar o `scrollTop` do contêiner não altera a altura do
+   *   conteúdo observado; alturas repetidas e a primeira medição são
+   *   ignoradas.
+   */
+  useEffect(() => {
+    const content = contentRef.current;
+    const element = scrollRef.current;
+    if (!content || !element || typeof ResizeObserver === "undefined") return;
+
+    let lastHeight = 0;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const height = entry.contentRect.height;
+      if (height === lastHeight) return;
+      const firstMeasurement = lastHeight === 0;
+      lastHeight = height;
+      if (firstMeasurement) return;
+      if (loadingOlderRef.current) return;
+      if (!atBottomRef.current) return;
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (distance > 1) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [conversation.id, loading, error, hasMessages]);
+
   const handleScroll = () => {
     const element = scrollRef.current;
     if (!element) return;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const nearBottom = distance < 80;
+    atBottomRef.current = nearBottom;
     setAtBottom(nearBottom);
     if (nearBottom) setHasNew(false);
   };
 
   const scrollToBottom = () => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    scrollRef.current?.scrollTo({
+      top: scrollRef.current.scrollHeight,
+      behavior: preferredScrollBehavior(),
+    });
     setHasNew(false);
   };
 
@@ -526,6 +613,7 @@ export function ConversationPanel({
         <div
           ref={scrollRef}
           onScroll={handleScroll}
+          data-testid="conversation-scroll"
           className="h-full overflow-y-auto overscroll-contain"
         >
           {loading ? (
@@ -549,7 +637,7 @@ export function ConversationPanel({
               description="Esta conversa ainda não tem mensagens. O histórico mostra apenas o que o WhatsApp entregou."
             />
           ) : (
-            <>
+            <div ref={contentRef}>
               {hasMore && (
                 <div className="flex justify-center px-4 pt-4">
                   <Button
@@ -565,7 +653,7 @@ export function ConversationPanel({
                 </div>
               )}
               <MessageList messages={messages} />
-            </>
+            </div>
           )}
         </div>
 
