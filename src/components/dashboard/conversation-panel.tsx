@@ -171,7 +171,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
           <p className={cn("text-[11px]", outbound ? "text-white/70" : "text-ink-faint")}>
             {formatBytes(message.media_size_bytes) || MESSAGE_TYPE_LABELS[message.message_type]}
             {mediaState === "pending" || mediaState === "loading" ? " · preparando" : ""}
-            {mediaState === "failed" ? " · indisponível" : ""}
+            {mediaState === "failed" || mediaState === "unavailable" ? " · indisponível" : ""}
           </p>
         </div>
         {mediaUrl ? (
