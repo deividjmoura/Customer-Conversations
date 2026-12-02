@@ -30,6 +30,7 @@ import {
   InfoIcon,
   MessageSquareIcon,
   PanelRightIcon,
+  ChevronDownIcon,
   PhoneIcon,
   RefreshIcon,
   VideoIcon,
@@ -50,6 +51,7 @@ interface ConversationPanelProps {
   mode: "supabase" | "demo";
   infoOpen: boolean;
   onBack: () => void;
+  onMinimize: () => void;
   onToggleInfo: () => void;
   onLoadOlder: () => void;
   onRetry: () => void;
@@ -243,6 +245,7 @@ export function ConversationPanel({
   mode,
   infoOpen,
   onBack,
+  onMinimize,
   onToggleInfo,
   onLoadOlder,
   onRetry,
@@ -356,6 +359,9 @@ export function ConversationPanel({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton label="Minimizar conversa" onClick={onMinimize} variant="ghost">
+              <ChevronDownIcon />
+            </IconButton>
             <IconButton
               label={infoOpen ? "Fechar informações do cliente" : "Informações do cliente"}
               onClick={onToggleInfo}

@@ -31,7 +31,7 @@ interface CustomerInfoPanelProps {
   messages: Message[];
   mode: "supabase" | "demo";
   tags: ConversationTag[];
-  onTagsChanged: () => void;
+  onTagsChanged: (conversationId: string, tagIds: string[]) => void;
   onClose?: () => void;
 }
 
@@ -116,11 +116,16 @@ export function CustomerInfoPanel({
               .eq("tag_id", tagId);
       // 23505 = vínculo já existente: o estado desejado já está aplicado.
       if (error && error.code !== "23505") {
-        setTagError("Não foi possível atualizar as etiquetas desta conversa.");
+        setTagError(error.message || "Não foi possível atualizar as etiquetas desta conversa.");
         return;
       }
+      const nextTagIds = operation === "attach"
+        ? Array.from(new Set([...attachedIds, tagId]))
+        : attachedIds.filter((id) => id !== tagId);
       setSelectedTag("");
-      onTagsChanged();
+      onTagsChanged(conversation.id, nextTagIds);
+    } catch {
+      setTagError("Falha de comunicação ao atualizar as etiquetas. Tente novamente.");
     } finally {
       setTagBusy(false);
     }

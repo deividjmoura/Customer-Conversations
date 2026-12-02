@@ -99,7 +99,7 @@ export function TopBar({
   ];
 
   return (
-    <header className="shrink-0 border-b border-line bg-surface/85 backdrop-blur">
+    <header className="relative z-50 shrink-0 border-b border-line bg-surface/95 backdrop-blur">
       <div className="flex h-14 items-center gap-2 px-3 sm:h-16 sm:gap-3 sm:px-5">
         <IconButton label="Abrir menu" onClick={onOpenMobileNav} className="lg:hidden">
           <MenuIcon />
@@ -166,7 +166,7 @@ export function TopBar({
           </Button>
 
           {filtersOpen && (
-            <div className="absolute right-0 top-full z-40 mt-2 w-[19rem] rounded-panel border border-line bg-surface p-3 shadow-pop animate-fade-up">
+            <div className="absolute right-0 top-full z-50 mt-2 w-[19rem] rounded-panel border border-line bg-surface p-3 shadow-pop animate-fade-up">
               <div className="flex items-center justify-between">
                 <p className="text-[12px] font-semibold text-ink">Filtrar quadro</p>
                 <button
