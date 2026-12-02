@@ -1422,6 +1422,9 @@ export class MultiSessionRuntime {
         mimeType: input?.mimeType,
         filename: input?.filename,
       });
+      if (input?.ptt === true && (metadata.mimeType !== "audio/ogg" || !buffer.includes(Buffer.from("OpusHead")))) {
+        throw new Error("unsupported_voice_note_format");
+      }
       if (metadata.mimeType === "audio/webm") {
         buffer = await transcodeWebmToOgg(buffer);
         metadata = {
@@ -1443,14 +1446,28 @@ export class MultiSessionRuntime {
     } catch (error) {
       if (error instanceof PairingError) throw error;
       const code = typeof error?.message === "string" ? error.message : "";
-      const known = new Set(["invalid_media_size", "unsupported_media_type", "media_mime_mismatch", "media_extension_mismatch"]);
+      const known = new Set([
+        "invalid_media_size", "unsupported_media_type", "media_mime_mismatch",
+        "media_extension_mismatch", "unsupported_voice_note_format",
+        "audio_transcoder_unavailable", "audio_transcode_timeout",
+        "audio_transcode_too_large", "audio_transcode_failed",
+      ]);
       const message = known.has(code) ? code : "invalid_media";
-      const status = message === "unsupported_media_type" ? 415 : message === "invalid_media_size" ? 413 : 400;
-      throw new PairingError(message, message === "unsupported_media_type"
-        ? "Formato de arquivo não suportado."
-        : message === "invalid_media_size"
+      const status = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
+        ? 503
+        : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
+          ? 413
+          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "unsupported_voice_note_format"
+            ? 415
+            : 400;
+      const description = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
+        ? "A conversão de áudio está temporariamente indisponível. Tente novamente."
+        : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
           ? "O arquivo deve ter até 25 MB."
-          : "O arquivo não corresponde ao tipo declarado ou está inválido.", status);
+          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "unsupported_voice_note_format"
+            ? "Formato de áudio não suportado. Use Ogg/Opus ou outro formato de áudio permitido."
+            : "O arquivo não corresponde ao tipo declarado ou está inválido.";
+      throw new PairingError(message, description, status);
     }
   }
 
