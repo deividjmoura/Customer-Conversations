@@ -13,11 +13,6 @@ const noop = () => undefined;
 describe("ConnectionsPanel", () => {
   const data = getDemoDashboardData();
 
-  // O chrome do modal (título + botão “Nova conexão” no headerActions) renderiza
-  // via portal no cliente; em Node (renderToString) o Modal retorna null. A
-  // existência e o funcionamento do botão são garantidos pelo contrato tipado
-  // (onNewConnection) e pela revisão manual em navegador; o conteúdo da página
-  // é coberto pelos testes de ConnectionsContent abaixo.
   it("não renderiza nada quando fechada", () => {
     const html = renderToString(
       <ConnectionsPanel
@@ -37,10 +32,19 @@ describe("ConnectionsPanel", () => {
 describe("ConnectionsContent", () => {
   const data = getDemoDashboardData();
 
-  it("lista as conexões cadastradas com ações por número", () => {
+  it("exibe ações contextuais por estado (Desconectar quando conectado, Reconectar quando desconectado) e isola exclusão no menu", () => {
+    const connected = data.connections[0]!;
+    const disconnected = {
+      ...connected,
+      id: "conn-2",
+      phone_number: "+5547988001122",
+      connection_status: "disconnected" as const,
+      service_connected: false,
+    };
+
     const html = renderToString(
       <ConnectionsContent
-        connections={data.connections}
+        connections={[connected, disconnected]}
         serviceAvailable={data.serviceAvailable}
         onPair={noop}
         onNewConnection={noop}
@@ -50,8 +54,10 @@ describe("ConnectionsContent", () => {
     expect(html).toContain("+55 47 99616-2721");
     expect(html).toContain("Desconectar");
     expect(html).toContain("Reconectar");
-    expect(html).toContain("Desconecte para redefinir");
     expect(html).toContain("Novo código");
+    expect(html).toContain("Redefinir sessão");
+    expect(html).toContain("Desconecte para redefinir");
+    expect(html).toContain('aria-haspopup="menu"');
   });
 
   it("orienta usar Nova conexão quando não há números cadastrados", () => {
@@ -66,7 +72,6 @@ describe("ConnectionsContent", () => {
     );
     expect(html).toContain("Nenhuma conexão cadastrada");
     expect(html).toContain("Use “Nova conexão”");
-    // Estado vazio acionável: CTA dentro da própria página.
     expect(html).toContain("Nova conexão</button>");
   });
 });
