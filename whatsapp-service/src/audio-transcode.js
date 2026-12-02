@@ -42,6 +42,7 @@ export function transcodeWebmToOgg(buffer, { spawnProcess = spawn, timeoutMs = 3
       finish(new Error("audio_transcode_timeout"));
     }, timeoutMs);
 
+    child.stderr.resume();
     child.stdout.on("data", (chunk) => {
       total += chunk.length;
       if (total > MAX_OUTPUT_BYTES) {
