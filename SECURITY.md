@@ -2,19 +2,16 @@
 
 ## Escopo
 
-O Customer Conversations é um visualizador administrativo de conversas.
-O navegador não grava mensagens, conversas ou cadastros de clientes.
-A ingestão ocorre por um serviço Baileys independente, fora do cliente web,
-usando RPCs restritas ao papel `service_role`.
+O Customer Conversations é um painel administrativo de atendimento. O navegador não faz escritas diretas em mensagens, conversas ou cadastros de clientes. A ingestão e a persistência outbound são realizadas pelo serviço Baileys fora do cliente web, usando RPCs `service_role`; o envio de texto é solicitado explicitamente por um administrador e autorizado no backend pela RPC escopada `send_outbound_message`.
 
-As únicas escritas permitidas ao cliente autenticado são de organização
-(meta-dados do próprio tenant) e não tocam no histórico:
+As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e não permitem inserir mensagens. Além delas, o administrador pode solicitar envio de texto pelo fluxo server-side protegido:
 
 - etiquetas (`conversation_tags`) e vínculos conversa↔etiqueta
   (`conversation_tag_links`), com RLS que valida organização da etiqueta,
   da conversa e do usuário;
 - respostas rápidas (`quick_replies`) da própria organização;
-- leitura de conversa via RPC `mark_conversation_read` (zera contador).
+- leitura de conversa via RPC `mark_conversation_read` (zera contador);
+- envio explícito de texto pela rota autenticada do painel; `send_outbound_message(conversation_id)` confirma admin, organização da conversa, organização da conexão WhatsApp e organização/telefone do cliente. O backend usa somente os valores retornados pela RPC — nunca telefone ou connection ID enviados pelo navegador.
 
 ## Fronteiras de segurança
 
@@ -41,6 +38,7 @@ As únicas escritas permitidas ao cliente autenticado são de organização
 | Alterar role ou organização do perfil | Não | Não |
 | Alterar `profiles.full_name` | Não | Sim, somente o próprio perfil via RLS |
 | Gravar auditoria | Não | Apenas via RPC `record_admin_access` |
+| Autorizar envio de texto | Não | Apenas admin, via RPC `send_outbound_message`; não grava mensagem diretamente |
 
 O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas variáveis privadas do serviço Railway Baileys; nunca no navegador e nunca em variáveis `NEXT_PUBLIC_*`.
 - A migration `0011_baileys_ingestion.sql` expõe duas RPCs apenas para `service_role`. A RPC de ingestão deriva organização e vendedor da conexão cadastrada, rejeita conexão inválida e atualiza `unread_count` somente quando a mensagem é realmente inserida.
@@ -60,11 +58,12 @@ O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas vari
 
 ## Migrations de segurança e desempenho
 
-- `0016`–`0019`: ciclo de vida por conexão (`auto_connect`), RPCs
-  administrativas de desconectar/reconectar, listagem restrita ao
-  `service_role`, etiquetas, respostas rápidas, origem das mensagens
-  (`live`/`history`) e paginação por cursor. Todas aditivas; nenhuma apaga
-  dados. A RPC de ingestão anterior permanece para rollback.
+- `0016`–`0028`: ciclo de vida e inventário das conexões, etiquetas,
+  respostas rápidas, histórico paginado, proteção contra reassociação de
+  telefone, CRM, bucket privado de mídia, unicidade global de telefone,
+  filtro de vendedores ativos e autorização de envio outbound por tenant.
+  A `0028` exige que a conexão da conversa pertença à mesma organização e
+  falha de forma indistinguível para conexões inexistentes/de outro tenant.
 
 - `0006_security_hardening_readonly.sql`: isolamento de tenant,
   mensagens somente leitura, signup com organização exclusiva e
@@ -79,8 +78,12 @@ O papel `service_role` é privilegiado e ignora RLS. Ele existe somente nas vari
 - `0010_index_remaining_foreign_keys.sql`: adiciona índices para
   chaves estrangeiras sem cobertura.
 - `0011_baileys_ingestion.sql`: cria ingestão confiável por RPC, com validação de conexão, isolamento de tenant, deduplicação e atualização atômica de não lidas.
+- `0025_whatsapp_media_storage.sql`: bucket privado e leitura de objetos condicionada à organização da conexão.
+- `0028_scoped_outbound_send_authorization.sql`: autorização do envio de texto por admin, com validação do tenant da conversa, conexão e cliente antes de liberar o destino ao serviço.
 
-## Verificação realizada no projeto conectado
+## Registro histórico de verificação do projeto conectado
+
+> Snapshot realizado em 1º de dezembro de 2026. Ele registra somente o estado observado naquela data e não comprova a aplicação posterior das migrations `0018`–`0028` nem substitui a confirmação no projeto de produção.
 
 Em 1º de dezembro de 2026:
 - RLS habilitado nas oito tabelas públicas.
@@ -128,7 +131,7 @@ mas não substitui um teste end-to-end com duas contas reais.
 - Testar isolamento ponta a ponta com duas contas reais em organizações
   distintas.
 - Configurar e testar os redirects de Auth no domínio final.
-- Aplicar e validar a migration `0011_baileys_ingestion.sql` no projeto conectado.
+- Confirmar no projeto Supabase de destino o estado real das migrations `0001`–`0028`; o inventário histórico não substitui a consulta remota.
 - Configurar serviço Railway, volume persistente, segredo `service_role` e pareamento controlado.
 - Testar recebimento real e isolamento entre organizações antes de liberar uso interno.
 - Testar upload/entrega de mídias com URLs privadas e expiração.

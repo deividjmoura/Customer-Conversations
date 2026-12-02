@@ -257,6 +257,11 @@ async function main() {
       "A: send_outbound_message rejeita conversa de outro tenant",
       "22023",
     );
+    await expectError(
+      c.query("select * from send_outbound_message($1)", [F.convAWithForeignConnection]),
+      "A: send_outbound_message rejeita conexão vinculada a outro tenant",
+      "22023",
+    );
   }
   await c.end();
 

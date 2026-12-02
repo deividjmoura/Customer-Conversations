@@ -1,6 +1,6 @@
 # Customer Conversations · Baileys connector
 
-Serviço privado de ingestão de mensagens recebidas via sessão WhatsApp Web vinculada. Usa Baileys, não usa WhatsApp Cloud API e não envia mensagens, respostas ou comandos.
+Serviço privado de integração WhatsApp Web via Baileys. Recebe mensagens/eventos de histórico, gerencia sessões isoladas, persiste mensagens e mídias compatíveis e permite envio explícito de texto solicitado por administradores no painel. Não usa WhatsApp Cloud API, não responde automaticamente e não executa comandos/bots de conversa.
 
 ## Arquitetura: uma sessão por número, isoladas no mesmo serviço
 
@@ -75,11 +75,11 @@ O reset (`POST /connections/<id>/reset`) é a única operação que apaga o dire
 ## Histórico e mensagens
 
 - Cada sessão assina `messaging-history.set` e `messages.upsert` (`notify` e `append`).
-- Mensagens são normalizadas com identificador estável (`key.id`) e persistidas via `ingest_baileys_message_v2`, que diferencia `source = 'live' | 'history'`.
+- Mensagens recebidas e enviadas são normalizadas com identificador estável (`key.id`) e persistidas via RPCs de ingestão, que diferenciam `source = 'live' | 'history'`. O envio de texto é iniciado no painel por admin e a autorização cross-tenant é resolvida antes de chamar o serviço.
 - A ingestão é idempotente por `(conversation_id, external_message_id)`; a ordem cronológica vem de `sent_at` + `id`.
 - **Sincronização de histórico não incrementa o contador de não lidas** — só mensagens ao vivo recebidas (`direction = 'inbound'`, `source = 'live'`).
-- O serviço não inventa histórico: sem evento do WhatsApp, não há mensagem.
-- Mídias não são baixadas; apenas metadados.
+- O serviço não inventa histórico: persiste somente eventos disponibilizados pelo WhatsApp.
+- Imagens, áudios e vídeos compatíveis entram numa fila limitada, são baixados e enviados ao bucket privado `whatsapp-media`; o limite por arquivo é 25 MiB. Falhas/arquivos acima do limite ficam com status explícito e não impedem a ingestão da mensagem.
 
 ## Códigos de fechamento e recuperação
 

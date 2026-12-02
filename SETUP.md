@@ -63,25 +63,19 @@ Não coloque segredos em variáveis `NEXT_PUBLIC_*`.
 
 ## 5. Aplicar migrations
 
-No SQL Editor do Supabase, aplique, um por vez e na ordem:
-1. `0001_init_schema.sql`
-2. `0002_rls_policies.sql`
-3. `0004_audit_log.sql`
-4. `0005_realtime.sql`
-5. `0006_security_hardening_readonly.sql`
-6. `0007_profile_least_privilege.sql`
-7. `0008_readonly_client_privileges.sql`
-8. `0009_private_rls_helpers_readonly.sql`
-9. `0010_index_remaining_foreign_keys.sql`
+No projeto Supabase de destino, confirme primeiro quais migrations já foram
+aplicadas. Use a tabela **Migrations** e a seção **Status das migrations** de
+[SUPABASE.md](./SUPABASE.md) como inventário canônico.
 
-**Não aplique `0003_seed_demo.sql` em um ambiente que receberá
-conversas reais.** Ela contém dados fictícios e é destinada apenas a
-uma base isolada de demonstração. O banco conectado ao projeto foi
-mantido vazio intencionalmente.
+Para uma base nova, execute uma vez, em ordem numérica, as migrations
+`0001`, `0002` e `0004`–`0028` no SQL Editor, sem pular arquivos nem reaplicar
+migrations já executadas. A `0003_seed_demo.sql` é opcional e exclusiva de
+demonstração: nunca a aplique numa base que receberá dados reais.
 
-Atenção: `supabase db push` executa todas as migrations pendentes,
-inclusive a seed `0003`. Não use esse comando em um ambiente real
-sem antes excluir a seed do conjunto de migrations.
+Atenção: não execute `supabase db push` cegamente em produção. A pasta
+contém a seed `0003`; confirme que ela está excluída do lote de produção e
+que a lista pendente foi revisada antes de qualquer aplicação remota. Faça
+backup, registre o resultado de cada migration e interrompa ao primeiro erro.
 
 ## 6. Configurar autenticação
 
@@ -155,8 +149,7 @@ A integração WhatsApp multi-conta está implementada (serviço Baileys
 isolado por número, pareamento por código, envio de texto pelo painel,
 CRM com etiquetas/respostas rápidas e Kanban). Pendências atuais:
 
-- Confirmar a aplicação das migrations `0020`–`0027` no projeto Supabase de
-  produção (status em [SUPABASE.md](./SUPABASE.md)).
+- Confirmar no projeto Supabase de produção o estado individual das migrations `0018`–`0028`; `0016`–`0017` têm evidência documental histórica, enquanto o baseline `0001`–`0015` é presumido, não comprovado migration a migration (ver [SUPABASE.md](./SUPABASE.md)).
 - Revisão jurídica profissional dos documentos de `docs/legal/` (rascunhos).
 - Validação visual/E2E do painel em navegadores reais (viewports desktop e
   mobile).
