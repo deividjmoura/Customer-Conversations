@@ -283,7 +283,14 @@ export function createMultiSessionRuntime({ config, supabase }) {
       return { status: 400, body: { error: "Informe uma conexão e um telefone válidos." } };
     }
 
-    const configuredPhone = await supabase.getConfiguredPhone(connectionId);
+    const connections = await supabase.listConnections();
+    const connection = Array.isArray(connections)
+      ? connections.find(item => item.id === connectionId)
+      : null;
+    if (!connection) {
+      return { status: 404, body: { error: "Conexão WhatsApp não encontrada no cadastro." } };
+    }
+    const configuredPhone = connection.phone_number;
     if (!ownerIdentityMatchesPhone([phone + "@s.whatsapp.net"], configuredPhone)) {
       return { status: 400, body: { error: "O telefone não corresponde ao cadastro desta conexão." } };
     }
@@ -293,7 +300,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
       session = {
         id: connectionId,
         phoneNumber: configuredPhone,
-        accountType: "business",
+        accountType: connection.account_type,
         authDir: authDirectory(connectionId),
         socket: null,
         authState: null,
@@ -334,6 +341,9 @@ export function createMultiSessionRuntime({ config, supabase }) {
     }
     if (!(session.socket?.requestPairingCode && session.pairingReady)) {
       return { status: 503, body: { error: "A conexão WhatsApp ainda está inicializando. Tente novamente em alguns segundos." } };
+    }
+    if (session.authState?.creds?.registered) {
+      return { status: 409, body: { error: "Esta conexão já possui uma sessão WhatsApp registrada." } };
     }
 
     try {
