@@ -64,10 +64,20 @@ export function normalizeBaileysMessage(message) {
   // (fingerprint + TTL, as in SEGA_stats_bot) is NOT needed here because the service never
   // sends messages and thus receives no echoes of its own sends. See docs/echo-guard-decision.md.
   if (key.fromMe === true) return null;
-  if (typeof key.remoteJid !== "string" || !key.remoteJid.endsWith("@s.whatsapp.net")) return null;
-  if (key.remoteJid === "status@broadcast" || key.remoteJid.endsWith("@g.us")) return null;
+  const remoteJid = typeof key.remoteJid === "string" ? key.remoteJid : "";
+  const remoteJidAlt = typeof key.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+  if (
+    remoteJid === "status@broadcast" ||
+    remoteJid.endsWith("@g.us") ||
+    remoteJidAlt === "status@broadcast" ||
+    remoteJidAlt.endsWith("@g.us")
+  ) return null;
 
-  const phoneDigits = key.remoteJid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  // WhatsApp may address synced history by LID. Prefer the phone-number JID
+  // when Baileys supplies remoteJidAlt; never infer a phone from an opaque LID.
+  const phoneJid = [remoteJid, remoteJidAlt].find(jid => jid.endsWith("@s.whatsapp.net"));
+  if (!phoneJid) return null;
+  const phoneDigits = phoneJid.split("@")[0].split(":")[0].replace(/\D/g, "");
   if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return null;
 
   const payload = extractPayload(message);
