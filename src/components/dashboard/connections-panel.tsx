@@ -51,8 +51,8 @@ export function ConnectionsPanel({
       footer={
         <>
           <span className="mr-auto max-w-sm text-[11px] leading-4 text-ink-subtle">
-            “Redefinir sessão” é uma operação separada, destrutiva apenas das credenciais locais, e não é
-            executada por esta tela.
+            “Redefinir sessão” exige confirmação digitando o telefone e apaga somente as credenciais locais
+            do número selecionado; conversas e mensagens são preservadas. Sessões ativas precisam ser desconectadas antes.
           </span>
           <Button variant="secondary" size="sm" onClick={onClose}>
             Fechar
