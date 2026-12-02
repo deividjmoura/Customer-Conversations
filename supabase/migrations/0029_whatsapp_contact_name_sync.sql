@@ -46,7 +46,11 @@ begin
   end if;
 
   if new.name is distinct from old.name then
-    if new.name = new.phone_number then
+    -- A trusted writer may explicitly set manual to protect a CRM label from
+    -- later WhatsApp contact-sync events.
+    if new.name_source is distinct from old.name_source and new.name_source = 'manual' then
+      return new;
+    elsif new.name = new.phone_number then
       new.name_source := 'phone';
     elsif v_role = 'service_role' then
       new.name_source := 'whatsapp';
