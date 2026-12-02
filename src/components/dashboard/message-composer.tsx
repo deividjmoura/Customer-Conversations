@@ -185,7 +185,6 @@ export function MessageComposer({
           setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
           setMediaRequestId(crypto.randomUUID());
         }
-        setMediaRequestId(crypto.randomUUID());
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
         recordingStreamRef.current = null;
         recorderRef.current = null;
