@@ -163,6 +163,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         filename: body?.filename,
         caption: body?.caption,
         ptt: body?.ptt === true,
+        requestId: body?.requestId,
       });
       return sendJson(response, 200, {
         accepted: true,
