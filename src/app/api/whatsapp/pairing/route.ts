@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSiteUrl } from "@/lib/supabase/config";
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, organization_id")
     .eq("id", user.id)
     .single();
   if (profile?.role !== "admin") {
@@ -36,13 +37,8 @@ export async function POST(request: NextRequest) {
 
   const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
   const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
-  const connectionId = process.env.WHATSAPP_CONNECTION_ID;
-  if (!serviceUrl || !serviceToken || !connectionId) {
+  if (!serviceUrl || !serviceToken) {
     return NextResponse.json({ error: "O serviço de conexão ainda não está configurado." }, { status: 503 });
-  }
-
-  if (!/^[0-9a-f-]{36}$/i.test(connectionId)) {
-    return NextResponse.json({ error: "A configuração da conexão WhatsApp é inválida." }, { status: 503 });
   }
 
   let phone: string;
@@ -73,6 +69,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Informe o número do WhatsApp." }, { status: 400 });
   }
 
+  const { data: existingConnection, error: lookupError } = await supabase
+    .from("whatsapp_connections")
+    .select("id")
+    .eq("organization_id", profile.organization_id)
+    .eq("phone_number", `+${phone}`)
+    .maybeSingle();
+
+  if (lookupError) {
+    console.error("WhatsApp connection lookup failed:", lookupError.code);
+    return NextResponse.json({ error: "Não foi possível verificar as conexões existentes." }, { status: 500 });
+  }
+
+  // Reuse an existing row for the same phone; otherwise create a stable new
+  // connection ID. The database RPC remains the authority for tenant/admin
+  // validation and global phone uniqueness.
+  const connectionId = existingConnection?.id ?? randomUUID();
+
   const { error: registrationError } = await supabase.rpc("register_whatsapp_connection", {
     p_connection_id: connectionId,
     p_phone_number: `+${phone}`,
@@ -94,7 +107,7 @@ export async function POST(request: NextRequest) {
         authorization: `Bearer ${serviceToken}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ phone }),
+      body: JSON.stringify({ connectionId, phone }),
       cache: "no-store",
       signal: AbortSignal.timeout(30_000),
     });
