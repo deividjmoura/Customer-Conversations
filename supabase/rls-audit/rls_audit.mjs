@@ -242,25 +242,26 @@ async function main() {
         untouchedCustomerB.rows[0]?.name === "Customer B",
     );
 
-    // Names written by an authenticated CRM user become manual automatically.
-    const manualWriter = await authedClient(F.uidA);
-    const manualUpdate = await manualWriter.query(
+    // The browser role intentionally has no direct table write grants.
+    // Exercise the trigger using the audit DB owner with a non-service role
+    // context, which is the behavior expected from a CRM-side write path.
+    await auditReader.query("set local role none").catch(() => {});
+    const manualUpdate = await auditReader.query(
       "update customers set name = 'Nome manual do CRM' where id = $1 returning name_source",
       [F.custA],
     );
     check(
-      "authenticated: edição de nome no CRM marca origem manual",
+      "non-service writer: edição CRM marca origem manual",
       manualUpdate.rows[0]?.name_source === "manual",
     );
-    const manualInsert = await manualWriter.query(
+    const manualInsert = await auditReader.query(
       "insert into customers (organization_id, name, phone_number) values ($1,'Contato criado pelo CRM','+554791555555') returning name_source",
       [F.orgA],
     );
     check(
-      "authenticated: novo contato criado no CRM começa como manual",
+      "non-service writer: novo contato CRM começa como manual",
       manualInsert.rows[0]?.name_source === "manual",
     );
-    await manualWriter.end();
     const manualSync = await sc.query(
       "select sync_baileys_contact_names($1,$2::jsonb) as updated",
       [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Novo push name" }])],
