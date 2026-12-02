@@ -13,6 +13,8 @@ const FOCUSABLE =
 function useLockedDialog(open: boolean, onClose: () => void) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -27,7 +29,7 @@ function useLockedDialog(open: boolean, onClose: () => void) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -52,7 +54,10 @@ function useLockedDialog(open: boolean, onClose: () => void) {
       document.body.style.overflow = originalOverflow;
       previousFocus.current?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose]);
+  // O callback do chamador pode mudar a cada render. Não reinicialize o
+  // ciclo de foco por isso: o cleanup restauraria o foco ao botão anterior
+  // enquanto o usuário digita em um campo do modal.
+  }, [open]);
 
   return panelRef;
 }
