@@ -502,7 +502,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           <div
             className={cn(
               "min-w-0 flex-1",
-              visibleChatIds.length > 0 ? "xl:flex-[0_0_38%]" : "block",
+              visibleChatIds.length > 0 ? "hidden xl:flex-[0_0_38%]" : "block",
             )}
           >
             <ConversationBoard
