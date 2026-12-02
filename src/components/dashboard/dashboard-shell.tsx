@@ -60,6 +60,14 @@ export function DashboardShell({
     if (initialConversationId) fetchMessages(initialConversationId);
   }, [initialConversationId, fetchMessages]);
 
+  // The WhatsApp worker ingests asynchronously. Refresh server data periodically
+  // so new conversations appear without requiring a manual page reload.
+  useEffect(() => {
+    if (data.mode !== "supabase") return;
+    const refreshTimer = window.setInterval(() => router.refresh(), 15_000);
+    return () => window.clearInterval(refreshTimer);
+  }, [data.mode, router]);
+
   useEffect(() => {
     if (!pairingExpiresAt) {
       setPairingSecondsLeft(0);
