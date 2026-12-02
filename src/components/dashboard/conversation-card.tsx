@@ -54,7 +54,6 @@ export function ConversationCard({
         type="button"
         onClick={onOpenInfo}
         aria-label={"Abrir informações de " + conversation.customer_name}
-        aria-haspopup="dialog"
         className="shrink-0 rounded-full transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-offset-4"
       >
         <Avatar
