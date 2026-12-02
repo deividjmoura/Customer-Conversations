@@ -350,6 +350,7 @@ export function ConversationPanel({
   onSendMessage,
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const firstMessageId = messages.length > 0 ? messages[0].id : null;
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
   const initializedConversationRef = useRef<string | null>(null);
@@ -417,6 +418,28 @@ export function ConversationPanel({
       setHasNew(true);
     }
   }, [firstMessageId, lastMessageId, conversation.id, loading, loadingOlder, atBottom]);
+
+  // Preserva a posição de leitura quando o conteúdo cresce por carregamento de
+  // mídia (imagem/vídeo/áudio com dimensão até então desconhecida). Sem isso,
+  // o crescimento da lista empurraria o conteúdo para cima sob a barra do
+  // composer.
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const content = contentRef.current;
+    if (!scroll || !content) return;
+    let previousHeight = content.offsetHeight;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const nextHeight = entry.contentRect.height;
+      if (Math.abs(nextHeight - previousHeight) < 1) return;
+      const delta = nextHeight - previousHeight;
+      previousHeight = nextHeight;
+      scroll.scrollTop += delta;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [messages.length]);
 
   const handleScroll = () => {
     const element = scrollRef.current;
@@ -549,7 +572,7 @@ export function ConversationPanel({
               description="Esta conversa ainda não tem mensagens. O histórico mostra apenas o que o WhatsApp entregou."
             />
           ) : (
-            <>
+            <div ref={contentRef}>
               {hasMore && (
                 <div className="flex justify-center px-4 pt-4">
                   <Button
@@ -565,7 +588,7 @@ export function ConversationPanel({
                 </div>
               )}
               <MessageList messages={messages} />
-            </>
+            </div>
           )}
         </div>
 
