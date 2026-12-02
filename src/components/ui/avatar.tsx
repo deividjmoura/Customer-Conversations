@@ -1,6 +1,6 @@
 import { cn, getInitials } from "@/lib/utils";
 
-type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl";
+type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 
 interface AvatarProps {
   name: string;
@@ -13,10 +13,11 @@ interface AvatarProps {
 
 const SIZES: Record<AvatarSize, { box: string; text: string; dot: string }> = {
   xs: { box: "h-6 w-6", text: "text-[10px]", dot: "h-2 w-2" },
-  sm: { box: "h-8 w-8", text: "text-caption", dot: "h-2.5 w-2.5" },
+  sm: { box: "h-9 w-9", text: "text-caption", dot: "h-2.5 w-2.5" },
   md: { box: "h-10 w-10", text: "text-aux", dot: "h-2.5 w-2.5" },
   lg: { box: "h-12 w-12", text: "text-body", dot: "h-3 w-3" },
   xl: { box: "h-16 w-16", text: "text-lg", dot: "h-3.5 w-3.5" },
+  "2xl": { box: "h-[72px] w-[72px]", text: "text-xl", dot: "h-3.5 w-3.5" },
 };
 
 const AVATAR_TINT_CLASSES = [

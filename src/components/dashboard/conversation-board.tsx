@@ -1,11 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
 import type { ConversationTag } from "@/lib/types";
-import { LANES, type LaneGroup, type LaneId, type LaneTone } from "@/lib/design";
+import { type LaneGroup, type LaneId } from "@/lib/design";
 import { cn } from "@/lib/utils";
-import { EmptyState } from "@/components/ui/feedback";
-import { InboxIcon } from "@/components/ui/icons";
 import { ConversationCard } from "./conversation-card";
 
 interface ConversationBoardProps {
@@ -13,108 +10,78 @@ interface ConversationBoardProps {
   tags: ConversationTag[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  /** Coluna visível no layout de tela estreita. */
   mobileLane: LaneId;
   onMobileLaneChange: (lane: LaneId) => void;
-  className?: string;
 }
 
-const LANE_ACCENT: Record<LaneTone, string> = {
-  accent: "bg-accent",
-  neutral: "bg-ink-faint",
-  warning: "bg-warning",
-  success: "bg-success",
+const LANE_DOT: Record<LaneId, string> = {
+  unread: "bg-primary",
+  open: "bg-info",
+  pending: "bg-warn",
+  resolved: "bg-ok",
 };
 
-const LANE_ACCENT_SOFT: Record<LaneTone, string> = {
-  accent: "bg-accent-soft text-accent-strong",
-  neutral: "bg-raised text-ink-muted",
-  warning: "bg-warning-soft text-warning",
-  success: "bg-success-soft text-success",
+const LANE_EMPTY: Record<LaneId, string> = {
+  unread: "Nenhuma conversa não lida",
+  open: "Nenhuma conversa em aberto",
+  pending: "Nenhuma conversa pendente",
+  resolved: "Nenhuma conversa concluída",
 };
 
-function LaneHeader({
-  title,
-  hint,
-  count,
-  tone,
-  compact,
-}: {
-  title: string;
-  hint: string;
-  count: number;
-  tone: LaneTone;
-  compact?: boolean;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 border-b border-line/80",
-        compact ? "px-1 pb-3 pt-1" : "px-3 pb-3 pt-4",
-      )}
-      title={hint}
-    >
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", LANE_ACCENT[tone])} aria-hidden />
-      <h3 className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-tight text-ink">
-        {title}
-      </h3>
-      <span
-        className={cn(
-          "inline-flex min-w-[1.375rem] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
-          LANE_ACCENT_SOFT[tone],
-        )}
-      >
-        {count}
-      </span>
-    </div>
-  );
-}
-
-function LaneList({
+function LaneColumn({
   group,
   tags,
   selectedId,
   onSelect,
-  compact,
 }: {
   group: LaneGroup;
   tags: ConversationTag[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  compact?: boolean;
 }) {
-  if (group.conversations.length === 0) {
-    return (
-      <EmptyState
-        compact
-        className="h-full"
-        icon={<InboxIcon />}
-        title="Nada por aqui"
-        description={group.lane.hint}
-      />
-    );
-  }
+  const { lane, conversations } = group;
+
   return (
-    <div className={cn("space-y-1.5 pb-6", compact ? "pt-3" : "px-2 pt-3")}>
-      {group.conversations.map((conversation) => (
-        <ConversationCard
-          key={conversation.id}
-          conversation={conversation}
-          tags={tags}
-          selected={conversation.id === selectedId}
-          onSelect={onSelect}
-        />
-      ))}
-    </div>
+    <section
+      aria-label={lane.title}
+      className="flex h-full min-h-0 min-w-[280px] snap-start flex-col overflow-hidden rounded-lg border border-line bg-surface-2 p-2.5"
+    >
+      <header className="flex items-center justify-between gap-2 px-1.5 py-1.5" title={lane.hint}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn("h-2 w-2 shrink-0 rounded-full", LANE_DOT[lane.id])}
+            aria-hidden="true"
+          />
+          <h2 className="truncate text-body font-semibold tracking-tight text-ink">
+            {lane.title}
+          </h2>
+        </div>
+        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-line bg-surface px-2 text-caption font-semibold tabular-nums text-ink-2">
+          {conversations.length}
+        </span>
+      </header>
+
+      <div className="mt-1 min-h-0 flex-1 space-y-2 overflow-y-auto px-0.5 pb-1 [scrollbar-gutter:stable]">
+        {conversations.length === 0 ? (
+          <div className="flex h-32 items-center justify-center px-4 text-center">
+            <p className="text-aux text-ink-3">{LANE_EMPTY[lane.id]}</p>
+          </div>
+        ) : (
+          conversations.map((conversation) => (
+            <ConversationCard
+              key={conversation.id}
+              conversation={conversation}
+              tags={tags}
+              selected={conversation.id === selectedId}
+              onSelect={() => onSelect(conversation.id)}
+            />
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 
-/**
- * Quadro de atendimento.
- *
- * Desktop: colunas com rolagem própria. Telas estreitas: seletor de coluna
- * (evita cartões espremidos e rolagem horizontal desnecessária).
- */
 export function ConversationBoard({
   groups,
   tags,
@@ -122,97 +89,65 @@ export function ConversationBoard({
   onSelect,
   mobileLane,
   onMobileLaneChange,
-  className,
 }: ConversationBoardProps) {
-  const activeGroup = useMemo(
-    () => groups.find((group) => group.lane.id === mobileLane) ?? groups[0],
-    [groups, mobileLane],
-  );
+  const activeMobileGroup = groups.find((group) => group.lane.id === mobileLane) ?? groups[0];
 
   return (
-    <section
-      aria-label="Quadro de conversas"
-      className={cn("flex h-full min-h-0 w-full flex-col bg-canvas", className)}
-    >
-      {/* Seletor de colunas (somente telas estreitas) */}
-      <div className="shrink-0 overflow-x-auto border-b border-line bg-surface/70 px-3 py-2 backdrop-blur lg:hidden">
-        <div className="flex w-max items-center gap-1.5" role="group" aria-label="Colunas do quadro">
-          {groups.map(({ lane, conversations }) => {
-            const active = lane.id === activeGroup?.lane.id;
-            return (
-              <button
-                key={lane.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onMobileLaneChange(lane.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                  active
-                    ? "bg-ink text-white"
-                    : "text-ink-muted hover:bg-ink/5 hover:text-ink",
-                )}
-              >
-                {lane.title}
-                <span
-                  className={cn(
-                    "rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums",
-                    active ? "bg-white/20 text-white" : "bg-ink/5 text-ink-subtle",
-                  )}
-                >
-                  {conversations.length}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      {/* Seletor de coluna em abas segmentadas (< 768px) */}
+      <div
+        className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden"
+        role="tablist"
+        aria-label="Colunas do quadro"
+      >
+        {groups.map(({ lane, conversations }) => {
+          const active = lane.id === mobileLane;
+          return (
+            <button
+              key={lane.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onMobileLaneChange(lane.id)}
+              className={cn(
+                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-aux font-medium transition-colors",
+                active
+                  ? "bg-primary-tint font-semibold text-primary"
+                  : "text-ink-2 hover:bg-surface-2 hover:text-ink",
+              )}
+            >
+              <span className={cn("h-1.5 w-1.5 rounded-full", LANE_DOT[lane.id])} />
+              <span>{lane.title}</span>
+              <span className="tabular-nums text-caption opacity-80">{conversations.length}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Colunas (tablet e desktop) */}
-      <div className="hidden min-h-0 flex-1 overflow-x-auto pb-2 lg:flex">
-        {groups.map(({ lane, conversations }, index) => (
-          <div
-            key={lane.id}
-            className={cn(
-              "flex h-full w-[19rem] shrink-0 flex-col xl:w-auto xl:min-w-[15.5rem] xl:flex-1",
-              index > 0 && "border-l border-line/70",
-            )}
-          >
-            <div className="shrink-0 px-2">
-              <LaneHeader
-                title={lane.title}
-                hint={lane.hint}
-                count={conversations.length}
-                tone={lane.tone}
-              />
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-              <LaneList group={{ lane, conversations }} tags={tags} selectedId={selectedId} onSelect={onSelect} />
-            </div>
-          </div>
+      {/* Colunas (tablet e desktop): 4 colunas reais de min 280px com rolagem horizontal suave */}
+      <div className="hidden min-h-0 flex-1 grid-flow-col auto-cols-[minmax(280px,1fr)] gap-4 overflow-x-auto snap-x px-4 pb-2 pt-4 md:grid md:px-6 [scrollbar-gutter:stable]">
+        {groups.map((group) => (
+          <LaneColumn
+            key={group.lane.id}
+            group={group}
+            tags={tags}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
         ))}
       </div>
 
-      {/* Coluna ativa (telas estreitas) */}
-      <div className="flex min-h-0 flex-1 flex-col px-3 lg:hidden">
-        <LaneHeader
-          compact
-          title={activeGroup?.lane.title ?? LANES[0].title}
-          hint={activeGroup?.lane.hint ?? ""}
-          count={activeGroup?.conversations.length ?? 0}
-          tone={activeGroup?.lane.tone ?? "accent"}
-        />
-        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          {activeGroup && (
-            <LaneList
-              compact
-              group={activeGroup}
-              tags={tags}
-              selectedId={selectedId}
-              onSelect={onSelect}
-            />
-          )}
+      {/* Coluna ativa (< 768px): uma coluna por vez */}
+      {activeMobileGroup && (
+        <div className="min-h-0 flex-1 p-3 md:hidden">
+          <LaneColumn
+            group={activeMobileGroup}
+            tags={tags}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
         </div>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }
