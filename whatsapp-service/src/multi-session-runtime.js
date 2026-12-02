@@ -4,6 +4,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   downloadMediaMessage,
   makeCacheableSignalKeyStore,
   useMultiFileAuthState,
@@ -50,6 +51,71 @@ function logPairingStageFailure(logger, connectionId, stage, error) {
       (error && typeof error === "object" && typeof error.code === "string" && error.code) ||
       "",
   });
+}
+
+const VERSION_FETCH_TIMEOUT_MS = 10_000;
+
+function isVersionTuple(value) {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((part) => Number.isSafeInteger(part) && part >= 0)
+  );
+}
+
+/**
+ * Prefer the revision currently advertised by WhatsApp itself. The
+ * Baileys-repository helper can lag behind WhatsApp's live client revision,
+ * which may allow a pairing code to be generated but cause the phone to reject
+ * the subsequent device link. The repository version remains a fallback when
+ * web.whatsapp.com is temporarily unavailable.
+ */
+export async function resolveWhatsAppVersion({
+  fetchLiveVersion = fetchLatestWaWebVersion,
+  fetchBaileysVersion = fetchLatestBaileysVersion,
+  logger = naiveLogger(),
+} = {}) {
+  try {
+    const live = await fetchLiveVersion({
+      signal: AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS),
+    });
+    if (live?.isLatest === true && isVersionTuple(live.version)) {
+      logger.info("Resolved WhatsApp Web version from the live WhatsApp endpoint.", {
+        source: "whatsapp_web",
+        version: live.version.join("."),
+      });
+      return live.version;
+    }
+    logger.warn("Live WhatsApp Web version is unavailable; trying the Baileys fallback.", {
+      isLatest: live?.isLatest === true,
+    });
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : null;
+    logger.warn("Could not fetch the live WhatsApp Web version; trying the Baileys fallback.", {
+      errorName: error instanceof Error ? error.name : typeof error,
+      causeCode:
+        (cause && typeof cause === "object" && typeof cause.code === "string" && cause.code) || "",
+    });
+  }
+
+  try {
+    const fallback = await fetchBaileysVersion();
+    if (isVersionTuple(fallback?.version)) {
+      logger.warn("Using the Baileys repository version as a fallback.", {
+        source: "baileys_defaults",
+        version: fallback.version.join("."),
+        isLatest: fallback.isLatest === true,
+      });
+      return fallback.version;
+    }
+    logger.warn("Could not resolve a valid WhatsApp Web version; using the bundled version.");
+  } catch (error) {
+    logger.warn("Could not fetch the Baileys fallback version; using the bundled version.", {
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
+  }
+
+  return null;
 }
 
 const PAIRING_CODE_COOLDOWN_MS = 45_000;
@@ -1021,16 +1087,11 @@ export class MultiSessionRuntime {
   async resolveVersion() {
     if (this.resolveVersionImpl) return this.resolveVersionImpl();
     if (!this.versionPromise) {
-      this.versionPromise = (async () => {
-        try {
-          const latest = await fetchLatestBaileysVersion();
-          if (Array.isArray(latest?.version)) return latest.version;
-          this.logger.warn("Could not resolve latest WhatsApp Web version; using bundled version.");
-        } catch {
-          this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled version.");
-        }
-        return null;
-      })();
+      this.versionPromise = resolveWhatsAppVersion({
+        fetchLiveVersion: fetchLatestWaWebVersion,
+        fetchBaileysVersion: fetchLatestBaileysVersion,
+        logger: this.logger,
+      });
     }
     return this.versionPromise;
   }
