@@ -53,14 +53,14 @@ export function laneDefinition(id: LaneId): LaneDefinition {
 
 /**
  * Regra de prioridade (determinística, cada conversa aparece em UMA coluna):
- * 1. resolvida/encerrada → Resolvidas;
- * 2. qualquer não lida → Não lidas (fila de atenção);
+ * 1. qualquer não lida → Não lidas (fila de atenção);
+ * 2. resolvida/encerrada → Concluídas;
  * 3. status pendente → Pendentes;
  * 4. restante → Em aberto.
  */
 export function laneForConversation(conversation: ConversationSummary): LaneId {
-  if (conversation.status === "resolved" || conversation.status === "closed") return "resolved";
   if (conversation.unread_count > 0) return "unread";
+  if (conversation.status === "resolved" || conversation.status === "closed") return "resolved";
   if (conversation.status === "pending") return "pending";
   return "open";
 }
