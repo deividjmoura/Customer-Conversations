@@ -36,7 +36,7 @@ async function readJson(request) {
   let body = "";
   for await (const chunk of request) {
     body += chunk;
-    if (body.length > 4096) throw new Error("request_too_large");
+    if (body.length > 20_000) throw new Error("request_too_large");
   }
   return body ? JSON.parse(body) : {};
 }
