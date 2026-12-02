@@ -86,6 +86,23 @@ export function DashboardShell({
       },
     );
 
+    // Fallback for transient Realtime disconnects; explicitly reload messages.
+    const fallbackTimer = window.setInterval(() => {
+      void fetchMessages(selectedId, true);
+    }, 20_000);
+
+    return () => {
+      unsubscribeMessages();
+      window.clearInterval(fallbackTimer);
+    };
+  }, [data.mode, selectedId, router, fetchMessages]);
+
+  // Keep the sidebar live even when no conversation is currently selected.
+  useEffect(() => {
+    if (data.mode !== "supabase") return;
+    const supabase = createClient();
+    if (!supabase) return;
+
     const conversationChannel = supabase
       .channel("dashboard:conversations")
       .on(
@@ -95,17 +112,12 @@ export function DashboardShell({
       )
       .subscribe();
 
-    // Fallback for transient Realtime disconnects; explicitly reload messages.
-    const fallbackTimer = window.setInterval(() => {
-      void fetchMessages(selectedId, true);
-    }, 20_000);
-
+    const fallbackTimer = window.setInterval(() => router.refresh(), 15_000);
     return () => {
-      unsubscribeMessages();
       void supabase.removeChannel(conversationChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, selectedId, router, fetchMessages]);
+  }, [data.mode, router]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
