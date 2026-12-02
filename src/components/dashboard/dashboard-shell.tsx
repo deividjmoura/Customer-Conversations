@@ -260,7 +260,7 @@ export function DashboardShell({
 
       <main className="flex flex-1 overflow-hidden">
         <div className={cn("w-full flex-col border-r border-slate-200 sm:flex sm:w-80 lg:w-96", selectedId ? "hidden sm:flex" : "flex")}>
-          <ConversationList conversations={data.conversations} sellers={data.sellers} selectedId={selectedId} onSelect={handleSelect} />
+          <ConversationList conversations={data.conversations} selectedId={selectedId} onSelect={handleSelect} />
         </div>
         <div className={cn("flex-1 flex-col", selectedId ? "flex" : "hidden sm:flex")}>
           <MessageViewer conversation={selectedConversation} messages={messages} loading={loadingId === selectedId && !messages.length} error={error} mode={data.mode} infoOpen={infoOpen} onBack={handleBack} onToggleInfo={() => setInfoOpen((o) => !o)} />
