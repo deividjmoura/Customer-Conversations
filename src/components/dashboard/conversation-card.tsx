@@ -127,7 +127,7 @@ export function ConversationCard({
             </span>
           </span>
 
-          {conversation.tag_ids.length > 0 && (
+          {(conversation.tag_ids?.length ?? 0) > 0 && (
             <TagChips
               tags={tags}
               tagIds={conversation.tag_ids}
