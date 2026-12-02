@@ -177,7 +177,7 @@ export function resolveCloseOutcome({
   attempts,
   stopping,
   maxAttempts,
-  resetStatusCode = [401, 408, 516],
+  resetStatusCode = [401, 408],
 }) {
   const shouldResetPartial = registered !== true && resetStatusCode.includes(statusCode);
   const outcome = {
