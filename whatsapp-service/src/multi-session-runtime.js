@@ -1,6 +1,5 @@
 import { createServer } from "node:http";
 import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -19,6 +18,7 @@ import {
 } from "./lifecycle.js";
 import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
+import { isSafeConnectionId, normalizePairingPhone, resolveConnectionAuthDirectory } from "./multi-session-helpers.js";
 
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
 const PAIRING_CODE_TTL_MS = 60_000;
@@ -41,14 +41,6 @@ async function readJson(request) {
   return body ? JSON.parse(body) : {};
 }
 
-function safeConnectionId(value) {
-  return typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
-}
-
-function phoneDigits(value) {
-  return String(value || "").replace(/\D/g, "");
-}
-
 export function createMultiSessionRuntime({ config, supabase }) {
   const sessions = new Map();
   let stopping = false;
@@ -58,9 +50,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
     // Preserve the original production credentials directory for the
     // connection already configured in Railway. New phones get isolated
     // sibling directories and can never overwrite the original session.
-    return connectionId === config.connectionId
-      ? config.authDir
-      : join(`${config.authDir}.connections`, connectionId);
+    return resolveConnectionAuthDirectory(config.authDir, config.connectionId, connectionId);
   }
 
   function getSession(connectionId) {
@@ -278,8 +268,8 @@ export function createMultiSessionRuntime({ config, supabase }) {
 
   async function requestPairingCode(body) {
     const connectionId = body.connectionId;
-    const phone = phoneDigits(body.phone);
-    if (!safeConnectionId(connectionId) || !/^\d{10,15}$/.test(phone)) {
+    const phone = normalizePairingPhone(body.phone);
+    if (!isSafeConnectionId(connectionId) || !/^\d{10,15}$/.test(phone)) {
       return { status: 400, body: { error: "Informe uma conexão e um telefone válidos." } };
     }
 
@@ -421,7 +411,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
       if (!session) return sendJson(response, 404, { error: "connection_not_found" });
       const registered = Boolean(session.authState?.creds?.registered);
       if (registered && body?.confirm !== true) {
-        return sendJson(response, 409, { error: "A sessão está registrada e conectada. Confirme explicitamente o reset." });
+        return sendJson(response, 409, { error: "A sessão está registrada. Confirme explicitamente o reset para apagar as credenciais deste telefone." });
       }
       try {
         const oldSocket = session.socket;
@@ -450,7 +440,7 @@ export function createMultiSessionRuntime({ config, supabase }) {
     if (!Array.isArray(connections)) throw new Error("Invalid WhatsApp connection inventory.");
 
     for (const connection of connections) {
-      if (!safeConnectionId(connection.id)) continue;
+      if (!isSafeConnectionId(connection.id)) continue;
       const session = {
         id: connection.id,
         phoneNumber: connection.phone_number,
