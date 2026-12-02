@@ -107,7 +107,7 @@ begin
   if v_customer_id is null then raise exception 'conversation_not_found' using errcode='P0002'; end if;
   update public.customer_notes n set content=v_content,updated_at=now()
     where n.id=p_note_id and n.customer_id=v_customer_id and n.organization_id=v_org_id
-      and (n.author_id=auth.uid() or exists(select 1 from public.profiles p where p.id=auth.uid() and p.organization_id=v_org_id and p.role='admin'))
+
     returning * into v_note;
   if not found then raise exception 'note_not_found_or_forbidden' using errcode='P0002'; end if;
   return query select v_note.id,v_note.customer_id,v_note.content,v_note.author_id,
@@ -129,7 +129,7 @@ begin
     where c.id=p_conversation_id and c.organization_id=v_org_id;
   if v_customer_id is null then raise exception 'conversation_not_found' using errcode='P0002'; end if;
   delete from public.customer_notes n where n.id=p_note_id and n.customer_id=v_customer_id and n.organization_id=v_org_id
-    and (n.author_id=auth.uid() or exists(select 1 from public.profiles p where p.id=auth.uid() and p.organization_id=v_org_id and p.role='admin'))
+
     returning n.id into v_deleted;
   if v_deleted is null then raise exception 'note_not_found_or_forbidden' using errcode='P0002'; end if;
   return true;
