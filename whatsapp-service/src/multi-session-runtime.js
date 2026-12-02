@@ -1435,7 +1435,7 @@ export class MultiSessionRuntime {
         const event = normalizeBaileysMessage(candidate);
         if (event) {
           events.push(event);
-          if (["image", "audio", "video"].includes(event.message_type)) {
+          if (["image", "audio", "video", "document"].includes(event.message_type)) {
             mediaCandidates.set(event.external_message_id, {
               message,
               metadata: {
