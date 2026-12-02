@@ -473,6 +473,24 @@ test("rejeita pareamento de telefone diferente do cadastrado na conexão", async
   assert.equal(sockets.length, 0);
 });
 
+test("não apaga credenciais registradas quando o telefone informado não pertence à conexão", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const connectionAuthDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(connectionAuthDir, { registered: true });
+
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, MAIN_PHONE, { forceReset: true }),
+    (error) => error.code === "phone_mismatch" && error.status === 400,
+  );
+
+  const stored = JSON.parse(await readFile(join(connectionAuthDir, "creds.json"), "utf8"));
+  assert.equal(stored.registered, true);
+  assert.equal(sockets.length, 0);
+});
+
 test("nunca pede novo código para sessão já registrada", async () => {
   const { runtime, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
