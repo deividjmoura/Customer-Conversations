@@ -1382,7 +1382,7 @@ export class MultiSessionRuntime {
 
   async sendMedia(connectionId, phone, input) {
     const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
-    if (!isConnectionId(connectionId) || !/^[1-9]\\d{9,14}$/.test(normalizedPhone) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(input?.requestId ?? ""))) {
+    if (!isConnectionId(connectionId) || !/^[1-9]\d{9,14}$/.test(normalizedPhone) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(input?.requestId ?? ""))) {
       throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
     }
     let buffer;
