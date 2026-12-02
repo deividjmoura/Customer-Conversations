@@ -605,6 +605,16 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 tags={tags}
                 selectedId={selectedId}
                 onSelect={handleSelect}
+                onOpenContactInfo={(id) => {
+                  setSelectedId(id);
+                  setOpenChatIds((previous) =>
+                    previous.includes(id) ? previous : [...previous, id],
+                  );
+                  setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
+                  setMobileNavOpen(false);
+                  setInfoOpen(true);
+                  void fetchMessages(id);
+                }}
                 mobileLane={mobileLane}
                 onMobileLaneChange={setMobileLane}
               />

@@ -23,11 +23,11 @@ describe("Layout do quadro (Kanban) sem sobreposição", () => {
 
   it("faixa do quadro reserva espaço para a scrollbar horizontal", () => {
     const strip = board.slice(
-      board.indexOf("{/* Colunas (tablet e desktop)"),
+      board.indexOf("{/* Quatro colunas compactas"),
       board.indexOf("{/* Coluna ativa"),
     );
     expect(strip).toContain("overflow-x-auto");
-    expect(strip).toContain("pb-2");
+    expect(strip).toContain("pb-3");
   });
 
   it("listas de colunas com scrollbar-gutter estável (sem cobrir cartões)", () => {
