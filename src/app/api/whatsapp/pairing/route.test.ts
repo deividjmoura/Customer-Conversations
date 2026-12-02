@@ -22,8 +22,30 @@ describe("POST /api/whatsapp/pairing", () => {
     process.env.WHATSAPP_SERVICE_TOKEN = "test-token";
     process.env.WHATSAPP_CONNECTION_ID = "11111111-1111-1111-1111-111111111111";
     supabaseMock.auth.getUser.mockResolvedValue({ data: { user: { id: "admin-1" } } });
-    supabaseMock.from.mockReturnValue({
-      select: () => ({ eq: () => ({ single: async () => ({ data: { role: "admin" } }) }) }),
+    supabaseMock.from.mockImplementation((table: string) => {
+      if (table === "profiles") {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: { role: "admin", organization_id: "org-1" },
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "whatsapp_connections") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
     });
     supabaseMock.rpc.mockResolvedValue({ error: null });
     createClientMock.mockResolvedValue(supabaseMock);
