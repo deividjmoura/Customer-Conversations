@@ -51,7 +51,10 @@ function extractPayload(message) {
     // image attachment so it enters the media download queue and the chat can
     // render the original animation instead of an inert document card.
     const normalizedType = type === "document" && isGif ? "image" : type;
-    const mimeType = !suppliedMimeType && isGif ? "image/gif" : suppliedMimeType;
+    const normalizedMimeType = suppliedMimeType?.split(";")[0].trim().toLowerCase();
+    const mimeType = isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
+      ? "image/gif"
+      : suppliedMimeType;
     return {
       type: normalizedType,
       content: typeof media.caption === "string" ? media.caption : null,
