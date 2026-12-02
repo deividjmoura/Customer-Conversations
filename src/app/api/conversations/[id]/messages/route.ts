@@ -49,6 +49,15 @@ export async function POST(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Faça login para enviar mensagens." }, { status: 401 });
 
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  if (profile?.role !== "admin") {
+    return NextResponse.json({ error: "Somente administradores podem enviar mensagens." }, { status: 403 });
+  }
+
   let text: string;
   try {
     const body = await request.json();
@@ -108,7 +117,7 @@ export async function POST(
       const error = typeof result.error === "string"
         ? result.error
         : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
-      return NextResponse.json({ error }, { status: response.status || 502 });
+      return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
     }
 
     try {
