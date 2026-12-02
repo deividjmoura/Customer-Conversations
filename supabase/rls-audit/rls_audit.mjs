@@ -194,6 +194,89 @@ async function main() {
     );
     check("service: ingest_baileys_message_v2 ingere mensagem", ing.rowCount >= 1, `returning id=${ing.rows[0]?.id}`);
 
+    // A customer first created from an inbound WhatsApp pushName must be
+    // classified as WhatsApp metadata, not as a manual CRM label.
+    await sc.query(
+      "select ingest_baileys_message_v2($1,'ext-a-new-customer','inbound','text','Olá','+554791333333','Nome recebido do WhatsApp','Nome recebido do WhatsApp',now(),null,null,null,'live')",
+      [F.connA],
+    );
+
+    // Contact-name sync is strictly scoped to the connection's organization
+    // and only updates customers already linked to that WhatsApp connection.
+    const contactSync = await sc.query(
+      "select sync_baileys_contact_names($1,$2::jsonb) as updated",
+      [
+        F.connA,
+        JSON.stringify([
+          { phone_number: "+554791111111", display_name: "Nome WhatsApp A" },
+          { phone_number: "+554792222222", display_name: "Tentativa de alterar tenant B" },
+        ]),
+      ],
+    );
+    // The test DB owner reads fixture rows directly; service_role is intentionally
+    // not granted direct SELECT/UPDATE on customers and must use only the RPC.
+    const auditReader = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await auditReader.connect();
+    const syncedCustomerA = await auditReader.query(
+      "select name, name_source from customers where id = $1",
+      [F.custA],
+    );
+    const ingestedCustomer = await auditReader.query(
+      "select name, name_source from customers where organization_id = $1 and phone_number = '+554791333333'",
+      [F.orgA],
+    );
+    check(
+      "service: ingestão inicial do WhatsApp classifica nome como whatsapp",
+      ingestedCustomer.rows[0]?.name === "Nome recebido do WhatsApp" &&
+        ingestedCustomer.rows[0]?.name_source === "whatsapp",
+    );
+    const untouchedCustomerB = await auditReader.query(
+      "select name from customers where id = $1",
+      [F.custB],
+    );
+    check(
+      "service: sync_baileys_contact_names atualiza apenas o contato da conexão A",
+      contactSync.rows[0]?.updated === 1 &&
+        syncedCustomerA.rows[0]?.name === "Nome WhatsApp A" &&
+        syncedCustomerA.rows[0]?.name_source === "whatsapp" &&
+        untouchedCustomerB.rows[0]?.name === "Customer B",
+    );
+
+    // The browser role intentionally has no direct table write grants.
+    // Exercise the trigger using the audit DB owner with a non-service role
+    // context, which is the behavior expected from a CRM-side write path.
+    const manualUpdate = await auditReader.query(
+      "update customers set name = 'Nome manual do CRM' where id = $1 returning name_source",
+      [F.custA],
+    );
+    check(
+      "non-service writer: edição CRM marca origem manual",
+      manualUpdate.rows[0]?.name_source === "manual",
+    );
+    const manualInsert = await auditReader.query(
+      "insert into customers (organization_id, name, phone_number) values ($1,'Contato criado pelo CRM','+554791555555') returning name_source",
+      [F.orgA],
+    );
+    check(
+      "non-service writer: novo contato CRM começa como manual",
+      manualInsert.rows[0]?.name_source === "manual",
+    );
+    const manualSync = await sc.query(
+      "select sync_baileys_contact_names($1,$2::jsonb) as updated",
+      [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Novo push name" }])],
+    );
+    const manualCustomer = await auditReader.query(
+      "select name, name_source from customers where id = $1",
+      [F.custA],
+    );
+    check(
+      "service: sync_baileys_contact_names preserva nome manual do CRM",
+      manualSync.rows[0]?.updated === 0 &&
+        manualCustomer.rows[0]?.name === "Nome manual do CRM" &&
+        manualCustomer.rows[0]?.name_source === "manual",
+    );
+    await auditReader.end();
+
     // set_baileys_connection_status: service_role altera status.
     const st = await sc.query("select * from set_baileys_connection_status($1,'disconnected')", [F.connA]);
     check("service: set_baileys_connection_status funciona", st.rowCount >= 1);
@@ -229,6 +312,14 @@ async function main() {
         [F.connA],
       ),
       "authenticated: ingest_baileys_message_v2 rejeita",
+      "42501",
+    );
+    await expectError(
+      c.query(
+        "select sync_baileys_contact_names($1,$2::jsonb)",
+        [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Tentativa não autorizada" }])],
+      ),
+      "authenticated: sync_baileys_contact_names rejeita",
       "42501",
     );
   }

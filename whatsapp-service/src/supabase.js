@@ -121,6 +121,27 @@ export function createSupabaseRpc(config) {
         return rpc("ingest_baileys_message", payload);
       }
     },
+    async syncContactNames(connectionId, contacts) {
+      if (!Array.isArray(contacts) || contacts.length === 0) return 0;
+      const validContacts = contacts
+        .filter((contact) =>
+          contact &&
+          typeof contact.phone_number === "string" &&
+          /^\+[1-9]\d{7,14}$/.test(contact.phone_number) &&
+          typeof contact.display_name === "string" &&
+          contact.display_name.trim().length > 0 &&
+          contact.display_name.trim().length <= 120,
+        )
+        .map((contact) => ({
+          phone_number: contact.phone_number,
+          display_name: contact.display_name.replace(/\u0000/g, "").trim().slice(0, 120),
+        }));
+      if (validContacts.length === 0) return 0;
+      return rpc("sync_baileys_contact_names", {
+        p_connection_id: connectionId,
+        p_contacts: validContacts,
+      });
+    },
     setStatus(connectionId, status) {
       return rpc("set_baileys_connection_status", {
         p_connection_id: connectionId,
