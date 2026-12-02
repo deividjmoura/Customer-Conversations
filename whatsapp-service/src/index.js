@@ -23,6 +23,7 @@ import {
 } from "./lifecycle.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { matchesBearerToken, promiseWithTimeout } from "./http-helpers.js";
+import { createMultiSessionRuntime } from "./multi-session-runtime.js";
 
 const config = loadConfig();
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
@@ -578,13 +579,23 @@ async function shutdown(signal) {
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
-startHttpServer();
-if (config.enabled) {
-  connect().catch(async () => {
-    console.error("WhatsApp connector failed to start.");
-    try { await supabase.setStatus("error"); } catch {}
-    scheduleReconnect();
+if (config.enabled && process.env.WHATSAPP_MULTI_ACCOUNT_ENABLED === "true") {
+  const runtime = createMultiSessionRuntime({ config, supabase });
+  process.on("SIGTERM", () => void runtime.shutdown("SIGTERM"));
+  process.on("SIGINT", () => void runtime.shutdown("SIGINT"));
+  runtime.start().catch(() => {
+    console.error("WhatsApp multi-session runtime failed to start.");
+    process.exitCode = 1;
   });
 } else {
-  console.log("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");
+  startHttpServer();
+  if (config.enabled) {
+    connect().catch(async () => {
+      console.error("WhatsApp connector failed to start.");
+      try { await supabase.setStatus("error"); } catch {}
+      scheduleReconnect();
+    });
+  } else {
+    console.log("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");
+  }
 }
