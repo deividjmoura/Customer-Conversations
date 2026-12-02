@@ -1403,11 +1403,18 @@ export class MultiSessionRuntime {
         }
       }
       if (socket !== session.socket) return;
-      await this.supabase.syncCustomerProfile(session.connectionId, {
+      const synced = await this.supabase.syncCustomerProfile(session.connectionId, {
         phone: event.customer_phone,
         name: event.customer_name,
         avatarUrl,
       });
+      // Eventos de contatos podem chegar antes da primeira conversa existir.
+      // Se a RPC não encontrou conversa desta conexão, tenta novamente em
+      // breve em vez de manter um cache longo para um perfil ainda não salvo.
+      this.customerProfileCache.set(
+        cacheKey,
+        Date.now() + (synced === false ? 5 * 60 * 1000 : 6 * 60 * 60 * 1000),
+      );
     } catch {
       this.customerProfileCache.set(cacheKey, Date.now() + 5 * 60 * 1000);
       this.logger.debug?.("WhatsApp customer profile enrichment skipped.", {
