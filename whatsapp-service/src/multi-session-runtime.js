@@ -1099,6 +1099,27 @@ export class WhatsAppSession {
       );
     }
 
+    if (typeof media.requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(media.requestId)) {
+      throw new PairingError("invalid_media_request", "Identificador de envio inválido.", 400);
+    }
+    let claim;
+    try {
+      claim = await this.supabase.claimOutboundMediaRequest(this.connectionId, media.requestId);
+    } catch {
+      throw new PairingError("media_idempotency_unavailable", "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.", 503);
+    }
+    if (claim?.status === "sent" && typeof claim.messageId === "string") {
+      return {
+        messageId: claim.messageId,
+        conversationPhone: phone,
+        mediaStored: claim.mediaStored === true,
+        duplicate: true,
+      };
+    }
+    if (claim?.claimed !== true) {
+      throw new PairingError("media_request_in_progress", "Este anexo já está sendo processado. Confira a conversa antes de tentar enviá-lo novamente.", 409);
+    }
+
     const jid = `${phone}@s.whatsapp.net`;
     let content;
     if (media.kind === "image") {
@@ -1179,6 +1200,25 @@ export class WhatsAppSession {
         connectionId: this.connectionId,
         mediaType: media.kind,
       });
+    }
+
+    try {
+      await this.supabase.completeOutboundMediaRequest(
+        this.connectionId,
+        media.requestId,
+        messageId,
+        mediaStored,
+      );
+    } catch {
+      this.logger.warn("Outbound media idempotency completion failed.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "media_request_completion_pending",
+        "A mídia foi enviada, mas a confirmação final ficou pendente. Confira a conversa antes de tentar novamente.",
+        502,
+      );
     }
 
     return { messageId, conversationPhone: event.customer_phone, mediaStored };
@@ -1342,7 +1382,7 @@ export class MultiSessionRuntime {
 
   async sendMedia(connectionId, phone, input) {
     const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
-    if (!isConnectionId(connectionId) || !/^[1-9]\\d{9,14}$/.test(normalizedPhone)) {
+    if (!isConnectionId(connectionId) || !/^[1-9]\\d{9,14}$/.test(normalizedPhone) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(input?.requestId ?? ""))) {
       throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
     }
     let buffer;
@@ -1372,6 +1412,7 @@ export class MultiSessionRuntime {
         buffer,
         caption,
         ptt: input?.ptt === true,
+        requestId: input.requestId,
       });
     } catch (error) {
       if (error instanceof PairingError) throw error;
