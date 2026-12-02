@@ -131,3 +131,21 @@ test("escopo obrigatório: ingestão e status sempre recebem o connection id exp
     stub.restore();
   }
 });
+
+
+test("exclusão de cadastro usa RPC service_role com conexão e telefone explícitos", async () => {
+  const stub = stubFetch(() => jsonResponse({ connection_id: "connection-b", deleted: true }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.deleteUnpairedConnection("203311c6-34d2-49d0-a2f7-b8cd9b22f632", "+5547992209877");
+    assert.equal(result.deleted, true);
+    assert.match(stub.calls[0].url, /delete_unpaired_whatsapp_connection$/);
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: "203311c6-34d2-49d0-a2f7-b8cd9b22f632",
+      p_expected_phone: "+5547992209877",
+    });
+  } finally {
+    stub.restore();
+  }
+});
