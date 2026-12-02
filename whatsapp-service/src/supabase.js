@@ -107,7 +107,7 @@ export function createSupabaseRpc(config) {
       if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
         throw new Error("invalid_media_size");
       }
-      const mimeType = String(metadata?.mimeType || "").toLowerCase();
+      const mimeType = String(metadata?.mimeType || "").split(";")[0].trim().toLowerCase();
       const extension = mediaExtension(mimeType);
       if (!extension || !/^(image|audio|video)\\//.test(mimeType)) {
         throw new Error("unsupported_media_type");
