@@ -81,14 +81,16 @@ disposable local PostgreSQL. `bootstrap.sql` provides the minimum `auth` and
 
 ## Result (2026-12-02)
 
-- PostgreSQL 19.0.0-beta.20 (embedded, local, disposable)
-- Migrations applied: 0001–0028 (all 28), plus auth/storage stubs
-- Audit: **37 passed, 0 failed**
+- PostgreSQL 16.16 (GitHub Actions, disposable service container)
+- Migrations applied: `0001`–`0028` (all 28 SQL files, including the demo seed only inside the empty disposable database), plus auth/storage stubs
+- Audit: **38 passed, 0 failed**
 
-No cross-tenant isolation failure was found. The audit confirmed that RLS
-policies, `SECURITY DEFINER`/`SECURITY INVOKER` choices, `search_path` settings,
-grants/revokes and the `private.current_org_id()` helper together prevent
-cross-tenant reads, writes, privileged RPC misuse and UUID tampering.
+No cross-tenant isolation failure was found. In particular, an Org A
+conversation deliberately linked to an Org B WhatsApp connection was rejected
+by `send_outbound_message` with the same generic not-found response used for
+cross-tenant conversations. The audit also exercised RLS reads/writes,
+privileged RPC grants, the `search_path` settings and
+`private.current_org_id()` helper.
 
 ## Limitations
 
