@@ -50,6 +50,7 @@ describe("ConnectionsContent", () => {
     expect(html).toContain("+55 47 99616-2721");
     expect(html).toContain("Desconectar");
     expect(html).toContain("Reconectar");
+    expect(html).toContain("Redefinir sessão");
     expect(html).toContain("Novo código");
   });
 
