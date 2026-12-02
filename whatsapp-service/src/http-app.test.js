@@ -66,6 +66,11 @@ function createFakeRuntime() {
       calls.send.push({ connectionId, phone, text });
       return { messageId: `MSG-${calls.send.length}` };
     },
+    async sendMedia(connectionId, phone, media) {
+      calls.sendMedia ??= [];
+      calls.sendMedia.push({ connectionId, phone, media });
+      return { messageId: `MEDIA-${calls.sendMedia.length}`, mediaStored: true };
+    },
     async listStatus() {
       return [];
     },
@@ -361,6 +366,33 @@ test("envio por rota com escopo e por rota legada chegam ao runtime com a conex�
       { connectionId: SECOND_ID, phone: "5547991234567", text: "Olá!" },
       { connectionId: LEGACY_ID, phone: "5547991234567", text: "Olá de novo!" },
     ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("envio de mídia usa rota autenticada e mantém a conexão selecionada", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const payload = {
+      phone: "5547991234567",
+      base64: Buffer.from("%PDF-1.7").toString("base64"),
+      mimeType: "application/pdf",
+      filename: "contrato.pdf",
+      caption: "Segue o documento",
+      ptt: false,
+    };
+    const response = await call(server, `/connections/${SECOND_ID}/send-media`, { body: payload });
+    assert.equal(response.status, 200);
+    assert.equal(response.payload.accepted, true);
+    assert.equal(response.payload.messageId, "MEDIA-1");
+    assert.equal(response.payload.mediaStored, true);
+    assert.deepEqual(runtime.calls.sendMedia, [{
+      connectionId: SECOND_ID,
+      phone: payload.phone,
+      media: payload,
+    }]);
   } finally {
     server.close();
   }
