@@ -314,7 +314,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
     let timer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
 
-    if (!["image", "audio", "video"].includes(message.message_type) || !message.media_download_status) {
+    if (!["image", "audio", "video", "document"].includes(message.message_type) || !message.media_download_status) {
       setMediaState("unavailable");
       return;
     }
