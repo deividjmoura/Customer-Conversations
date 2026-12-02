@@ -70,6 +70,15 @@ export function MessageComposer({
     return () => URL.revokeObjectURL(url);
   }, [selectedFile]);
 
+  useEffect(() => () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.onstop = null;
+      recorder.stop();
+    }
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
   const suggestions = useMemo(
     () => (trigger ? filterQuickReplies(quickReplies, trigger.query) : []),
     [quickReplies, trigger],
@@ -170,7 +179,12 @@ export function MessageComposer({
       recorder.onstop = () => {
         const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType });
         const extension = recorder.mimeType.includes("ogg") ? "ogg" : recorder.mimeType.includes("mp4") ? "m4a" : "webm";
-        setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
+        if (blob.size > 25 * 1024 * 1024) {
+          setRecordingError("A gravação excedeu o limite de 25 MB.");
+        } else {
+          setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
+          setMediaRequestId(crypto.randomUUID());
+        }
         setMediaRequestId(crypto.randomUUID());
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
         recordingStreamRef.current = null;
@@ -321,10 +335,28 @@ export function MessageComposer({
                 onChange={(event) => {
                   const file = event.target.files?.[0] ?? null;
                   if (file) {
-                    setSelectedFile(file);
-                    setMediaRequestId(crypto.randomUUID());
-                    setRecordingError(null);
-                    setSendError(null);
+                    const allowedTypes = new Set([
+                      "image/jpeg", "image/png", "image/webp", "image/gif",
+                      "application/pdf", "text/plain", "text/csv", "application/rtf",
+                      "application/msword",
+                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                      "application/vnd.ms-excel",
+                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      "application/vnd.ms-powerpoint",
+                      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                      "audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/webm",
+                    ]);
+                    const mimeType = file.type.split(";")[0].toLowerCase();
+                    if (file.size > 25 * 1024 * 1024) {
+                      setRecordingError("O arquivo excede o limite de 25 MB.");
+                    } else if (!allowedTypes.has(mimeType)) {
+                      setRecordingError("Este formato de arquivo não é suportado.");
+                    } else {
+                      setSelectedFile(file);
+                      setMediaRequestId(crypto.randomUUID());
+                      setRecordingError(null);
+                      setSendError(null);
+                    }
                   }
                   event.currentTarget.value = "";
                 }}
