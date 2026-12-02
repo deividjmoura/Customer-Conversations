@@ -18,9 +18,26 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  NOTIFICATIONS_STORAGE_KEY,
+  createSeenMessageTracker,
+  evaluateInboundNotification,
+  formatDocumentTitleWithUnread,
+  formatNotificationBody,
+  getBrowserNotificationPermission,
+  loadNotificationPreferences,
+  parseNotificationPreferences,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  saveNotificationPreferences,
+  showDesktopNotification,
+  type BrowserNotificationPermission,
+  type NotificationPreferences,
+} from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Field, Select, TextInput } from "@/components/ui/inputs";
-import { Alert } from "@/components/ui/feedback";
+import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
 import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
 import { AppSidebar } from "./app-sidebar";
@@ -91,6 +108,73 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
+
+  // Notificações fora da tela (estilo WhatsApp Web) com persistência em localStorage.
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES,
+  );
+  const [notificationPermission, setNotificationPermission] =
+    useState<BrowserNotificationPermission>("default");
+  const [toast, setToast] = useState<ToastData | null>(null);
+
+  const notificationPrefsRef = useRef(notificationPreferences);
+  const notificationPermRef = useRef<BrowserNotificationPermission>(notificationPermission);
+  const conversationsRef = useRef(conversations);
+  const displayedChatIdsRef = useRef<string[]>([]);
+  const handleSelectRef = useRef<(id: string) => void>(() => undefined);
+  const seenMessagesRef = useRef(createSeenMessageTracker(500));
+  const lastNotifiedByConvRef = useRef<Record<string, number>>({});
+  const activeOsNotificationsRef = useRef<Map<string, Notification>>(new Map());
+  const prevUnreadSnapshotRef = useRef<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    notificationPrefsRef.current = notificationPreferences;
+  }, [notificationPreferences]);
+  useEffect(() => {
+    notificationPermRef.current = notificationPermission;
+  }, [notificationPermission]);
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  // Carrega preferências salvas e sincroniza entre abas + permissão nativa do navegador.
+  useEffect(() => {
+    setNotificationPreferences(loadNotificationPreferences());
+    setNotificationPermission(getBrowserNotificationPermission());
+
+    const syncPermission = () => {
+      setNotificationPermission(getBrowserNotificationPermission());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === NOTIFICATIONS_STORAGE_KEY) {
+        setNotificationPreferences(parseNotificationPreferences(event.newValue));
+      }
+    };
+
+    window.addEventListener("focus", syncPermission);
+    document.addEventListener("visibilitychange", syncPermission);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("focus", syncPermission);
+      document.removeEventListener("visibilitychange", syncPermission);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const handleNotificationPreferencesChange = useCallback((next: NotificationPreferences) => {
+    setNotificationPreferences(next);
+    saveNotificationPreferences(next);
+    if (!next.enabled) {
+      activeOsNotificationsRef.current.forEach((item) => item.close());
+      activeOsNotificationsRef.current.clear();
+    }
+  }, []);
+
+  const handleRequestNotificationPermission = useCallback(async () => {
+    const result = await requestBrowserNotificationPermission();
+    setNotificationPermission(result);
+    return result;
+  }, []);
 
   useEffect(() => {
     setConversations(data.conversations);
@@ -218,6 +302,58 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     void markRead(initialConversationId);
   }, [initialConversationId, fetchMessages, markRead]);
 
+  const notifyInboundMessage = useCallback(
+    (message: Pick<Message, "id" | "conversation_id" | "direction" | "source" | "content" | "message_type" | "sender_name">) => {
+      if (!seenMessagesRef.current.markIfNew(message.id)) return;
+
+      const isOutOfScreen =
+        typeof document !== "undefined" &&
+        (document.visibilityState === "hidden" || !document.hasFocus());
+
+      const decision = evaluateInboundNotification({
+        preferences: notificationPrefsRef.current,
+        permission: notificationPermRef.current,
+        message,
+        isOutOfScreen,
+        visibleConversationIds: displayedChatIdsRef.current,
+      });
+
+      if (!decision.shouldPlaySound && !decision.shouldShowDesktop) return;
+
+      lastNotifiedByConvRef.current[message.conversation_id] = Date.now();
+
+      if (decision.shouldPlaySound) {
+        playNotificationChime();
+      }
+
+      if (decision.shouldShowDesktop) {
+        const conv = conversationsRef.current.find((item) => item.id === message.conversation_id);
+        const title =
+          conv?.customer_name ||
+          message.sender_name ||
+          (conv?.customer_phone ? prettyPhone(conv.customer_phone) : "Nova mensagem no WhatsApp");
+        const body = formatNotificationBody({
+          content: message.content,
+          messageType: message.message_type,
+          showPreview: notificationPrefsRef.current.showPreview,
+        });
+
+        const osNotification = showDesktopNotification({
+          title,
+          body,
+          tag: `cc-conv-${message.conversation_id}`,
+          onClick: () => {
+            handleSelectRef.current(message.conversation_id);
+          },
+        });
+        if (osNotification) {
+          activeOsNotificationsRef.current.set(message.conversation_id, osNotification);
+        }
+      }
+    },
+    [],
+  );
+
   // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
   useEffect(() => {
     if (data.mode !== "supabase") return;
@@ -230,7 +366,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           ...previous,
           [id]: mergeConversationMessages(previous[id] ?? [], [message]),
         }));
-        if (message.direction === "inbound") void markRead(id);
+        if (message.direction === "inbound") {
+          notifyInboundMessage(message);
+          const isHidden =
+            typeof document !== "undefined" && document.visibilityState === "hidden";
+          if (!isHidden) {
+            void markRead(id);
+          }
+        }
         scheduleRefresh();
       });
       const timer = window.setInterval(() => void fetchMessages(id, { force: true }), 20_000);
@@ -240,9 +383,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       };
     });
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead]);
+  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead, notifyInboundMessage]);
 
-  // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas).
+  // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas) + captura global de novas mensagens.
   useEffect(() => {
     if (data.mode !== "supabase") return;
     const supabase = createClient();
@@ -253,7 +396,21 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
         scheduleRefresh();
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
+        if (payload.eventType === "INSERT" && payload.new) {
+          const incoming = payload.new as Partial<Message>;
+          if (incoming.id && incoming.conversation_id && incoming.direction === "inbound") {
+            notifyInboundMessage({
+              id: incoming.id,
+              conversation_id: incoming.conversation_id,
+              direction: incoming.direction,
+              source: incoming.source ?? null,
+              content: incoming.content ?? null,
+              message_type: incoming.message_type ?? "text",
+              sender_name: incoming.sender_name ?? null,
+            });
+          }
+        }
         scheduleRefresh();
       })
       .subscribe();
@@ -271,7 +428,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, scheduleRefresh, router]);
+  }, [data.mode, scheduleRefresh, router, notifyInboundMessage]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
@@ -304,6 +461,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const handleSelect = useCallback(
     (id: string) => {
+      const existingNotification = activeOsNotificationsRef.current.get(id);
+      if (existingNotification) {
+        existingNotification.close();
+        activeOsNotificationsRef.current.delete(id);
+      }
       setSelectedId(id);
       setOpenChatIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
@@ -313,6 +475,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     },
     [fetchMessages, markRead],
   );
+
+  useEffect(() => {
+    handleSelectRef.current = handleSelect;
+  }, [handleSelect]);
 
   const restoreChat = useCallback(
     (id: string) => {
@@ -493,6 +659,92 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   }, [selectedId, splitMode, secondarySplitId, openChatIds]);
 
   useEffect(() => {
+    displayedChatIdsRef.current = displayedChatIds;
+  }, [displayedChatIds]);
+
+  // Ao voltar para a aba/janela, fecha notificações da conversa em foco e marca como lida.
+  useEffect(() => {
+    const syncFocusedConversation = () => {
+      if (document.visibilityState !== "visible" || !selectedId) return;
+      const existing = activeOsNotificationsRef.current.get(selectedId);
+      if (existing) {
+        existing.close();
+        activeOsNotificationsRef.current.delete(selectedId);
+      }
+      const current = conversationsRef.current.find((item) => item.id === selectedId);
+      if (current && current.unread_count > 0) {
+        void markRead(selectedId);
+      }
+    };
+    window.addEventListener("focus", syncFocusedConversation);
+    document.addEventListener("visibilitychange", syncFocusedConversation);
+    return () => {
+      window.removeEventListener("focus", syncFocusedConversation);
+      document.removeEventListener("visibilitychange", syncFocusedConversation);
+    };
+  }, [selectedId, markRead]);
+
+  // Fallback por delta de unread_count (caso o WebSocket reconecte e a atualização venha via polling).
+  useEffect(() => {
+    const prevSnapshot = prevUnreadSnapshotRef.current;
+    const nextSnapshot: Record<string, number> = {};
+    for (const conv of conversations) {
+      nextSnapshot[conv.id] = conv.unread_count;
+      if (prevSnapshot !== null) {
+        const prevCount = prevSnapshot[conv.id] ?? 0;
+        const recentRealtime = Date.now() - (lastNotifiedByConvRef.current[conv.id] ?? 0) < 4000;
+        if (conv.unread_count > prevCount && !recentRealtime) {
+          notifyInboundMessage({
+            id: `poll-${conv.id}-${conv.last_message_at ?? conv.unread_count}`,
+            conversation_id: conv.id,
+            direction: "inbound",
+            source: "live",
+            content: conv.last_message_content,
+            message_type: conv.last_message_type ?? "text",
+            sender_name: conv.customer_name,
+          });
+        }
+      }
+    }
+    prevUnreadSnapshotRef.current = nextSnapshot;
+  }, [conversations, notifyInboundMessage]);
+
+  // Contador "(N) Customer Conversations" no título da aba do navegador (estilo WhatsApp Web).
+  useEffect(() => {
+    document.title = formatDocumentTitleWithUnread(
+      summary.unreadMessages,
+      notificationPreferences.enabled,
+    );
+  }, [summary.unreadMessages, notificationPreferences.enabled]);
+
+  const handleTestNotification = useCallback(() => {
+    if (!notificationPreferences.enabled) return;
+    if (notificationPreferences.sound) {
+      playNotificationChime();
+    }
+    const desktopSent =
+      notificationPreferences.desktop && notificationPermission === "granted"
+        ? showDesktopNotification({
+            title: "Customer Conversations · Teste",
+            body: notificationPreferences.showPreview
+              ? "As notificações fora da tela estão ativas neste navegador."
+              : "Nova mensagem recebida",
+            tag: "cc-test-notification",
+          })
+        : null;
+
+    setToast({
+      id: String(Date.now()),
+      tone: "success",
+      message: desktopSent
+        ? "Alerta de teste enviado para a área de trabalho."
+        : notificationPreferences.sound
+          ? "Toque de teste reproduzido (permita alertas no navegador para janela fora da tela)."
+          : "Notificações ativas.",
+    });
+  }, [notificationPreferences, notificationPermission]);
+
+  useEffect(() => {
     if (secondarySplitId) {
       void fetchMessages(secondarySplitId);
     }
@@ -570,6 +822,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           connectionPhones={connectionPhones}
           tags={tags}
           mode={data.mode}
+          notificationPreferences={notificationPreferences}
+          notificationPermission={notificationPermission}
+          onNotificationPreferencesChange={handleNotificationPreferencesChange}
+          onRequestNotificationPermission={handleRequestNotificationPermission}
+          onTestNotification={handleTestNotification}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         />
@@ -973,6 +1230,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           O código aparece apenas para administradores da organização e nunca é registrado em log.
         </p>
       </Dialog>
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }
