@@ -919,6 +919,8 @@ export function ConversationPanel({
     setNewCount(0);
   };
 
+  const chatType = conversation.chat_type ?? "direct";
+
   return (
     <section
       aria-label={`Conversa com ${conversation.customer_name}`}
