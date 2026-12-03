@@ -59,3 +59,48 @@ Histórico anterior: #85 já integrado em `70eeecd`; status de deployment GitHub
 Nenhuma branch removida neste checkpoint. A listagem remota foi inspecionada, mas branches com trabalho exclusivo, #69, #86, main e tags permanecem protegidas. Exclusão só após prova de preservação; merge squash não deve ser confundido com ausência de trabalho exclusivo.
 
 Bloqueios humanos: acesso observacional autorizado a logs/runtime para atribuir os erros reais e validar recuperação; aplicação explícita de migration pelo operador se desejada; revisão cruzada e reconciliação de #86/#69; dimensionamento/monitoramento do volume e política de retenção segura.
+
+## 7. Checkpoint remoto e inventário final
+
+Código reconciliado em `d9f8793909bd6996c4d1ffc9d970299d74e66b32` (hotfix `48360a1` + merge da main `a42f9cd`). CI **47025769534: 3/3 success**, terminado 03:13:06 UTC, incluindo 369 testes web, 195 serviço, 111 assertions PostgreSQL 16, lint/typecheck/build/audits. A PR #87 permanece aberta, sem conflitos, **sem review cruzado registrado**; não houve merge deste hotfix. Uma atualização documental posterior não altera esse SHA de código validado; consultar também CI do HEAD final.
+
+Deployment GitHub **8245192588**, SHA `a42f9cd`, ambiente customer-conversations/production: **success** às 03:05:05 UTC. É o deploy de #86, não da fila durável desta PR, e não foi validado com logs Railway nem dados reais. Supabase não conectado e ferramenta Railway indisponível na consulta da sessão. Não há afirmação de correção observada em produção.
+
+PRs integradas no ciclo anterior: #82 `729e293` (dependências), #83 `5bc8eb0` (UI/diagnóstico), #84 `838ea72` (PG grupos), #85 `70eeecd` (foco/expansão). #86 `a42f9cd` foi integrada pela outra frente. #69 permanece draft; não é declarada totalmente preservada apenas por semelhança com #86, logo não foi fechada nem teve branch excluída.
+
+Inventário por ancestralidade, atualizado após fetch explícito de todas as heads remotas. “Exclusivos” conta commits não alcançáveis de main; pode incluir trabalho squash-equivalente, portanto não basta para autorizar exclusão nem prova perda funcional. Nenhuma branch foi excluída. A branch de #86 não tem commits exclusivos, mas pertence à frente ativa de revisão: preservada até encerramento coordenado. Main/tags e branch da sessão protegidas. Só existem duas branches locais (main e a sessão), ambas preservadas.
+
+| Branch remota | Commits exclusivos vs main | Decisão |
+|---|---:|---|
+| `arena/6f149502-customer-conversations` | 0 | Ancestral da main; frente ativa de revisão |
+| `arena/a542c8de-customer-conversations` | 200 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `arena/c18c7c5f-customer-conversations` | 164 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `arena/c247ac84-customer-conversations` | 2 | Sessão atual / PR #87 |
+| `arena/d22e72ab-customer-conversations` | 132 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `arena/da5e2f76-customer-conversations` | 4 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `chore/77-remove-decorative-avatar-status-dot` | 123 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `docs/whatsapp-readonly-privacy` | 12 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `feat/62-outbound-media-and-audio` | 220 | Draft #69; preservação integral ainda não comprovada |
+| `feat/63-whatsapp-profile-avatars` | 127 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `feat/63-whatsapp-profile-avatars-mainline` | 126 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `feat/chat-list-customer-names-avatars` | 112 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `feat/multi-whatsapp-accounts-and-conversations-features` | 173 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/0028-tenant-scoped-send-and-docs` | 99 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/align-profile-migration-history` | 118 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/align-profile-migration-history-v2` | 120 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/clean-ui-and-group-broadcast-inbox` | 154 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/pairing-new-numbers` | 163 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/scroll-and-outbound-origin` | 168 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/tenant-guard-connection-reset-delete` | 167 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `fix/whatsapp-session-reset-ui` | 121 | Preservada: commits exclusivos; auditoria de equivalência pendente |
+| `main` | 0 | Protegida |
+
+### Bloqueios e trabalho não declarado concluído
+
+1. Review cruzado completo da #87, especialmente WAL/key lifecycle, shutdown/concurrency e claims. Nenhuma aprovação foi inventada.
+2. Monitoramento de volume/backlog e retenção/limpeza de recibos sem reabrir janela de duplicação; isto ainda não é uma plataforma de filas multi-réplica.
+3. Atribuição dos 24 erros reais e smoke pós-merge com acesso observacional autorizado; sem isso não há encerramento factual do incidente de produção.
+4. Reconciliação exaustiva do trabalho exclusivo de #69 antes de fechamento/exclusão. Esta etapa não foi substituída por um merge automático.
+5. Histórico além das páginas disponibilizadas por WhatsApp e claims interrompidas antes de confirmação exigem análise humana; não há garantia de restauração total retroativa.
+
+A revisão realizada cobre as superfícies alteradas e as suítes de segurança/tenancy existentes; não equivale a certificação de segurança irrestrita de todo o projeto.
