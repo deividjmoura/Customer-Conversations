@@ -1221,6 +1221,9 @@ test("baixa figurinha WebP recebida e a envia ao armazenamento privado", async (
     },
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   const message = {
     key: { remoteJid: "5547991234567@s.whatsapp.net", id: "STICKER-MEDIA-001", fromMe: false },
     messageTimestamp: 1796122800,
@@ -2527,6 +2530,9 @@ test("marca MIME inbound não permitido como skipped sem baixar nem bloquear o j
     },
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   const message = {
     key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HTML-001", fromMe: false },
     messageTimestamp: 1796122800,
@@ -2558,6 +2564,9 @@ test("marca rejeição permanente do Storage como skipped e mantém o journal sa
     downloadMedia: async () => Readable.from([Buffer.from("image-bytes")]),
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   supabase.uploadMedia = async () => {
     throw Object.assign(new Error("media_upload_failed"), {
       code: "media_upload_failed",
@@ -2585,5 +2594,4 @@ test("marca rejeição permanente do Storage como skipped e mantém o journal sa
   } finally {
     await runtime.shutdown();
   }
-
 });
