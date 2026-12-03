@@ -12,10 +12,12 @@
 
 ## Fluxo de deploy (ordem obrigatória)
 
-1. **Migrations no Supabase antes do deploy** — aplique na ordem e confira o
-   status de cada uma (repositório / local / produção / pendente) na seção
-   “Status das migrations” de [SUPABASE.md](./SUPABASE.md). Nunca faça deploy
-   de código que depende de migration ainda não aplicada.
+1. **Migrations no Supabase antes do deploy** — confira o histórico remoto e a seção
+   “Status das migrations” de [SUPABASE.md](./SUPABASE.md). Aplique somente migrations
+   novas, na ordem numérica aprovada, pelo fluxo controlado do SQL Editor. Não execute
+   supabase db push enquanto os IDs timestampados do histórico remoto não estiverem
+   reconciliados com os arquivos locais. A seed supabase/seed/demo.sql nunca faz parte
+   do deploy nem deve ser executada em produção.
 2. **Serviço Baileys** — deploy mantendo `WHATSAPP_CONNECTION_ID` e o volume
    `whatsapp-auth` intactos (a sessão do número principal mora na raiz do
    volume). Passo a passo, variáveis e rollback em
