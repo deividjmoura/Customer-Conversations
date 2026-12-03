@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { MAX_OUTBOUND_MEDIA_BYTES } from "./media-validation.js";
 
-const MAX_OUTPUT_BYTES = 25 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = MAX_OUTBOUND_MEDIA_BYTES;
 
 export function transcodeWebmToOgg(buffer, { spawnProcess = spawn, timeoutMs = 30_000 } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
