@@ -3,6 +3,7 @@
 import { Archive, Settings } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ConversationTag, ConnectionOverview } from "@/lib/types";
+import type { InboxScopeMode } from "@/lib/inbox-scope";
 import type { BoardSummary, DateWindow } from "@/lib/design";
 import { countActiveFilters, prettyPhone, type ConversationFilters } from "@/lib/design";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,9 @@ interface TopBarProps {
   /** Registered connections, including accounts with no conversations. */
   connections: ConnectionOverview[];
   connectionId: string | null;
-  onConnectionChange: (id: string) => void;
+  selectedConnectionIds: string[];
+  connectionScopeMode: InboxScopeMode;
+  onConnectionScopeChange: (mode: InboxScopeMode, ids: string[]) => void;
   archived: boolean;
   onArchivedChange: (archived: boolean) => void;
   tags: ConversationTag[];
@@ -70,7 +73,9 @@ export function TopBar({
   sellers,
   connections,
   connectionId,
-  onConnectionChange,
+  selectedConnectionIds,
+  connectionScopeMode,
+  onConnectionScopeChange,
   archived,
   onArchivedChange,
   tags,
@@ -106,15 +111,27 @@ export function TopBar({
 
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <h1 className="sr-only xl:not-sr-only xl:text-base xl:font-medium xl:text-ink">Atendimento</h1>
-          <label htmlFor="inbox-connection" className="sr-only">WhatsApp</label>
-        <select id="inbox-connection" aria-label="Conexão WhatsApp" value={connectionId ?? ""}
-          onChange={(event) => onConnectionChange(event.target.value)} disabled={!connections.length}
-          className="h-9 min-w-0 max-w-full flex-1 rounded-md border border-line bg-surface px-2 text-body text-ink sm:max-w-[260px]">
-          {!connections.length && <option value="">Nenhuma conexão cadastrada</option>}
-          {connections.map((c, index) => <option key={c.id} value={c.id}>
-            {c.seller_name || `WhatsApp ${index + 1}`} · {prettyPhone(c.phone_number)}
-          </option>)}
-        </select>
+          <details className="relative min-w-0 flex-1 sm:max-w-[300px]">
+            <summary aria-label="Filtrar por telefones WhatsApp" className="flex h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-surface-2">
+              <span className="min-w-0 truncate">{connectionScopeMode === "all" ? "Todos os telefones" : selectedConnectionIds.length > 1 ? selectedConnectionIds.length + " telefones selecionados" : connections.find((item) => item.id === (selectedConnectionIds[0] ?? connectionId))?.phone_number ? prettyPhone(connections.find((item) => item.id === (selectedConnectionIds[0] ?? connectionId))!.phone_number) : "Selecione telefones"}</span>
+              <span aria-hidden="true" className="text-ink-3">▾</span>
+            </summary>
+            <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-[min(88vw,320px)] overflow-y-auto rounded-lg border border-line bg-surface p-2 shadow-e3">
+              <button type="button" onClick={() => onConnectionScopeChange("all", [])} className={cn("w-full rounded-md px-3 py-2 text-left text-sm hover:bg-surface-2", connectionScopeMode === "all" && "bg-primary-tint text-primary")}>Todos os telefones</button>
+              <div className="my-1 border-t border-line" />
+              {connections.map((connection, index) => {
+                const checked = selectedConnectionIds.includes(connection.id);
+                return <label key={connection.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-surface-2">
+                  <input type="checkbox" checked={checked} onChange={(event) => {
+                    const next = event.target.checked ? [...selectedConnectionIds, connection.id] : selectedConnectionIds.filter((id) => id !== connection.id);
+                    if (next.length) onConnectionScopeChange(next.length === 1 ? "single" : "multiple", next);
+                  }} />
+                  <span className="min-w-0 flex-1 truncate">{connection.seller_name || "WhatsApp " + (index + 1)} · {prettyPhone(connection.phone_number)}</span>
+                  <span className={cn("h-2 w-2 rounded-full", connection.connection_status === "connected" ? "bg-success" : "bg-ink-3")} />
+                </label>;
+              })}
+            </div>
+          </details>
           <div className="hidden min-w-0 text-xs text-ink-2 lg:block">
             <span className="whitespace-nowrap tabular-nums">{summary.total} {summary.total === 1 ? "conversa" : "conversas"}</span>
             {summary.unreadMessages > 0 && <span className="ml-2 whitespace-nowrap font-medium text-primary">{summary.unreadMessages} não lidas</span>}
