@@ -1981,8 +1981,12 @@ test("WhatsApp ACK returns after durable receipt; Supabase persistence recovers 
     restarted.journal.now = () => Date.now() + 400_000;
     await restarted.journal.flush();
     assert.equal(restarted.journal.pending, 0);
-    assert.equal(await waitFor(async () => (await restarted.outboundReceipts.read(receiptId)).state === "persisted"), true);
-    const nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    let nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    const receiptDeadline = Date.now() + 2_000;
+    while (nextReceipt.state !== "persisted" && Date.now() < receiptDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    }
     assert.equal(nextReceipt.state, "persisted");
     const next = restarted.getSession(SECOND_ID);
     next.socket = createFakeSocket();
