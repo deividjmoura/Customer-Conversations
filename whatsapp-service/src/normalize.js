@@ -92,28 +92,36 @@ function extractPayload(message) {
   return null;
 }
 
+function phoneFromJid(jid) {
+  if (typeof jid !== "string" || !jid.endsWith("@s.whatsapp.net")) return null;
+  const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  return /^[1-9]\d{7,14}$/.test(digits) ? \`+\${digits}\` : null;
+}
+
+function classifyChat(key) {
+  const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
+  const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+  if (remoteJid === "status@broadcast" || remoteJidAlt === "status@broadcast") return null;
+
+  const candidates = [remoteJid, remoteJidAlt].filter(Boolean);
+  const groupJid = candidates.find((jid) => jid.endsWith("@g.us"));
+  if (groupJid) return { chat_jid: groupJid, chat_type: "group", customer_phone: null };
+
+  const broadcastJid = candidates.find((jid) => jid.endsWith("@broadcast"));
+  if (broadcastJid) return { chat_jid: broadcastJid, chat_type: "broadcast", customer_phone: null };
+
+  const phoneJid = candidates.find((jid) => jid.endsWith("@s.whatsapp.net"));
+  const customerPhone = phoneFromJid(phoneJid);
+  if (!customerPhone) return null;
+  return { chat_jid: phoneJid.split(":")[0] + "@s.whatsapp.net", chat_type: "direct", customer_phone: customerPhone };
+}
+
 export function normalizeBaileysMessage(message) {
   const key = message?.key;
   if (!key || typeof key.id !== "string" || !key.id.trim()) return null;
-  // Persist both directions. For fromMe messages Baileys' remoteJid is the
-  // customer/recipient, so it remains the conversation identity. This includes
-  // panel sends and messages sent from another linked WhatsApp device.
-  const remoteJid = typeof key.remoteJid === "string" ? key.remoteJid : "";
-  const remoteJidAlt = typeof key.remoteJidAlt === "string" ? key.remoteJidAlt : "";
-  if (
-    remoteJid === "status@broadcast" ||
-    remoteJid.endsWith("@g.us") ||
-    remoteJidAlt === "status@broadcast" ||
-    remoteJidAlt.endsWith("@g.us")
-  ) return null;
 
-  // WhatsApp may address synced history by LID. Prefer the phone-number JID
-  // when Baileys supplies remoteJidAlt; never infer a phone from an opaque LID.
-  const phoneJid = [remoteJid, remoteJidAlt].find(jid => jid.endsWith("@s.whatsapp.net"));
-  if (!phoneJid) return null;
-  const phoneDigits = phoneJid.split("@")[0].split(":")[0].replace(/\D/g, "");
-  if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return null;
-
+  const chat = classifyChat(key);
+  if (!chat) return null;
   const payload = extractPayload(message);
   if (!payload) return null;
   const sentAt = timestampToIso(message.messageTimestamp);
@@ -122,17 +130,33 @@ export function normalizeBaileysMessage(message) {
   const content = typeof payload.content === "string"
     ? payload.content.replace(/\u0000/g, "").slice(0, MAX_CONTENT_LENGTH)
     : null;
+  const isGroup = chat.chat_type === "group";
+  const isBroadcast = chat.chat_type === "broadcast";
+  const participantJid = typeof key.participant === "string" ? key.participant
+    : typeof key.participantAlt === "string" ? key.participantAlt : null;
+  const senderJid = isGroup || isBroadcast
+    ? participantJid
+    : (key.fromMe === true ? null : chat.chat_jid);
   const pushName =
     normalizeBaileysContactName({ name: message.pushName }) ??
     normalizeBaileysContactName({ name: message.verifiedBizName });
+  const chatName = isGroup
+    ? normalizeBaileysContactName({ name: message.chatName ?? message.groupMetadata?.subject }) ?? "Grupo do WhatsApp"
+    : isBroadcast
+      ? normalizeBaileysContactName({ name: message.broadcastName }) ?? "Lista de transmissão"
+      : null;
 
   return {
     external_message_id: key.id.slice(0, 200),
     direction: key.fromMe === true ? "outbound" : "inbound",
     message_type: payload.type,
     content,
-    customer_phone: `+${phoneDigits}`,
-    customer_name: key.fromMe === true ? null : pushName,
+    chat_jid: chat.chat_jid,
+    chat_type: chat.chat_type,
+    chat_name: chatName,
+    customer_phone: chat.customer_phone,
+    customer_name: chat.chat_type === "direct" && key.fromMe !== true ? pushName : null,
+    sender_jid: senderJid,
     sender_name: key.fromMe === true ? null : pushName,
     sent_at: sentAt,
     media_mime_type: payload.media?.mime_type ?? null,

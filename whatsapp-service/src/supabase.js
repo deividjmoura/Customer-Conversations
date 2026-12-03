@@ -104,21 +104,33 @@ export function createSupabaseRpc(config) {
         p_customer_name: event.customer_name,
         p_sender_name: event.sender_name,
         p_sent_at: event.sent_at,
+        p_chat_jid: event.chat_jid,
+        p_chat_type: event.chat_type,
+        p_chat_name: event.chat_name,
+        p_sender_jid: event.sender_jid,
         p_media_mime_type: event.media_mime_type,
         p_media_filename: event.media_filename,
         p_media_size_bytes: event.media_size_bytes,
       };
       try {
-        return await rpc("ingest_baileys_message_v2", {
+        return await rpc("ingest_baileys_message_v3", {
           ...payload,
           p_source: event.source === "history" ? "history" : "live",
         });
       } catch (error) {
-        // Compatibilidade de rollout: se a migration 0021 ainda não foi
-        // aplicada, a RPC v2 não existe (404). Usar a v1 evita PERDER
-        // mensagens durante a janela entre deploy do serviço e do banco.
+        // A RPC antiga só representa chats individuais. Nunca descarte silenciosamente
+        // grupos/listas durante uma janela de rollout de banco.
         if (error.status !== 404) throw error;
-        return rpc("ingest_baileys_message", payload);
+        if (event.chat_type && event.chat_type !== "direct") throw error;
+        const legacyPayload = { ...payload };
+        delete legacyPayload.p_chat_jid;
+        delete legacyPayload.p_chat_type;
+        delete legacyPayload.p_chat_name;
+        delete legacyPayload.p_sender_jid;
+        return rpc("ingest_baileys_message_v2", {
+          ...legacyPayload,
+          p_source: event.source === "history" ? "history" : "live",
+        });
       }
     },
     async syncContactNames(connectionId, contacts) {
