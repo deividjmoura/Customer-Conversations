@@ -212,6 +212,30 @@ describe("0031 — identidade independente de chats WhatsApp", () => {
     expect(sql0031).toContain("uq_conversations_org_connection_chat");
     expect(sql0031).toContain("populate_conversation_chat_identity");
     expect(sql0031).toContain("conversation_chat_identity_required");
+    expect(sql0031).toContain("ltrim(cust.phone_number, '+')");
+    expect(sql0031).toContain("p_customer_phone ~ '^[+][1-9][0-9]{7,14}
+  });
+  it("mantém a RPC de ingestão restrita ao service_role e validada por conexão", () => {
+    expect(sql0031).toContain("ingest_baileys_message_v3");
+    expect(sql0031).toContain("current_setting('role', true)");
+    expect(sql0031).toContain("s.organization_id = wc.organization_id");
+    expect(sql0031).toContain("grant execute on function public.ingest_baileys_message_v3");
+    expect(sql0031).toContain("from public, anon, authenticated");
+  });
+  it("não aceita status como chat nem telefones inventados para grupos", () => {
+    expect(sql0031).toContain("v_chat_jid = 'status@broadcast'");
+    expect(sql0031).toContain("p_chat_type = 'group'");
+    expect(sql0031).toContain("p_chat_type = 'broadcast'");
+    expect(sql0031).toContain("p_customer_phone is null");
+  });
+  it("usa view com security_invoker e preserva as colunas antigas do dashboard", () => {
+    expect(sql0031).toContain("with (security_invoker = true)");
+    expect(sql0031).toContain("as customer_name");
+    expect(sql0031).toContain("as customer_phone");
+    expect(sql0031).toContain("c.chat_type");
+  });
+});
+");
   });
   it("mantém a RPC de ingestão restrita ao service_role e validada por conexão", () => {
     expect(sql0031).toContain("ingest_baileys_message_v3");
