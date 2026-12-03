@@ -244,17 +244,14 @@ interface AppSidebarProps {
   userEmail: string | null;
   /** "rail": dock de ícones (desktop). "drawer": gaveta mobile com rótulos. */
   variant?: "rail" | "drawer";
-  onOpenConnections: () => void;
   onOpenArchived: () => void;
   archivedActive?: boolean;
   onOpenTags: () => void;
-  onOpenQuickReplies: () => void;
   onLogout: () => void;
   boardActive?: boolean;
   onOpenBoard?: () => void;
   onOpenInbox?: () => void;
   onOpenSettings?: () => void;
-  connectionAlerts: number;
   className?: string;
 }
 
@@ -263,13 +260,10 @@ export function AppSidebar({
   isAdmin,
   userEmail,
   variant = "rail",
-  onOpenConnections,
   onOpenArchived,
   archivedActive = false,
   onOpenTags,
-  onOpenQuickReplies,
   onLogout, onOpenBoard, onOpenInbox, onOpenSettings, boardActive = true,
-  connectionAlerts,
   className,
 }: AppSidebarProps) {
   const rail = variant === "rail";
