@@ -190,7 +190,12 @@ describe("POST /api/conversations/[id]/messages", () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(payload).toEqual({ accepted: true, messageId: "outbound-1" });
+    // 200 sem deliveryStatus explícito (servidor antigo) = envio completo.
+    expect(payload).toEqual({
+      accepted: true,
+      messageId: "outbound-1",
+      deliveryStatus: "completed",
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://service.example/send",
       expect.objectContaining({
@@ -362,6 +367,106 @@ describe("POST /api/conversations/[id]/messages", () => {
     expect(response.status).toBe(404);
     expect(payload.error).toContain("sem permissão");
     expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("encaminha a idempotencyKey do cliente para o serviço", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "outbound-1", deliveryStatus: "completed" }), { status: 200 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá", idempotencyKey: "11111111-2222-4333-8444-555555555555" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://service.example/send",
+      expect.objectContaining({
+        body: JSON.stringify({
+          connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          phone: "+5547996162733",
+          text: "Olá",
+          idempotencyKey: "11111111-2222-4333-8444-555555555555",
+        }),
+      }),
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("propaga 202 + deliveryStatus do serviço sem transformar em erro", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          accepted: true,
+          messageId: "outbound-9",
+          outboxId: "outbox-9",
+          deliveryStatus: "persist_pending",
+        }),
+        { status: 202 },
+      ),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(202);
+    expect(payload).toEqual({
+      accepted: true,
+      messageId: "outbound-9",
+      outboxId: "outbox-9",
+      deliveryStatus: "persist_pending",
+    });
+    fetchMock.mockRestore();
+  });
+
+  it("202 ambíguo também chega ao cliente como aceito (nunca 502)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          accepted: true,
+          messageId: "outbound-10",
+          outboxId: "outbox-10",
+          deliveryStatus: "ambiguous",
+          deduplicated: true,
+        }),
+        { status: 202 },
+      ),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(202);
+    expect(payload.deliveryStatus).toBe("ambiguous");
+    expect(payload.deduplicated).toBe(true);
+    fetchMock.mockRestore();
+  });
+
+  it("falha real do serviço (5xx sem aceite) continua sendo 502", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "conta não conectada" }), { status: 503 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(payload.error).toBe("conta não conectada");
     fetchMock.mockRestore();
   });
 });

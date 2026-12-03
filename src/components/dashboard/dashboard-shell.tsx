@@ -18,6 +18,13 @@ import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
+  classifySendResponse,
+  createOptimisticOutboundMessage,
+  findPersistedOutbound,
+  newIdempotencyKey,
+  withoutOptimistic,
+} from "@/lib/whatsapp/outbound-delivery";
+import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NOTIFICATIONS_STORAGE_KEY,
   createSeenMessageTracker,
@@ -61,6 +68,10 @@ interface PageState {
 }
 
 const PAGE_SIZE = 50;
+
+/** Polling curto para o envio 202 (persist_pending/ambiguous) convergir. */
+const PERSIST_POLL_INTERVAL_MS = 2_500;
+const PERSIST_POLL_TIMEOUT_MS = 60_000;
 
 export function canonicalPhoneDigits(rawPhone: string): string {
   const trimmed = rawPhone.trim();
@@ -483,6 +494,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
         scheduleRefresh();
       })
+      // O worker de perfis preenche nomes/avatars ASSINCRONAMENTE após a
+      // chegada do histórico (migration 0033 publica `customers` no Realtime).
+      // Sem este listener, a lista só atualizaria no poll de 20s.
+      .on("postgres_changes", { event: "*", schema: "public", table: "customers" }, () => {
+        scheduleRefresh();
+      })
       .subscribe();
 
     const connectionChannel = supabase
@@ -590,26 +607,84 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [openChatIds, splitMode],
   );
 
+  /**
+   * Aguarda a linha real do envio aceito com 202 (persist_pending/ambiguous)
+   * aparecer, casando pelo external_message_id devolvido pelo serviço. A
+   * bolha otimista some quando a linha chega (polling ou Realtime); o
+   * timeout é apenas cortesia — o outbox garante consistência eventual e o
+   * usuário NUNCA é convidado a reenviar nesses estados.
+   */
+  const waitForPersistedOutbound = useCallback(
+    async (conversationId: string, idempotencyKey: string, externalMessageId: string | null) => {
+      if (!externalMessageId) return;
+      const deadline = Date.now() + PERSIST_POLL_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, PERSIST_POLL_INTERVAL_MS));
+        await fetchMessages(conversationId, { force: true });
+        const persisted = findPersistedOutbound(
+          messagesRef.current[conversationId] ?? [],
+          externalMessageId,
+        );
+        if (persisted) {
+          setMessagesCache((previous) => ({
+            ...previous,
+            [conversationId]: withoutOptimistic(previous[conversationId] ?? [], idempotencyKey),
+          }));
+          return;
+        }
+      }
+    },
+    [fetchMessages],
+  );
+
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
+      // Uma chave por ação do operador: retry da MESMA chamada nunca
+      // dispara mensagem duplicada (o serviço deduplica pelo outbox).
+      const idempotencyKey = newIdempotencyKey();
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, idempotencyKey }),
         cache: "no-store",
       });
-      const result = (await response.json().catch(() => ({}))) as {
-        accepted?: boolean;
-        error?: string;
+      const body = (await response.json().catch(() => ({}))) as {
+        accepted?: unknown;
+        messageId?: unknown;
+        outboxId?: unknown;
+        deliveryStatus?: unknown;
+        deduplicated?: unknown;
+        error?: unknown;
       };
-      if (!response.ok || result.accepted !== true) {
-        throw new Error(result.error || "Não foi possível confirmar o envio.");
+      const outcome = classifySendResponse(response.status, body);
+      if (!outcome.ok) {
+        // Falha REAL (nada foi disparado ou requisição inválida): o erro
+        // específico do serviço chega aqui e o composer permite nova tentativa.
+        throw new Error(outcome.error ?? "Não foi possível confirmar o envio.");
       }
 
-      await fetchMessages(conversationId, { force: true });
+      if (outcome.deliveryStatus === "completed") {
+        await fetchMessages(conversationId, { force: true });
+        router.refresh();
+        return;
+      }
+
+      // 202: a mensagem FOI aceita e disparada; a gravação fica a cargo do
+      // worker de reconciliação. Bolha otimista + polling curto até a linha
+      // real chegar — sem "falha no envio" e sem CTA de reenvio.
+      const optimistic = createOptimisticOutboundMessage({
+        conversationId,
+        idempotencyKey,
+        text,
+      });
+      setMessagesCache((previous) => ({
+        ...previous,
+        [conversationId]: mergeConversationMessages(previous[conversationId] ?? [], [optimistic]),
+      }));
+      await waitForPersistedOutbound(conversationId, idempotencyKey, outcome.messageId);
       router.refresh();
     },
-    [fetchMessages, router],
+    [fetchMessages, router, waitForPersistedOutbound],
   );
 
   const handleLogout = useCallback(async () => {

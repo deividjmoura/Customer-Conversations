@@ -81,6 +81,13 @@ export interface Message {
   source?: MessageSource | null;
   sent_at: string;
   created_at: string;
+  /**
+   * Bolha otimista do padrão Outbox: o envio foi aceito (202 persist_pending/
+   * ambiguous) mas a linha ainda não chegou do banco. Marcada localmente —
+   * nunca vem do Supabase. Some quando a linha real é casada por
+   * external_message_id.
+   */
+  pendingSync?: boolean;
 }
 
 /**

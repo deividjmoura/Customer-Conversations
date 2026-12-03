@@ -90,9 +90,17 @@ export async function POST(
   }
 
   let text: string;
+  let idempotencyKey: string | undefined;
   try {
     const body = await request.json();
     text = typeof body.text === "string" ? body.text.replace(/\u0000/g, "").trim() : "";
+    // Chave de idempotência por ação do operador (uma por tentativa de
+    // envio no composer). Quando presente, o serviço registra o outbox com
+    // essa chave: um retry da chamada HTTP nunca dispara mensagem duplicada.
+    if (typeof body.idempotencyKey === "string") {
+      const key = body.idempotencyKey.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+      if (key && key.length <= 200) idempotencyKey = key;
+    }
   } catch {
     return NextResponse.json({ error: "Corpo da mensagem inválido." }, { status: 400 });
   }
@@ -156,6 +164,7 @@ export async function POST(
         connectionId,
         phone,
         text,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(35_000),
@@ -163,18 +172,53 @@ export async function POST(
     const result = await response.json().catch(() => ({})) as {
       accepted?: unknown;
       messageId?: unknown;
+      outboxId?: unknown;
+      deliveryStatus?: unknown;
+      deduplicated?: unknown;
       error?: unknown;
     };
-    if (!response.ok || result.accepted !== true || typeof result.messageId !== "string") {
+
+    // O serviço aceita 200 (persistida) e 202 (disparada com gravação
+    // adiada — persist_pending/ambiguous). Ambos confirmam o ENVIO; os
+    // estados 202 jamais viram 502 nem convite a reenvio: a sincronização
+    // do histórico é papel do worker de reconciliação.
+    if (
+      (response.status === 200 || response.status === 202) &&
+      result.accepted === true &&
+      typeof result.messageId === "string"
+    ) {
+      const deliveryStatus =
+        result.deliveryStatus === "completed" ||
+        result.deliveryStatus === "persist_pending" ||
+        result.deliveryStatus === "ambiguous"
+          ? result.deliveryStatus
+          : response.status === 200
+            ? "completed"
+            : "persist_pending";
+      return NextResponse.json(
+        {
+          accepted: true,
+          messageId: result.messageId,
+          ...(typeof result.outboxId === "string" ? { outboxId: result.outboxId } : {}),
+          deliveryStatus,
+          ...(result.deduplicated === true ? { deduplicated: true } : {}),
+        },
+        {
+          status: response.status === 202 ? 202 : 200,
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    if (!response.ok || result.accepted !== true) {
       const error = typeof result.error === "string"
         ? result.error
         : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
       return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
     }
-
     return NextResponse.json(
-      { accepted: true, messageId: result.messageId },
-      { headers: { "cache-control": "no-store" } },
+      { error: "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente." },
+      { status: 502 },
     );
   } catch {
     return NextResponse.json({

@@ -24,6 +24,7 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   DownloadIcon,
   FileIcon,
   ImageIcon,
@@ -586,6 +587,9 @@ function MessageBubble({
 }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
+  // Bolha otimista do padrão Outbox (envio aceito com 202): mostra progresso
+  // de sincronização, nunca "falha no envio" nem convite a reenviar.
+  const pendingSync = outbound && message.pendingSync === true;
 
   const meta = (
     <span
@@ -595,22 +599,32 @@ function MessageBubble({
       )}
     >
       <span>{formatMessageTime(message.sent_at)}</span>
-      {showStatus && (
+      {pendingSync ? (
         <span
-          title={
-            message.status === "read"
-              ? "Lida"
-              : message.status === "failed"
-                ? "Falha no envio"
-                : "Enviada"
-          }
+          className="inline-flex items-center gap-1"
+          title="Enviada • Sincronizando histórico…"
         >
-          {message.status === "read" ? (
-            <CheckCheckIcon className="h-3.5 w-3.5" />
-          ) : (
-            <CheckIcon className="h-3.5 w-3.5" />
-          )}
+          <ClockIcon className="h-3 w-3 animate-pulse" />
+          Enviada • Sincronizando histórico…
         </span>
+      ) : (
+        showStatus && (
+          <span
+            title={
+              message.status === "read"
+                ? "Lida"
+                : message.status === "failed"
+                  ? "Falha no envio"
+                  : "Enviada"
+            }
+          >
+            {message.status === "read" ? (
+              <CheckCheckIcon className="h-3.5 w-3.5" />
+            ) : (
+              <CheckIcon className="h-3.5 w-3.5" />
+            )}
+          </span>
+        )
       )}
     </span>
   );
