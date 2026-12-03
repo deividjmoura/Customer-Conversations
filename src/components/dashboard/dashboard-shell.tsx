@@ -137,10 +137,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const connectionId = data.selectedConnectionId ?? resolveConnectionId(data.connections);
   const connectionScopeMode: InboxScopeMode = data.connectionScopeMode ?? "single";
   const selectedConnectionIds = data.selectedConnectionIds ?? (connectionId ? [connectionId] : []);
-  const connectionIdForConversation = (id: string) => conversationRows.find((row) => row.id === id)?.whatsapp_connection_id ?? connectionId;
   const [switching, setSwitching] = useState(false);
   const scopeActive = useRef(true);
   const [conversationRows, setConversations] = useState(data.conversations);
+  const connectionIdForConversation = (id: string) => conversationRows.find((row) => row.id === id)?.whatsapp_connection_id ?? connectionId;
   const conversations = useMemo(
     () => switching ? [] : scopeConversations(conversationRows, selectedConnectionIds, data.archived, connectionScopeMode === "all"),
     [conversationRows, selectedConnectionIds, connectionScopeMode, data.archived, switching],
