@@ -43,6 +43,7 @@ import { Field, TextInput } from "@/components/ui/inputs";
 import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
 import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
+import { ArrowLeft, Columns3, Settings } from "lucide-react";
 import { AppSidebar } from "./app-sidebar";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
@@ -1281,8 +1282,38 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
               id="workspace-panel-board"
               role="tabpanel"
               aria-labelledby="dock-tab-board"
-              className="min-h-0 min-w-0 flex-1"
+              className="flex min-h-0 min-w-0 flex-1 flex-col"
             >
+              <div
+                data-testid="mobile-board-toolbar"
+                className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 md:hidden"
+              >
+                <button
+                  type="button"
+                  aria-label="Voltar para a caixa de conversas"
+                  onClick={() => {
+                    setBoardOpen(false);
+                    setSelectedId(null);
+                    setInfoOpen(false);
+                  }}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-ink">
+                  <Columns3 className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="truncate text-sm font-semibold">Quadro de atendimento</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Abrir configurações"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <Settings className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="min-h-0 min-w-0 flex-1">
               <ConversationBoard
                 groups={groups}
                 tags={tags}
@@ -1304,6 +1335,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                 mobileLane={mobileLane}
                 onMobileLaneChange={setMobileLane}
               />
+              </div>
             </div>
           ) : (
             <>
