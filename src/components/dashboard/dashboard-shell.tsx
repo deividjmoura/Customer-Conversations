@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import {
   DEFAULT_FILTERS,
   groupIntoBoard,
+  filterConversations,
   prettyPhone,
   summarizeBoard,
   type ConversationFilters,
@@ -47,8 +48,11 @@ import { TopBar } from "./top-bar";
 import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
-import { ConversationPanel } from "./conversation-panel";
-import { CustomerInfoPanel } from "./customer-info-panel";
+import { ChatHistory } from "./ChatHistory";
+import { SidebarConversations } from "./SidebarConversations";
+import { SettingsPage, type WallpaperChoice } from "./SettingsPage";
+import { EMPTY_INBOX_PRESENTATION, inboxPresentationKey, loadInboxPresentation, parseInboxPresentation, type InboxPresentation } from "@/lib/inbox-presentation";
+import { ContactInfo } from "./ContactInfo";
 import { ConnectionsPanel } from "./connections-panel";
 import { TagManager } from "./tag-manager";
 import { QuickReplyManager } from "./quick-reply-manager";
@@ -160,6 +164,32 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const [quickReplies, setQuickReplies] = useState(data.quickReplies);
   const [connections, setConnections] = useState(data.connections);
   const [serviceAvailable, setServiceAvailable] = useState(data.serviceAvailable);
+
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wallpaper, setWallpaper] = useState<WallpaperChoice>("doodle");
+  const [presentation, setPresentation] = useState<InboxPresentation>(EMPTY_INBOX_PRESENTATION);
+  const presentationRef = useRef(presentation);
+  presentationRef.current = presentation;
+  const presentationKey = inboxPresentationKey(data.preferenceKey, connectionId);
+  useEffect(() => {
+    setPresentation(loadInboxPresentation(presentationKey));
+    try { setWallpaper(localStorage.getItem(`${presentationKey}:wallpaper`) === "plain" ? "plain" : "doodle"); } catch { /* Optional browser preferences. */ }
+    const sync = (event: StorageEvent) => {
+      if (event.key === presentationKey) setPresentation(parseInboxPresentation(event.newValue));
+      if (event.key === `${presentationKey}:wallpaper`) setWallpaper(event.newValue === "plain" ? "plain" : "doodle");
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [presentationKey]);
+  const togglePreference = (kind: "pinned" | "muted", id: string) => {
+    if (!canAct(id)) return;
+    const current = presentationRef.current;
+    const next = { ...current, [kind]: current[kind].includes(id) ? current[kind].filter((item) => item !== id) : [...current[kind], id] };
+    presentationRef.current = next;
+    setPresentation(next);
+    try { localStorage.setItem(presentationKey, JSON.stringify(next)); } catch { /* Session-only when browser storage is blocked. */ }
+  };
 
   const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
   const [mobileLane, setMobileLane] = useState<LaneId>("unread");
@@ -318,6 +348,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const fetchMessages = useCallback(
     async (id: string, options: { force?: boolean; older?: boolean } = {}) => {
       if (!canAct(id)) return;
+      // Demo fixtures use named IDs, not production UUIDs. Keep them local and never relax API guards.
+      if (data.mode === "demo") {
+        const { getDemoMessages } = await import("@/lib/data/demo-data");
+        if (!canAct(id)) return;
+        setMessagesCache((previous) => ({ ...previous, [id]: getDemoMessages(id) }));
+        setLoadingById((previous) => ({ ...previous, [id]: false }));
+        return;
+      }
       const { force = false, older = false } = options;
       if (!older && !force && messagesRef.current[id]) return;
       if (older && !pageRef.current[id]?.hasMore) return;
@@ -371,7 +409,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         setLoadingOlderById((previous) => ({ ...previous, [id]: false }));
       }
     },
-    [canAct, connectionId],
+    [canAct, connectionId, data.mode],
   );
 
   const refreshTimer = useRef<number | null>(null);
@@ -409,6 +447,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       if (!origin?.whatsapp_connection_id) return;
       const notificationOrigin = origin;
+      const originPreferences = notificationOrigin.whatsapp_connection_id === connectionId
+        ? presentationRef.current : loadInboxPresentation(inboxPresentationKey(data.preferenceKey, notificationOrigin.whatsapp_connection_id));
+      if (originPreferences.muted.includes(message.conversation_id)) return;
 
       const isOutOfScreen =
         typeof document !== "undefined" &&
@@ -457,7 +498,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
       }
     },
-    [connectionId, data.archived, navigateInbox],
+    [connectionId, data.archived, data.preferenceKey, navigateInbox],
   );
 
   // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
@@ -480,7 +521,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             notifyInboundMessage(message);
             const isHidden =
               typeof document !== "undefined" && document.visibilityState === "hidden";
-            if (!isHidden) {
+            if (!isHidden && displayedChatIdsRef.current.includes(id)) {
               void markRead(id);
             }
           }
@@ -586,6 +627,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         existingNotification.close();
         activeOsNotificationsRef.current.delete(id);
       }
+      setBoardOpen(false);
       setSelectedId(id);
       setOpenChatIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
@@ -603,6 +645,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const restoreChat = useCallback(
     (id: string) => {
       if (!canAct(id)) return;
+      setBoardOpen(false);
       setSelectedId(id);
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
       void fetchMessages(id);
@@ -950,6 +993,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     }
   };
 
+  const handleInboxSearch = useCallback((search: string) => setFilters((previous) => ({ ...previous, search })), []);
+  const filteredConversations = useMemo(() => filterConversations(conversations, filters), [conversations, filters]);
   const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
   const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
   const connectionAlerts = useMemo(
@@ -990,8 +1035,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   }, [selectedId, splitMode, secondarySplitId, openChatIds]);
 
   useEffect(() => {
-    displayedChatIdsRef.current = displayedChatIds;
-  }, [displayedChatIds]);
+    // CSS hides the secondary pane below 1600px; hidden panes must not count as read/visible.
+    const media = window.matchMedia("(min-width: 1600px)");
+    const syncVisible = () => { displayedChatIdsRef.current = media.matches ? displayedChatIds : selectedId ? [selectedId] : []; };
+    syncVisible();
+    media.addEventListener("change", syncVisible);
+    return () => media.removeEventListener("change", syncVisible);
+  }, [displayedChatIds, selectedId]);
 
   // Ao voltar para a aba/janela, fecha notificações da conversa em foco e marca como lida.
   useEffect(() => {
@@ -1083,6 +1133,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const sidebarProps = {
     mode: data.mode,
+    boardActive: boardOpen && selectedId === null,
+    onOpenBoard: () => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
+    onOpenInbox: () => { setBoardOpen(false); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
+    onOpenSettings: () => { setSettingsOpen(true); setMobileNavOpen(false); },
     isAdmin: data.isAdmin,
     userEmail: data.userEmail,
     onOpenConnections: () => setConnectionsOpen(true),
@@ -1135,12 +1189,30 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     }
   };
 
+  const handleMarkUnread = async (id: string) => {
+    if (!canAct(id)) return;
+    try {
+      if (data.mode === "supabase") {
+        const response = await fetch(`/api/conversations/${id}/status`, {
+          method: "PATCH", headers: { "content-type": "application/json", "x-whatsapp-connection-id": connectionId ?? "" },
+          body: JSON.stringify({ markUnread: true }),
+        });
+        if (!response.ok) throw new Error("workflow_update_failed");
+      }
+      if (!canAct(id)) return;
+      closeChat(id);
+      setConversations((rows) => rows.map((c) => c.id === id ? { ...c, unread_count: Math.max(c.unread_count, 1) } : c));
+      router.refresh();
+    } catch { setToast({ id: `unread-${id}`, tone: "danger", message: "Não foi possível marcar como não lida." }); }
+  };
+  const openContactInfo = (id: string) => { if (canAct(id)) { handleSelect(id); setInfoOpen(true); } };
+
   const showInfoPanel = Boolean(selectedConversation && infoOpen);
-  // Desktop >= 1200px fora do modo dividido: painel de 360px empurra o conteúdo sem overlay.
+  // Desktop >= 1440px fora do modo dividido: painel de 360px empurra o conteúdo sem overlay.
   const desktopPushPanel = !splitMode;
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-bg">
+    <div data-wallpaper={wallpaper} className="wa-workspace flex h-[100dvh] min-w-0 overflow-hidden bg-bg">
       {/* Sidebar de atalhos congelada (desktop) */}
       <AppSidebar {...sidebarProps} variant="rail" className="hidden lg:flex" />
 
@@ -1165,6 +1237,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          showSearch={boardOpen}
+          onOpenSettings={() => setSettingsOpen(true)}
           summary={summary}
           filters={filters}
           onFiltersChange={setFilters}
@@ -1187,12 +1261,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
         {switching ? <p role="status" className="p-6 text-body text-ink-2">Carregando caixa de entrada…</p> : <>
         <ConversationDock
+          boardActive={boardOpen && selectedId === null}
           openConversations={openConversations}
           activeId={selectedId}
           secondarySplitId={secondarySplitId}
           splitMode={splitMode}
           canSplit={openChatIds.length >= 2}
           onSelectBoard={() => {
+            setBoardOpen(true);
             setSelectedId(null);
             setInfoOpen(false);
           }}
@@ -1205,7 +1281,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         />
 
         <main className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
-          {selectedId === null ? (
+          {selectedId === null && boardOpen ? (
             <div
               id="workspace-panel-board"
               role="tabpanel"
@@ -1218,6 +1294,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 selectedId={selectedId}
                 onSelect={handleSelect}
                 onOpenContactInfo={(id) => {
+                  if (!canAct(id)) return;
+                  setBoardOpen(false);
                   setSelectedId(id);
                   setOpenChatIds((previous) =>
                     previous.includes(id) ? previous : [...previous, id],
@@ -1233,15 +1311,21 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               />
             </div>
           ) : (
-            <div
+            <>
+            <SidebarConversations key={presentationKey} conversations={filteredConversations} tags={tags} selectedId={selectedId}
+              search={filters.search} onSearchChange={handleInboxSearch}
+              onSelect={handleSelect} onOpenInfo={openContactInfo} onArchive={(id) => void handleArchive(id)} onMarkUnread={(id) => void handleMarkUnread(id)}
+              presentation={presentation} onTogglePreference={togglePreference} hiddenOnMobile={selectedId !== null}
+              onOpenBoard={() => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); }} />
+            {selectedId === null ? <ChatHistory empty /> : <div
               className={cn(
                 "grid min-h-0 min-w-0 flex-1",
                 desktopPushPanel &&
-                  "xl:transition-[grid-template-columns] xl:duration-[320ms] xl:ease-emphasized",
+                  "min-[1440px]:transition-[grid-template-columns] min-[1440px]:duration-[320ms] min-[1440px]:ease-emphasized",
                 desktopPushPanel
                   ? showInfoPanel
-                    ? "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px]"
-                    : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_0px]"
+                    ? "grid-cols-1 min-[1440px]:grid-cols-[minmax(0,1fr)_360px]"
+                    : "grid-cols-1 min-[1440px]:grid-cols-[minmax(0,1fr)_0px]"
                   : "grid-cols-1",
               )}
             >
@@ -1265,12 +1349,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                       }}
                       className={cn(
                         "flex min-h-0 min-w-0 flex-1 flex-col",
-                        displayedChatIds.length === 2 && "min-[1100px]:min-w-[440px]",
-                        isSplitSecondary && "hidden min-[1100px]:flex",
-                        colIndex > 0 && "min-[1100px]:border-l min-[1100px]:border-line",
+                        displayedChatIds.length === 2 && "min-[1600px]:min-w-[440px]",
+                        isSplitSecondary && "hidden min-[1600px]:flex",
+                        colIndex > 0 && "min-[1600px]:border-l min-[1600px]:border-line",
                       )}
                     >
-                      <ConversationPanel
+                      <ChatHistory
                         active={isActive}
                         conversation={conversation}
                         messages={chatMessages}
@@ -1320,19 +1404,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 })}
               </div>
 
-              {/* Coluna fixa que empurra o conteúdo no desktop >= 1200px (sem overlay) */}
+              {/* Coluna fixa que empurra o conteúdo no desktop >= 1440px (sem overlay) */}
               {desktopPushPanel && (
                 <div
                   id="customer-info-panel-desktop"
                   aria-hidden={!showInfoPanel}
                   className={cn(
-                    "hidden min-h-0 overflow-hidden bg-surface xl:block",
+                    "hidden min-h-0 overflow-hidden bg-surface min-[1440px]:block",
                     showInfoPanel ? "w-[360px] border-l border-line" : "w-0 border-l-0",
                   )}
                 >
                   {showInfoPanel && selectedConversation && (
                     <div className="h-full w-[360px]">
-                      <CustomerInfoPanel
+                      <ContactInfo
                         conversation={selectedConversation}
                         messages={selectedId ? messagesCache[selectedId] ?? [] : []}
                         mode={data.mode}
@@ -1345,13 +1429,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                   )}
                 </div>
               )}
-            </div>
+            </div>}
+            </>
           )}
         </main>
         </>}
       </div>
 
-      {/* Painel do contato como gaveta (768-1199px ou modo dividido) e folha inferior (< 768px) */}
+      {/* Painel do contato como gaveta (768-1439px ou modo dividido) e folha inferior (< 768px) */}
       {!switching && showInfoPanel && selectedConversation && (
         <div
           id="customer-info-drawer"
@@ -1360,7 +1445,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           aria-label="Informações do cliente"
           className={cn(
             "fixed inset-0 z-40",
-            desktopPushPanel && "xl:hidden",
+            desktopPushPanel && "min-[1440px]:hidden",
           )}
         >
           <div
@@ -1378,7 +1463,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               <span className="h-1 w-9 rounded-full bg-line-strong" />
             </div>
             <div className="min-h-0 flex-1">
-              <CustomerInfoPanel
+              <ContactInfo
                 conversation={selectedConversation}
                 messages={selectedId ? messagesCache[selectedId] ?? [] : []}
                 mode={data.mode}
@@ -1391,6 +1476,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           </div>
         </div>
       )}
+
+      <SettingsPage open={settingsOpen} onClose={() => setSettingsOpen(false)} userEmail={data.userEmail} isAdmin={data.isAdmin} mode={data.mode}
+        connections={connections} serviceAvailable={serviceAvailable} quickReplyCount={quickReplies.length}
+        onOpenConnections={() => setConnectionsOpen(true)} onOpenPairing={() => openPairing()} onOpenQuickReplies={() => setQuickRepliesOpen(true)}
+        preferences={notificationPreferences} onPreferencesChange={handleNotificationPreferencesChange} permission={notificationPermission}
+        onRequestPermission={handleRequestNotificationPermission} onTestNotification={handleTestNotification}
+        wallpaper={wallpaper} onWallpaperChange={(next) => { setWallpaper(next); try { localStorage.setItem(`${presentationKey}:wallpaper`, next); } catch { /* Optional preference. */ } }} />
 
       <ConnectionsPanel
         open={connectionsOpen}
@@ -1428,6 +1520,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       />
 
       <Dialog
+        className="wa-workspace"
         open={pairingOpen}
         onClose={() => setPairingOpen(false)}
         title="Conectar WhatsApp"

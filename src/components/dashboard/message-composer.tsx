@@ -13,11 +13,14 @@ import { cn } from "@/lib/utils";
 import {
   AudioIcon,
   FileIcon,
-  PaperclipIcon,
   SendIcon,
   StopIcon,
   TrashIcon,
 } from "@/components/ui/icons";
+import { Plus, LockKeyhole } from "lucide-react";
+import { DropdownMenu } from "@/components/ui/menu";
+import { QuickReplies } from "./QuickReplies";
+import { EmojiPicker } from "./EmojiPicker";
 import { Spinner } from "@/components/ui/feedback";
 import { Kbd } from "@/components/ui/kbd";
 
@@ -75,7 +78,7 @@ function formatTimer(seconds: number): string {
 }
 
 /**
- * Compositor de mensagens (raio xl 28px, altura mín. 56px, crescimento de 1 a 6 linhas,
+ * Compositor de mensagens (raio 8px, altura mín. 52px, crescimento de 1 a 6 linhas,
  * anexos validados até 25 MB, gravação de áudio com prévia/descarte e popover de respostas rápidas ao digitar /).
  */
 export function MessageComposer({
@@ -185,6 +188,22 @@ export function MessageComposer({
     },
     [text, trigger],
   );
+
+  // Toolbar insertions share the active draft; they never call send or replace request IDs.
+  const insertAtCaret = (value: string) => {
+    const element = textareaRef.current;
+    const start = element?.selectionStart ?? text.length;
+    const end = element?.selectionEnd ?? start;
+    const next = `${text.slice(0, start)}${value}${text.slice(end)}`;
+    const limit = selectedFile ? 1024 : 4096;
+    if (next.length > limit) return;
+    setText(next);
+    setTrigger(null);
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+      textareaRef.current?.setSelectionRange(start + value.length, start + value.length);
+    });
+  };
 
   const handleSend = async () => {
     const value = text.trim();
@@ -357,7 +376,7 @@ export function MessageComposer({
   };
 
   return (
-    <div className="shrink-0 bg-bg px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+    <div className="shrink-0 border-t border-line bg-surface-2 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3">
       <div className={cn("relative w-full", centered && "mx-auto max-w-[880px]")}>
         {popoverOpen && (
           <div
@@ -512,9 +531,9 @@ export function MessageComposer({
 
         <div
           className={cn(
-            "flex min-h-[56px] items-end gap-2 rounded-xl border border-line-strong bg-surface px-3 py-2",
+            "flex min-h-[52px] items-end gap-1 rounded-lg border border-transparent bg-surface px-2 py-1.5",
             "transition-[border-color,box-shadow] duration-150 ease-emphasized",
-            "focus-within:border-primary focus-within:shadow-[0_0_0_5px_var(--focus-ring)]",
+            "focus-within:border-primary",
           )}
         >
           {canSendMedia && (
@@ -547,34 +566,17 @@ export function MessageComposer({
                   event.currentTarget.value = "";
                 }}
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={sending || recording}
-                aria-label="Anexar arquivo"
-                title="Anexar imagem, documento ou áudio"
-                className="mb-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-40"
-              >
-                <PaperclipIcon className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={recording ? stopAudioRecording : () => void startAudioRecording()}
-                disabled={sending || Boolean(selectedFile)}
-                aria-label={recording ? "Parar gravação" : "Gravar áudio"}
-                title={recording ? "Parar gravação" : "Gravar mensagem de áudio"}
-                className={cn(
-                  "mb-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40",
-                  recording
-                    ? "bg-danger text-white"
-                    : "text-ink-2 hover:bg-surface-2 hover:text-ink",
-                )}
-              >
-                {recording ? <StopIcon className="h-3.5 w-3.5" /> : <AudioIcon className="h-4 w-4" />}
-              </button>
+              <DropdownMenu label="Anexar arquivo" align="left" side="top"
+                trigger={<button type="button" disabled={sending || recording} aria-label="Anexar arquivo" className="mb-1 flex h-9 w-9 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2"><Plus className="h-6 w-6" /></button>}
+                items={[
+                  { label: "Fotos e imagens", disabled: sending || recording, onSelect: () => { if (fileInputRef.current) { fileInputRef.current.accept = "image/*"; fileInputRef.current.click(); } } },
+                  { label: "Documentos e áudio", disabled: sending || recording, onSelect: () => { if (fileInputRef.current) { fileInputRef.current.accept = ACCEPT_ATTR; fileInputRef.current.click(); } } },
+                ]} />
             </>
           )}
 
+          <EmojiPicker onInsert={insertAtCaret} disabled={sending || recording} />
+          <QuickReplies replies={quickReplies} onInsert={(reply) => insertAtCaret(reply.content)} disabled={sending || recording} />
           <textarea
             ref={textareaRef}
             value={text}
@@ -596,7 +598,14 @@ export function MessageComposer({
             className="max-h-[132px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-bubble leading-[22px] text-ink outline-none placeholder:text-ink-3"
           />
 
-          {canSend ? (
+          {(recording || (canSendMedia && !hasText && !selectedFile && !sending)) ? (
+            <button type="button" onClick={recording ? stopAudioRecording : () => void startAudioRecording()}
+              disabled={sending} aria-label={recording ? "Parar gravação" : "Gravar áudio"}
+              title={recording ? "Parar gravação" : "Gravar mensagem de áudio"}
+              className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full", recording ? "bg-danger text-white" : "text-ink-2 hover:bg-surface-2")}>
+              {recording ? <StopIcon className="h-5 w-5" /> : <AudioIcon className="h-5 w-5" />}
+            </button>
+          ) : canSend ? (
             <button
               type="button"
               onClick={() => void (selectedFile ? handleSendMedia() : handleSend())}
@@ -631,6 +640,10 @@ export function MessageComposer({
           )}
         </div>
 
+        <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[10px] leading-4 text-ink-3">
+          <LockKeyhole className="h-3 w-3 shrink-0" aria-hidden="true" />
+          Criptografia de ponta a ponta no WhatsApp · Histórico gerenciado pela organização.
+        </p>
         {sendError && (
           <p role="alert" className="mt-1.5 px-2 text-aux font-medium text-danger">
             {sendError}

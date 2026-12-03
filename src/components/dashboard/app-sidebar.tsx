@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn, getInitials } from "@/lib/utils";
 import {
@@ -250,6 +251,10 @@ interface AppSidebarProps {
   onOpenTags: () => void;
   onOpenQuickReplies: () => void;
   onLogout: () => void;
+  boardActive?: boolean;
+  onOpenBoard?: () => void;
+  onOpenInbox?: () => void;
+  onOpenSettings?: () => void;
   connectionAlerts: number;
   className?: string;
 }
@@ -262,14 +267,16 @@ export function AppSidebar({
   onOpenConnections,
   onOpenTags,
   onOpenQuickReplies,
-  onLogout,
+  onLogout, onOpenBoard, onOpenInbox, onOpenSettings, boardActive = true,
   connectionAlerts,
   className,
 }: AppSidebarProps) {
   const rail = variant === "rail";
 
   const entries: NavEntry[] = [
-    { icon: <LayoutGridIcon />, label: "Quadro", active: true, href: "/dashboard" },
+    ...(onOpenInbox ? [{ icon: <MessageSquareIcon />, label: "Conversas", active: !boardActive, onClick: onOpenInbox }] : []),
+    { icon: <LayoutGridIcon />, label: "Quadro", active: boardActive, ...(onOpenBoard ? { onClick: onOpenBoard } : { href: "/dashboard" }) },
+    ...(onOpenSettings ? [{ icon: <Settings />, label: "Configurações", onClick: onOpenSettings }] : []),
     ...(mode === "supabase" && isAdmin
       ? [{ icon: <UnplugIcon />, label: "Conexões", badge: connectionAlerts, onClick: onOpenConnections }]
       : []),

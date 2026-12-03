@@ -16,6 +16,22 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // WhatsApp palette stays centralized in globals.css; existing semantic tokens remain compatible.
+        "wa-dark-bg": "var(--wa-dark-bg)",
+        "wa-panel-bg": "var(--wa-panel-bg)",
+        "wa-chat-bg": "var(--wa-chat-bg)",
+        "wa-hover-bg": "var(--wa-hover-bg)",
+        "wa-active-bg": "var(--wa-active-bg)",
+        "wa-border": "var(--wa-border)",
+        "wa-separator": "var(--wa-separator)",
+        "wa-emerald": "var(--wa-emerald)",
+        "wa-emerald-hover": "var(--wa-emerald-hover)",
+        "wa-bubble-out": "var(--wa-bubble-out)",
+        "wa-bubble-in": "var(--wa-bubble-in)",
+        "wa-dark-surface": "var(--wa-dark-surface)",
+        "wa-text-primary": "var(--wa-text-primary)",
+        "wa-text-secondary": "var(--wa-text-secondary)",
+        "wa-check-read": "var(--wa-check-read)",
         bg: "var(--bg)",
         canvas: "rgb(var(--canvas) / <alpha-value>)",
         surface: {
@@ -161,7 +177,7 @@ const config: Config = {
         full: "var(--r-full)",
         card: "var(--r-md)",
         panel: "var(--r-lg)",
-        bubble: "18px",
+        bubble: "var(--message-radius, 18px)",
         tail: "6px",
       },
       boxShadow: {

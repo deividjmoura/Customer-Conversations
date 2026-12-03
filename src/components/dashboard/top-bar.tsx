@@ -1,5 +1,6 @@
 "use client";
 
+import { Archive, Settings } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ConversationTag, ConnectionOverview } from "@/lib/types";
 import type { BoardSummary, DateWindow } from "@/lib/design";
@@ -25,6 +26,8 @@ import { TagChip } from "./tag-chips";
 
 interface TopBarProps {
   summary: BoardSummary;
+  showSearch?: boolean;
+  onOpenSettings?: () => void;
   filters: ConversationFilters;
   onFiltersChange: (next: ConversationFilters) => void;
   sellers: { id: string; name: string }[];
@@ -61,6 +64,7 @@ const DATE_LABELS: Record<DateWindow, string> = {
 
 export function TopBar({
   summary,
+  showSearch = true, onOpenSettings,
   filters,
   onFiltersChange,
   sellers,
@@ -90,22 +94,7 @@ export function TopBar({
 
   return (
     <header className="relative z-30 shrink-0 border-b border-line bg-surface">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 md:px-6">
-        <label htmlFor="inbox-connection" className="text-aux font-medium text-ink-2">WhatsApp</label>
-        <select id="inbox-connection" aria-label="Conexão WhatsApp" value={connectionId ?? ""}
-          onChange={(event) => onConnectionChange(event.target.value)} disabled={!connections.length}
-          className="h-9 min-w-0 max-w-full flex-1 rounded-md border border-line bg-surface px-2 text-body text-ink sm:max-w-sm">
-          {!connections.length && <option value="">Nenhuma conexão cadastrada</option>}
-          {connections.map((c, index) => <option key={c.id} value={c.id}>
-            {c.seller_name || `WhatsApp ${index + 1}`} · {prettyPhone(c.phone_number)}
-          </option>)}
-        </select>
-        <button type="button" aria-pressed={archived} onClick={() => onArchivedChange(!archived)}
-          className="ml-auto shrink-0 rounded-md px-3 py-2 text-aux font-medium text-ink-2 hover:bg-surface-2">
-          {archived ? "Voltar à caixa de entrada" : "Arquivadas"}
-        </button>
-      </div>
-      <div className="flex h-14 items-center gap-2 px-3 md:h-16 md:gap-3 md:px-6">
+      <div className="flex h-14 min-w-0 items-center gap-1 px-2 md:gap-2 md:px-4">
         <IconButton
           label="Abrir menu"
           onClick={onOpenMobileNav}
@@ -115,44 +104,38 @@ export function TopBar({
           <MenuIcon className="h-5 w-5" />
         </IconButton>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h1 className="truncate font-display text-xl font-semibold tracking-tight text-ink md:text-page-title">
-              Atendimento
-            </h1>
-            <div className="hidden items-center gap-2.5 text-aux sm:inline-flex">
-              <span className="tabular-nums text-ink-2">
-                {summary.total} {summary.total === 1 ? "conversa" : "conversas"}
-              </span>
-              {summary.unreadMessages > 0 && (
-                <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-primary">
-                  {summary.unreadMessages} não lidas
-                </span>
-              )}
-              {mode === "demo" && (
-                <span className="inline-flex h-6 items-center rounded-full border border-warn-border bg-warn-tint px-2.5 text-caption font-medium text-warn">
-                  Demonstração
-                </span>
-              )}
-            </div>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <h1 className="sr-only xl:not-sr-only xl:text-base xl:font-medium xl:text-ink">Atendimento</h1>
+          <label htmlFor="inbox-connection" className="sr-only">WhatsApp</label>
+        <select id="inbox-connection" aria-label="Conexão WhatsApp" value={connectionId ?? ""}
+          onChange={(event) => onConnectionChange(event.target.value)} disabled={!connections.length}
+          className="h-9 min-w-0 max-w-full flex-1 rounded-md border border-line bg-surface px-2 text-body text-ink sm:max-w-[260px]">
+          {!connections.length && <option value="">Nenhuma conexão cadastrada</option>}
+          {connections.map((c, index) => <option key={c.id} value={c.id}>
+            {c.seller_name || `WhatsApp ${index + 1}`} · {prettyPhone(c.phone_number)}
+          </option>)}
+        </select>
+          <div className="hidden min-w-0 text-xs text-ink-2 lg:block">
+            <span className="whitespace-nowrap tabular-nums">{summary.total} {summary.total === 1 ? "conversa" : "conversas"}</span>
+            {summary.unreadMessages > 0 && <span className="ml-2 whitespace-nowrap font-medium text-primary">{summary.unreadMessages} não lidas</span>}
           </div>
-          <p className="truncate text-caption text-ink-2 sm:hidden">
-            {summary.unreadMessages > 0
-              ? `${summary.unreadMessages} não lidas · ${summary.total} conversas`
-              : `${summary.total} conversas`}
-          </p>
+          {mode === "demo" && <span className="hidden text-xs text-ink-3 sm:inline">Demonstração</span>}
         </div>
+        <button type="button" title={archived ? "Voltar à caixa de entrada" : "Arquivadas"} aria-label={archived ? "Voltar à caixa de entrada" : "Arquivadas"} aria-pressed={archived} onClick={() => onArchivedChange(!archived)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2">
+          <Archive className="h-[18px] w-[18px]" />
+        </button>
 
+        <p className="sr-only lg:hidden">{summary.total} conversas · {summary.unreadMessages} não lidas</p>
         {/* Busca (desktop: largura 320px) */}
-        <SearchInput
+        {showSearch && <SearchInput
           value={filters.search}
           onChange={(search) => onFiltersChange({ ...filters, search })}
           placeholder="Buscar conversas"
           label="Buscar conversas"
-          className="hidden w-64 md:block xl:w-80"
-        />
+          className="hidden w-48 xl:block"
+        />}
 
-        <IconButton
+        {showSearch && <IconButton
           label="Buscar conversas"
           onClick={() => setSearchOpen((open) => !open)}
           size="icon"
@@ -160,7 +143,7 @@ export function TopBar({
           variant={searchOpen ? "tint" : "ghost"}
         >
           <SearchIcon className="h-5 w-5" />
-        </IconButton>
+        </IconButton>}
 
         {/* Notificações estilo WhatsApp Web (ativar / desativar) */}
         <NotificationCenter
@@ -172,7 +155,8 @@ export function TopBar({
         />
 
         {/* Alternador de tema (Sistema / Claro / Escuro) */}
-        <ThemeToggle />
+        <div className="hidden md:block"><ThemeToggle /></div>
+        {onOpenSettings && <IconButton label="Configurações" className="hidden lg:inline-flex" onClick={onOpenSettings}><Settings className="h-5 w-5" /></IconButton>}
 
         {/* Filtros */}
         <div className="relative" ref={filterContainerRef}>

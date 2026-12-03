@@ -11,6 +11,7 @@ import { conversationDisplayName } from "./display-name";
 interface ConversationDockProps {
   openConversations: ConversationSummary[];
   activeId: string | null;
+  boardActive?: boolean;
   secondarySplitId: string | null;
   splitMode: boolean;
   canSplit: boolean;
@@ -29,7 +30,7 @@ const FIXED_CONTROLS_RESERVE = 260;
  */
 export function ConversationDock({
   openConversations,
-  activeId,
+  activeId, boardActive,
   secondarySplitId,
   splitMode,
   canSplit,
@@ -158,7 +159,7 @@ export function ConversationDock({
     }
   };
 
-  const boardSelected = activeId === null;
+  const boardSelected = boardActive ?? activeId === null;
   const overflowUnread = overflowTabs.reduce((acc, item) => acc + item.unread_count, 0);
 
   return (
@@ -357,7 +358,7 @@ export function ConversationDock({
           onClick={onToggleSplit}
           title={splitMode ? "Sair do modo dividido" : "Dividir em duas conversas"}
           className={cn(
-            "hidden h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-aux font-semibold transition-colors duration-150 ease-emphasized min-[1100px]:inline-flex",
+            "hidden h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-aux font-semibold transition-colors duration-150 ease-emphasized min-[1600px]:inline-flex",
             splitMode
               ? "border-primary-border bg-primary-tint text-primary"
               : "border-line bg-surface text-ink-2 hover:bg-surface-2 hover:text-ink",

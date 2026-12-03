@@ -115,6 +115,9 @@ export interface ConversationSummary {
   message_count: number;
   last_message_content: string | null;
   last_message_type: MessageType | null;
+  /** Optional only when explicitly provided by the data source; never inferred from connection state. */
+  last_message_direction?: MessageDirection;
+  last_message_status?: MessageStatus | null;
   /** IDs das etiquetas vinculadas (preenchido pelo provedor de dados). */
   tag_ids?: string[];
 }

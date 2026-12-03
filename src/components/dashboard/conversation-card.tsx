@@ -1,11 +1,13 @@
 "use client";
 
 import type { ConversationSummary, ConversationTag, MessageType } from "@/lib/types";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { Archive, ArchiveRestore, Pin, BellOff } from "lucide-react";
+import { DropdownMenu } from "@/components/ui/menu";
+import { DeliveryStatus } from "./DeliveryStatus";
 import { TooltipHint } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { previewTextOf } from "@/lib/design";
-import { formatRelative } from "@/lib/format";
+import { formatCardTime, formatRelative } from "@/lib/format";
 import { Avatar } from "@/components/ui/avatar";
 import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
 import { TagChips } from "./tag-chips";
@@ -18,6 +20,11 @@ interface ConversationCardProps {
   onSelect: () => void;
   onOpenInfo: () => void;
   onArchive?: () => void;
+  onMarkUnread?: () => void;
+  pinned?: boolean;
+  muted?: boolean;
+  onTogglePin?: () => void;
+  onToggleMute?: () => void;
 }
 
 function TypeGlyph({ type }: { type: MessageType | null }) {
@@ -36,7 +43,7 @@ export function ConversationCard({
   selected,
   onSelect,
   onOpenInfo,
-  onArchive,
+  onArchive, onMarkUnread, pinned, muted, onTogglePin, onToggleMute,
 }: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
   const preview = previewTextOf(conversation);
@@ -49,7 +56,7 @@ export function ConversationCard({
       className={cn(
         "group flex min-h-[76px] w-full min-w-0 items-center gap-2.5 border-b border-line px-2.5 py-2",
         "transition-colors duration-150 ease-emphasized",
-        selected ? "bg-primary-tint" : "bg-surface hover:bg-surface-2",
+        selected ? "bg-[var(--wa-current-active,var(--primary-tint))]" : "bg-surface hover:bg-[var(--wa-current-hover,var(--surface-2))]",
       )}
     >
       <button
@@ -72,9 +79,11 @@ export function ConversationCard({
         className="flex min-h-[58px] min-w-0 flex-1 items-center gap-2 text-left"
       >
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-          <span className="flex min-w-0 flex-col gap-0">
-            <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
+          <span className={cn("flex min-w-0 gap-2", onMarkUnread ? "items-baseline justify-between" : "flex-col gap-0")}>
+            <span className={cn("min-w-0 truncate leading-[20px] tracking-tight", onMarkUnread ? "text-[15px]" : "text-[13px]", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
               {displayName}
+              {pinned && <Pin className="ml-1 inline h-3 w-3 text-ink-3" aria-label="Fixada neste navegador" />}
+              {muted && <BellOff className="ml-1 inline h-3 w-3 text-ink-3" aria-label="Silenciada neste navegador" />}
               {chatType !== "direct" && (
                 <span className="ml-1.5 text-[10px] font-medium text-ink-3">
                   {chatType === "group" ? "Grupo" : "Transmissão"}
@@ -84,11 +93,11 @@ export function ConversationCard({
             <time
               dateTime={conversation.last_message_at ?? undefined}
               className={cn(
-                "text-[10px] leading-4 tabular-nums",
+                "shrink-0 leading-4 tabular-nums", onMarkUnread ? "text-[11px]" : "text-[10px]",
                 unread ? "font-medium text-primary" : "text-ink-3",
               )}
             >
-              {formatRelative(conversation.last_message_at)}
+              {onMarkUnread ? formatCardTime(conversation.last_message_at) : formatRelative(conversation.last_message_at)}
             </time>
           </span>
 
@@ -97,6 +106,7 @@ export function ConversationCard({
               {conversation.last_message_type && conversation.last_message_type !== "text" && (
                 <TypeGlyph type={conversation.last_message_type} />
               )}
+              {conversation.last_message_direction === "outbound" && conversation.last_message_status && <DeliveryStatus status={conversation.last_message_status} />}
               <span className="truncate">{preview}</span>
             </span>
             {unread && (
@@ -119,7 +129,15 @@ export function ConversationCard({
           )}
         </span>
       </button>
-      {onArchive && <TooltipHint label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}>
+      {onMarkUnread && <DropdownMenu side="auto" label={`Mais opções de ${displayName}`}
+        className="shrink-0 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+        items={[
+          ...(onTogglePin ? [{ label: pinned ? "Desafixar" : "Fixar", description: "Neste navegador", onSelect: onTogglePin }] : []),
+          ...(onArchive ? [{ label: conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa", onSelect: onArchive }] : []),
+          ...(onToggleMute ? [{ label: muted ? "Ativar notificações" : "Silenciar", description: "Neste navegador", onSelect: onToggleMute }] : []),
+          { label: "Marcar como não lida", onSelect: onMarkUnread },
+        ]} />}
+      {onArchive && !onMarkUnread && <TooltipHint label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}>
         <button type="button" onClick={onArchive}
           aria-label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink focus-visible:outline-offset-2">

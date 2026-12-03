@@ -31,6 +31,7 @@ const nextConfig = {
         // Ignore malformed URL at build/runtime header evaluation.
       }
     }
+    const preview = process.env.NODE_ENV === "development" && process.env.ARENA_PREVIEW === "1";
     return [
       {
         // Cabeçalhos de segurança para toda a aplicação. O CSP permite
@@ -42,10 +43,10 @@ const nextConfig = {
           {
             key: "Content-Security-Policy",
             value:
-              `default-src 'self'; img-src 'self' data: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src ${[...connectOrigins].join(" ")}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
+              `default-src 'self'; img-src 'self' data: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}; connect-src ${[...connectOrigins].join(" ")}; frame-ancestors ${preview ? "https://arena.ai https://*.arena.ai https://*.e2b.app" : "'none'"}; base-uri 'self'; form-action 'self'`,
           },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
+          ...(!preview ? [{ key: "X-Frame-Options", value: "DENY" }] : []),
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
         ],
