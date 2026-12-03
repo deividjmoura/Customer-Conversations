@@ -1,3 +1,4 @@
+import { guardConversationScope } from "@/lib/whatsapp/conversation-scope-guard";
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -29,6 +30,13 @@ export async function GET(
   const { id } = await params;
   if (!CONVERSATION_ID.test(id)) {
     return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
+  }
+
+  if (request.headers.has("x-whatsapp-connection-id")) {
+    const supabase = await createClient();
+    if (!supabase) return NextResponse.json({}, { status: 503 });
+    const scopeError = await guardConversationScope(request, supabase, id);
+    if (scopeError) return scopeError;
   }
 
   const url = new URL(request.url);
@@ -77,6 +85,8 @@ export async function POST(
 
   const supabase = await createClient();
   if (!supabase) return NextResponse.json({ error: "Supabase não configurado." }, { status: 503 });
+  const scopeError = await guardConversationScope(request, supabase, id);
+  if (scopeError) return scopeError;
 
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Faça login para enviar mensagens." }, { status: 401 });

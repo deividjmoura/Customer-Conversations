@@ -5,7 +5,7 @@ import { Client } from "pg";
 
 const F = JSON.parse(process.env.FIXTURE || "null");
 assert(F?.connA && F?.connB && F?.uidA, "Execute com a fixture local de duas organizações.");
-const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: "cc_audit" });
+const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: process.env.CC_AUDIT_DB ?? "cc_audit" });
 let passed = 0;
 function check(name, actual, expected) {
   assert.deepEqual(actual, expected, name);

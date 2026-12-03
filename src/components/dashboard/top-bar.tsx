@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { ConversationTag } from "@/lib/types";
+import type { ConversationTag, ConnectionOverview } from "@/lib/types";
 import type { BoardSummary, DateWindow } from "@/lib/design";
 import { countActiveFilters, prettyPhone, type ConversationFilters } from "@/lib/design";
 import { cn } from "@/lib/utils";
@@ -28,8 +28,12 @@ interface TopBarProps {
   filters: ConversationFilters;
   onFiltersChange: (next: ConversationFilters) => void;
   sellers: { id: string; name: string }[];
-  /** Telefones das conexões com conversas (filtro multi-conta da produção). */
-  connectionPhones: string[];
+  /** Registered connections, including accounts with no conversations. */
+  connections: ConnectionOverview[];
+  connectionId: string | null;
+  onConnectionChange: (id: string) => void;
+  archived: boolean;
+  onArchivedChange: (archived: boolean) => void;
   tags: ConversationTag[];
   mode?: "supabase" | "demo";
   notificationPreferences: NotificationPreferences;
@@ -60,7 +64,11 @@ export function TopBar({
   filters,
   onFiltersChange,
   sellers,
-  connectionPhones,
+  connections,
+  connectionId,
+  onConnectionChange,
+  archived,
+  onArchivedChange,
   tags,
   mode,
   notificationPreferences,
@@ -80,13 +88,23 @@ export function TopBar({
   // Funcionalidade de produção preservada: opções de vendedores mantidas no modelo.
   void sellers;
 
-  const connectionOptions = [
-    { value: "all", label: "Todos os telefones" },
-    ...connectionPhones.map((phone) => ({ value: phone, label: prettyPhone(phone) })),
-  ];
-
   return (
     <header className="relative z-30 shrink-0 border-b border-line bg-surface">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 md:px-6">
+        <label htmlFor="inbox-connection" className="text-aux font-medium text-ink-2">WhatsApp</label>
+        <select id="inbox-connection" aria-label="Conexão WhatsApp" value={connectionId ?? ""}
+          onChange={(event) => onConnectionChange(event.target.value)} disabled={!connections.length}
+          className="h-9 min-w-0 max-w-full flex-1 rounded-md border border-line bg-surface px-2 text-body text-ink sm:max-w-sm">
+          {!connections.length && <option value="">Nenhuma conexão cadastrada</option>}
+          {connections.map((c, index) => <option key={c.id} value={c.id}>
+            {c.seller_name || `WhatsApp ${index + 1}`} · {prettyPhone(c.phone_number)}
+          </option>)}
+        </select>
+        <button type="button" aria-pressed={archived} onClick={() => onArchivedChange(!archived)}
+          className="ml-auto shrink-0 rounded-md px-3 py-2 text-aux font-medium text-ink-2 hover:bg-surface-2">
+          {archived ? "Voltar à caixa de entrada" : "Arquivadas"}
+        </button>
+      </div>
       <div className="flex h-14 items-center gap-2 px-3 md:h-16 md:gap-3 md:px-6">
         <IconButton
           label="Abrir menu"
@@ -203,19 +221,6 @@ export function TopBar({
 
             <div className="mt-4 space-y-4">
               <div className="space-y-1.5">
-                <p className="text-body font-semibold text-ink">Número WhatsApp</p>
-                <Select
-                  label="Filtrar por número de conexão"
-                  value={filters.connectionPhone}
-                  onChange={(event) =>
-                    onFiltersChange({ ...filters, connectionPhone: event.target.value })
-                  }
-                  options={connectionOptions}
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
                 <p className="text-body font-semibold text-ink">Última atividade</p>
                 <Select
                   label="Filtrar por data"
@@ -300,16 +305,6 @@ export function TopBar({
               onClick={() => onFiltersChange({ ...filters, search: "" })}
             >
               “{filters.search.trim()}”
-              <XIcon className="h-3 w-3" />
-            </button>
-          )}
-          {filters.connectionPhone !== "all" && (
-            <button
-              type="button"
-              className="chip"
-              onClick={() => onFiltersChange({ ...filters, connectionPhone: "all" })}
-            >
-              WhatsApp {prettyPhone(filters.connectionPhone)}
               <XIcon className="h-3 w-3" />
             </button>
           )}

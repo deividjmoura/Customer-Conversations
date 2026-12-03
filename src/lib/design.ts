@@ -205,8 +205,8 @@ export function summarizeBoard(conversations: ConversationSummary[]): BoardSumma
       unreadMessages += conversation.unread_count;
     }
     if (conversation.status === "resolved" || conversation.status === "closed") resolved += 1;
-    if (conversation.connection_status === "error" && !erroredConnections.has(conversation.connection_phone)) {
-      erroredConnections.add(conversation.connection_phone);
+    if (conversation.connection_status === "error" && !erroredConnections.has(conversation.whatsapp_connection_id)) {
+      erroredConnections.add(conversation.whatsapp_connection_id);
       errorConnections += 1;
     }
   }

@@ -2183,6 +2183,14 @@ export class MultiSessionRuntime {
     const session = this.getSession(payload.connectionId);
     let event = payload.event;
     if (payload.raw) {
+      // Socket-open verification is asynchronous; ingestion may arrive first.
+      // Bind replay to the authenticated owner observed when the batch arrived,
+      // never to a different socket/account that happens to exist on retry.
+      const ownerJids = payload.ownerJids;
+      const configuredPhone = await this.getConfiguredPhone(payload.connectionId);
+      if (!Array.isArray(ownerJids) || !buildIdentityDecision({ jids: ownerJids, configuredPhone }).verified) {
+        throw Object.assign(new Error("ingestion_origin_unverified"), { code: "ingestion_origin_unverified" });
+      }
       let candidate = payload.raw;
       const key = candidate.key;
       if (key.remoteJid?.endsWith("@lid") && !key.remoteJidAlt?.endsWith("@s.whatsapp.net")) {
@@ -2241,6 +2249,8 @@ export class MultiSessionRuntime {
   async ingest(session, messages, source) {
     if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
     const staged = [];
+    const owner = session.socket?.user ?? session.authState?.creds?.me;
+    const ownerJids = [owner?.id, owner?.lid].filter(Boolean);
     // Journal the ENTIRE batch before any RPC, LID lookup or media download.
     // Raw payloads are encrypted; replay can resolve PN mappings learned later.
     for (const message of messages) {
@@ -2253,7 +2263,8 @@ export class MultiSessionRuntime {
       const id = journalId(session.connectionId, key.remoteJid, key.id);
       try {
         await this.journal.stage(id, { connectionId: session.connectionId, raw: message,
-          event: normalizeBaileysMessage(message), source, origin: source });
+          event: normalizeBaileysMessage(message), source, origin: source,
+          ownerJids });
         staged.push(id);
       } catch {
         this.journal.healthy = false;

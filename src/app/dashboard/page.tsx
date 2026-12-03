@@ -1,23 +1,25 @@
 import { redirect } from "next/navigation";
 import { getDashboardData } from "@/lib/data/conversations";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage() {
-  const data = await getDashboardData();
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ connection?: string; conversation?: string; archived?: string }> }) {
+  const params = await searchParams;
+  const data = await getDashboardData({ connectionId: params.connection, archived: params.archived === "1" });
 
   if (!data) {
     // Sem usuário autenticado (modo Supabase) -> tela de login.
     redirect("/login");
   }
 
-  // O dashboard deve iniciar sem conversa aberta; a seleção é sempre explícita do usuário.
-  const initialConversationId = null;
+  // No chat opens by default. A notification may explicitly request a chat,
+  // but it must exist in the connection/archive scope already validated above.
+  const initialConversationId = data.conversations.find((c) => c.id === params.conversation)?.id ?? null;
 
   return (
     <DashboardShell
+      key={`${data.selectedConnectionId}:${data.archived}:${initialConversationId}`}
       data={data}
       initialConversationId={initialConversationId}
     />

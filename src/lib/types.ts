@@ -64,6 +64,7 @@ export interface Message {
   organization_id: string;
   conversation_id: string;
   external_message_id: string | null;
+  origin_connection_id?: string | null;
   direction: MessageDirection;
   message_type: MessageType;
   content: string | null;
@@ -91,6 +92,8 @@ export interface Message {
  * a última mensagem, evitando N+1 no carregamento da lista.
  */
 export interface ConversationSummary {
+  whatsapp_connection_id: string;
+  archived_at?: string | null;
   id: string;
   organization_id: string;
   status: ConversationStatus;
@@ -152,6 +155,9 @@ export interface ConnectionOverview {
 }
 
 export interface DashboardData {
+  selectedConnectionId?: string | null;
+  preferenceKey?: string;
+  archived?: boolean;
   mode: "supabase" | "demo";
   conversations: ConversationSummary[];
   sellers: Pick<Seller, "id" | "name" | "avatar_url">[];

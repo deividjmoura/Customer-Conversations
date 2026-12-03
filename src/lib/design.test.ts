@@ -28,6 +28,7 @@ function conversation(overrides: Partial<ConversationSummary> = {}): Conversatio
     seller_id: "seller-1",
     seller_name: "Bruno Lima",
     seller_avatar: null,
+    whatsapp_connection_id: "22222222-2222-4222-8222-222222222222",
     connection_phone: "+5547996162721",
     connection_type: "business",
     connection_status: "connected",

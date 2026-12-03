@@ -1,9 +1,10 @@
 "use client";
 
 import type { ConversationSummary, ConversationTag, MessageType } from "@/lib/types";
-import { ACCOUNT_TYPE_LABELS } from "@/lib/types";
+import { Archive, ArchiveRestore } from "lucide-react";
+import { TooltipHint } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { phoneTail, prettyPhone, previewTextOf } from "@/lib/design";
+import { previewTextOf } from "@/lib/design";
 import { formatRelative } from "@/lib/format";
 import { Avatar } from "@/components/ui/avatar";
 import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
@@ -16,6 +17,7 @@ interface ConversationCardProps {
   selected: boolean;
   onSelect: () => void;
   onOpenInfo: () => void;
+  onArchive?: () => void;
 }
 
 function TypeGlyph({ type }: { type: MessageType | null }) {
@@ -34,14 +36,11 @@ export function ConversationCard({
   selected,
   onSelect,
   onOpenInfo,
+  onArchive,
 }: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
   const preview = previewTextOf(conversation);
   const chatType = conversation.chat_type ?? "direct";
-  const fullDestination =
-    ACCOUNT_TYPE_LABELS[conversation.connection_type] + " · " +
-    prettyPhone(conversation.connection_phone);
-  const tail = phoneTail(conversation.connection_phone);
   const displayName = conversationDisplayName(conversation);
 
   return (
@@ -110,15 +109,6 @@ export function ConversationCard({
             )}
           </span>
 
-          <span className="flex min-w-0 items-center justify-end">
-            <span
-              className="inline-flex shrink-0 items-center gap-1 text-[10px] leading-4 font-medium tabular-nums text-ink-3"
-              title={fullDestination}
-            >
-              {"···" + tail}
-            </span>
-          </span>
-
           {(conversation.tag_ids?.length ?? 0) > 0 && (
             <TagChips
               tags={tags}
@@ -129,6 +119,13 @@ export function ConversationCard({
           )}
         </span>
       </button>
+      {onArchive && <TooltipHint label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}>
+        <button type="button" onClick={onArchive}
+          aria-label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink focus-visible:outline-offset-2">
+          {conversation.archived_at ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+        </button>
+      </TooltipHint>}
     </article>
   );
 }

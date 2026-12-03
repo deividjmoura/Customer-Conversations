@@ -12,6 +12,7 @@ interface ConversationBoardProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onOpenContactInfo: (id: string) => void;
+  onArchive?: (id: string) => void;
   mobileLane: LaneId;
   onMobileLaneChange: (lane: LaneId) => void;
 }
@@ -29,12 +30,14 @@ function LaneColumn({
   selectedId,
   onSelect,
   onOpenContactInfo,
+  onArchive,
 }: {
   group: LaneGroup;
   tags: ConversationTag[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onOpenContactInfo: (id: string) => void;
+  onArchive?: (id: string) => void;
 }) {
   const { lane, conversations } = group;
 
@@ -71,6 +74,7 @@ function LaneColumn({
               selected={conversation.id === selectedId}
               onSelect={() => onSelect(conversation.id)}
               onOpenInfo={() => onOpenContactInfo(conversation.id)}
+              onArchive={onArchive ? () => onArchive(conversation.id) : undefined}
             />
           ))
         )}
@@ -85,6 +89,7 @@ export function ConversationBoard({
   selectedId,
   onSelect,
   onOpenContactInfo,
+  onArchive,
   mobileLane,
   onMobileLaneChange,
 }: ConversationBoardProps) {
@@ -170,6 +175,7 @@ export function ConversationBoard({
             selectedId={selectedId}
             onSelect={onSelect}
             onOpenContactInfo={onOpenContactInfo}
+            onArchive={onArchive}
           />
         ))}
       </div>
@@ -189,6 +195,7 @@ export function ConversationBoard({
             selectedId={selectedId}
             onSelect={onSelect}
             onOpenContactInfo={onOpenContactInfo}
+            onArchive={onArchive}
           />
         </div>
       )}

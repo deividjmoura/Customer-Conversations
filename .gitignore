@@ -38,3 +38,6 @@ next-env.d.ts
 # Encrypted local persistence journals and their keys (never source artifacts)
 **/.ingestion/
 **/.outbound/
+
+# Local disposable tooling/data
+/.cache/

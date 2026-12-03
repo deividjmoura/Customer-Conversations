@@ -1,3 +1,4 @@
+import { guardConversationScope } from "@/lib/whatsapp/conversation-scope-guard";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
@@ -178,6 +179,10 @@ export async function POST(
 
   const supabase = await createClient();
   if (!supabase) return NextResponse.json({ error: "Supabase não configurado." }, { status: 503 });
+  const scopeError = await guardConversationScope(request, supabase, id);
+  if (scopeError) return scopeError;
+  const targetScopeError = await guardConversationScope(request, supabase, targetConversationId);
+  if (targetScopeError) return targetScopeError;
 
   const {
     data: { user },

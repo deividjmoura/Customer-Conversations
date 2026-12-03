@@ -6,10 +6,11 @@
 export async function markConversationRead(
   conversationId: string,
   fetcher: typeof fetch = fetch,
+  connectionId?: string,
 ): Promise<number> {
   const response = await fetcher(`/api/conversations/${encodeURIComponent(conversationId)}/read`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(connectionId ? { "x-whatsapp-connection-id": connectionId } : {}) },
     body: "{}",
     cache: "no-store",
   });

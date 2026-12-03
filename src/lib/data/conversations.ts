@@ -5,6 +5,8 @@
 // exceto pelo rótulo de demonstração quando aplicável.
 // =====================================================================
 
+import { cookies } from "next/headers";
+import { inboxPreferenceKey, resolveConnectionId, scopeConversations } from "@/lib/inbox-scope";
 import type {
   ConversationSummary,
   ConversationTag,
@@ -23,9 +25,11 @@ const MAX_MESSAGE_PAGE_SIZE = 200;
 
 type TagLinkRow = { conversation_id: string; tag_id: string };
 
-export async function getDashboardData(): Promise<DashboardData | null> {
+export async function getDashboardData(options: { connectionId?: string; archived?: boolean } = {}): Promise<DashboardData | null> {
   if (getDataMode() === "demo") {
-    return getDemoDashboardData();
+    const demo = getDemoDashboardData();
+    const selectedConnectionId = resolveConnectionId(demo.connections, options.connectionId);
+    return { ...demo, selectedConnectionId, archived: options.archived === true, conversations: scopeConversations(demo.conversations, selectedConnectionId, options.archived) };
   }
 
   const supabase = await createClient();
@@ -42,15 +46,24 @@ export async function getDashboardData(): Promise<DashboardData | null> {
     .eq("id", user.id)
     .single();
 
-  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult, linksResult, overview] =
-    await Promise.all([
-      supabase.from("conversation_summaries").select("*").order("last_message_at", { ascending: false }),
-      supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
-      supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
-      supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
-      supabase.from("conversation_tag_links").select("conversation_id, tag_id"),
-      getConnectionOverview({ withService: profileResult.data?.role === "admin" }),
-    ]);
+  const overview = await getConnectionOverview({ withService: profileResult.data?.role === "admin" });
+  const preferenceKey = inboxPreferenceKey(user.id);
+  const saved = (await cookies()).get(preferenceKey)?.value;
+  const selectedConnectionId = resolveConnectionId(overview.connections, options.connectionId ?? saved);
+  // Always push the connection and archive predicate into PostgREST, never load another inbox.
+  let query = supabase.from("conversation_summaries").select("*")
+    .eq("whatsapp_connection_id", selectedConnectionId ?? "00000000-0000-0000-0000-000000000000");
+  query = options.archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
+  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult] = await Promise.all([
+    query.order("last_message_at", { ascending: false }),
+    supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
+    supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
+    supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
+  ]);
+  const ids = (conversationsResult.data ?? []).map((row) => row.id);
+  const linksResult = ids.length
+    ? await supabase.from("conversation_tag_links").select("conversation_id, tag_id").in("conversation_id", ids)
+    : { data: [], error: null };
 
   if (conversationsResult.error) {
     throw new Error(`Falha ao carregar conversas: ${conversationsResult.error.message}`);
@@ -79,6 +92,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
 
   return {
     mode: "supabase",
+    selectedConnectionId, preferenceKey, archived: options.archived === true,
     conversations,
     sellers: (sellersResult.data ?? []).map((s) => ({
       id: s.id,
