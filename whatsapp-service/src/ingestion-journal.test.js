@@ -128,3 +128,60 @@ test("leitura silenciosa não incrementa contador de ilegíveis nem marca insalu
     assert.equal(journal.unreadable, 1);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+
+test("falha de download de mídia preserva o WAL e não bloqueia mensagens sem mídia", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-media-fairness-"));
+  const clock = { value: 0 };
+  const ids = [journalId("media-first"), journalId("text-second")].sort();
+  const mediaId = ids[0];
+  const textId = ids[1];
+  const persisted = [];
+  let mediaAttempts = 0;
+  const journal = new IngestionJournal({
+    directory,
+    now: () => clock.value,
+    process: async (data) => {
+      if (data.event.message_type === "image") {
+        mediaAttempts += 1;
+        throw Object.assign(new Error("synthetic download failure"), {
+          code: "media_download_failed",
+          reason: "media_download_failed",
+        });
+      }
+      persisted.push(data.event.external_message_id);
+    },
+  });
+
+  try {
+    await journal.stage(mediaId, {
+      connectionId: "connection-a",
+      event: { external_message_id: "image-1", message_type: "image" },
+    });
+    await journal.stage(textId, {
+      connectionId: "connection-a",
+      event: { external_message_id: "text-1", message_type: "text" },
+    });
+
+    await journal.flush();
+    assert.deepEqual(persisted, ["text-1"], "texto deve ser processado mesmo quando a mídia anterior falha");
+    assert.equal(mediaAttempts, 1);
+    assert.equal(journal.pending, 1, "o WAL da mídia não pode ser removido");
+    const retained = await journal.read(mediaId);
+    assert.equal(retained.payload.event.external_message_id, "image-1");
+    assert.equal(retained.attempts, 1);
+    assert.equal(retained.nextAttempt, 2_000);
+
+    await journal.flush();
+    assert.equal(mediaAttempts, 1, "backoff deve impedir uma nova tentativa imediata");
+
+    clock.value = 2_500;
+    await journal.flush();
+    assert.equal(mediaAttempts, 2, "a mídia continua recuperável após o backoff");
+    assert.deepEqual(persisted, ["text-1"], "o texto já persistido não deve ser repetido");
+    assert.equal(journal.pending, 1);
+    assert.equal(journal.healthy, true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
