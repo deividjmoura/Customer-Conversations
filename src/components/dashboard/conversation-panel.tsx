@@ -76,6 +76,14 @@ interface ConversationPanelProps {
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
+export function getVisualViewportKeyboardInset(
+  layoutHeight: number,
+  viewportHeight: number,
+  viewportOffsetTop: number,
+): number {
+  return Math.max(0, layoutHeight - viewportHeight - viewportOffsetTop);
+}
+
 function formatPtBytes(bytes: number | null | undefined): string {
   const raw = formatBytes(bytes);
   return raw ? raw.replace(".", ",") : "";
@@ -797,7 +805,7 @@ export function ConversationPanel({
     const viewport = window.visualViewport;
     if (!viewport) return;
     const updateKeyboardInset = () => {
-      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      const inset = getVisualViewportKeyboardInset(window.innerHeight, viewport.height, viewport.offsetTop);
       setKeyboardInset(inset > 80 ? inset : 0);
     };
     updateKeyboardInset();
