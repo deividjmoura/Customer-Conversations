@@ -18,14 +18,15 @@ function sendJson(response, status, payload) {
 }
 
 const MAX_JSON_BODY_BYTES = 32 * 1024;
+const MAX_MEDIA_JSON_BODY_BYTES = 36 * 1024 * 1024;
 
-async function readJson(request) {
+async function readJson(request, maxBytes = MAX_JSON_BODY_BYTES) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of request) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     totalBytes += buf.length;
-    if (totalBytes > MAX_JSON_BODY_BYTES) throw new Error("request_too_large");
+    if (totalBytes > maxBytes) throw new Error("request_too_large");
     chunks.push(buf);
   }
   const body = Buffer.concat(chunks).toString("utf8");
@@ -156,10 +157,49 @@ export function createWhatsAppApp({ config, runtime, logger }) {
   async function handleSend(connectionId, body, response) {
     if (requireEnabled(response)) return;
     try {
-      const result = await runtime.send(connectionId, body?.phone, body?.text);
-      return sendJson(response, 200, { accepted: true, messageId: result.messageId });
+      const hasSendOptions = Boolean(
+        body?.requestId || body?.isForwarded === true || body?.forwardedFromMessageId,
+      );
+      const result = hasSendOptions
+        ? await runtime.send(connectionId, body?.phone, body?.text, {
+            requestId: body?.requestId,
+            isForwarded: body?.isForwarded === true,
+            forwardedFromMessageId: body?.forwardedFromMessageId ?? null,
+          })
+        : await runtime.send(connectionId, body?.phone, body?.text);
+      return sendJson(response, 200, {
+        accepted: true,
+        messageId: result.messageId,
+        ...(result.duplicate === true ? { duplicate: true } : {}),
+      });
     } catch (error) {
       return failed(response, error, { connectionId, action: "send" });
+    }
+  }
+
+  async function handleSendMedia(connectionId, body, response) {
+    if (requireEnabled(response)) return;
+    try {
+      const payload = {
+        base64: body?.base64,
+        mimeType: body?.mimeType,
+        filename: body?.filename,
+        caption: body?.caption,
+        ptt: body?.ptt === true,
+        requestId: body?.requestId,
+        ...(body?.isGif === true ? { isGif: true } : {}),
+        ...(body?.isForwarded === true ? { isForwarded: true } : {}),
+        ...(body?.forwardedFromMessageId ? { forwardedFromMessageId: body.forwardedFromMessageId } : {}),
+      };
+      const result = await runtime.sendMedia(connectionId, body?.phone, payload);
+      return sendJson(response, 200, {
+        accepted: true,
+        messageId: result.messageId,
+        mediaStored: result.mediaStored === true,
+        ...(result.duplicate === true ? { duplicate: true } : {}),
+      });
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "send-media" });
     }
   }
 
@@ -223,6 +263,19 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         }
         return handleSend(scoped.connectionId, body, response);
       }
+      if (scoped.action === "send-media" && request.method === "POST") {
+        let body = {};
+        try {
+          body = await readJson(request, MAX_MEDIA_JSON_BODY_BYTES);
+        } catch (error) {
+          const tooLarge = error?.message === "request_too_large";
+          return sendJson(response, tooLarge ? 413 : 400, {
+            error: tooLarge ? "Arquivo acima do limite permitido." : "Corpo da solicitação inválido.",
+            code: tooLarge ? "request_too_large" : "invalid_body",
+          });
+        }
+        return handleSendMedia(scoped.connectionId, body, response);
+      }
       return sendJson(response, 405, { error: "method_not_allowed", code: "method_not_allowed" });
     }
 
@@ -249,7 +302,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
 export function createWhatsAppServer({ config, runtime, logger }) {
   const server = createServer(createWhatsAppApp({ config, runtime, logger }));
-  server.requestTimeout = 55_000;
+  server.requestTimeout = 120_000;
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
   return server;

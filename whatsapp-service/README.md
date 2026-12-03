@@ -1,6 +1,6 @@
 # Customer Conversations · Baileys connector
 
-Serviço privado de integração WhatsApp Web via Baileys. Recebe mensagens/eventos de histórico, gerencia sessões isoladas, persiste mensagens e mídias compatíveis e permite envio explícito de texto solicitado por administradores no painel. Não usa WhatsApp Cloud API, não responde automaticamente e não executa comandos/bots de conversa.
+Serviço privado de integração WhatsApp Web via Baileys. Recebe mensagens/eventos de histórico, gerencia sessões isoladas, persiste mensagens e mídias compatíveis e permite envio explícito de texto, arquivos, mensagens de voz e encaminhamentos solicitados por administradores no painel. Não usa WhatsApp Cloud API, não responde automaticamente e não executa comandos/bots de conversa.
 
 ## Arquitetura: uma sessão por número, isoladas no mesmo serviço
 
@@ -10,7 +10,7 @@ Serviço privado de integração WhatsApp Web via Baileys. Recebe mensagens/even
   - código de pareamento, contadores de reconexão e timers próprios.
 - A **conexão legada** (`WHATSAPP_CONNECTION_ID`) continua usando a **raiz** do volume (`WHATSAPP_AUTH_DIR`), exatamente como antes. Nada é movido, recriado ou reemparelhado: a sessão do número principal permanece intacta.
 - Conexões adicionais usam `WHATSAPP_AUTH_DIR/connections/<connection-id>`.
-- Endpoints são endereçados por conexão: `/connections/<id>/pairing`, `/status`, `/reconnect`, `/disconnect`, `/reset`.
+- Endpoints são endereçados por conexão: `/connections/<id>/pairing`, `/status`, `/reconnect`, `/disconnect`, `/reset`, `/send` e `/send-media`.
 - As rotas antigas (`/pairing`, `/status`, `/reconnect`, `/reset`) continuam válidas e operam sobre a conexão de `WHATSAPP_CONNECTION_ID` (compatibilidade e rollback).
 - `WHATSAPP_MULTI_SESSION=false` restaura o modo estritamente de conexão única. Em cenários com mais de um deployment Railway, use `WHATSAPP_MANAGED_CONNECTION_IDS` para declarar quais conexões cada deployment gerencia (impede dois sockets do mesmo número).
 
@@ -104,8 +104,9 @@ Autenticação: `Authorization: Bearer <WHATSAPP_PAIRING_TOKEN>` em todas as rot
 | `POST /connections/<id>/reconnect` | Reabre o socket sem apagar credenciais. |
 | `POST /connections/<id>/disconnect` | Desconexão explícita, sem excluir nada. |
 | `POST /connections/<id>/reset` | Limpa o diretório de autenticação; exige `confirm` para sessão registrada e conectada. |
-| `POST /send` | Contrato de produção usado pelo app: `{ connectionId, phone, text }` → `{ accepted: true, messageId }`. Usa apenas a sessão do `connectionId`; persiste outbound (`source=live`) antes do aceite. |
-| `POST /connections/<id>/send` | Mesmo contrato sem `connectionId` no corpo. |
+| `POST /send` | Contrato de produção usado pelo app: `{ connectionId, phone, text, requestId?, isForwarded?, forwardedFromMessageId? }` → `{ accepted: true, messageId, duplicate? }`. Usa apenas a sessão do `connectionId`; persiste outbound (`source=live`) antes do aceite. |
+| `POST /connections/<id>/send` | Mesmo contrato sem `connectionId` no corpo (suporta idempotência `requestId` e metadados de encaminhamento). |
+| `POST /connections/<id>/send-media` | Envia imagem, documento, áudio ou vídeo (em encaminhamento) com `requestId` idempotente, assinatura binária verificada, conversão `audio/webm` -> `audio/ogg` (Opus) via `ffmpeg` para notas de voz e arquivamento em `whatsapp-media`. |
 | `POST /pairing`, `/reconnect`, `/disconnect`, `/reset`; `GET /status` | Rotas legadas da conexão de `WHATSAPP_CONNECTION_ID`. |
 
 A porta vem de `PORT` (Railway injeta `8080`); o domínio público deve usar o mesmo *target port*. Sintoma de porta divergente: 502 em ~1 ms sem log de pareamento.
