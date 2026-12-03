@@ -1467,21 +1467,21 @@ export class MultiSessionRuntime {
         "invalid_media_size", "unsupported_media_type", "media_mime_mismatch",
         "media_extension_mismatch", "unsupported_voice_note_format",
         "audio_transcoder_unavailable", "audio_transcode_timeout",
-        "audio_transcode_too_large", "audio_transcode_failed",
+        "audio_transcode_too_large", "audio_transcode_failed", "audio_transcode_invalid_output",
       ]);
       const message = known.has(code) ? code : "invalid_media";
       const status = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
         ? 503
         : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
           ? 413
-          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "unsupported_voice_note_format"
+          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "audio_transcode_invalid_output" || message === "unsupported_voice_note_format"
             ? 415
             : 400;
       const description = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
         ? "A conversão de áudio está temporariamente indisponível. Tente novamente."
         : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
           ? "O arquivo deve ter até 25 MB."
-          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "unsupported_voice_note_format"
+          : message === "unsupported_media_type" || message === "audio_transcode_failed" || message === "audio_transcode_invalid_output" || message === "unsupported_voice_note_format"
             ? "Formato de áudio não suportado. Use Ogg/Opus ou outro formato de áudio permitido."
             : "O arquivo não corresponde ao tipo declarado ou está inválido.";
       throw new PairingError(message, description, status);
