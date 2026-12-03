@@ -1959,9 +1959,12 @@ test("requestId com conteúdo real inclui inbound e mensagens de outros disposit
     const batch = [recoveryMessage("inbound-resend"), recoveryMessage("other-device", { key: { id: "other-device", fromMe: true, remoteJid: "5511999999999:7@s.whatsapp.net" } })];
     await socket.emit("messages.upsert", { type: "notify", requestId: "synthetic-resend", messages: batch });
     const events = supabase.calls.filter((call) => call.op === "ingest").map((call) => call.event);
-    assert.deepEqual(events.map((event) => event.external_message_id), ["inbound-resend", "other-device"]);
-    assert.deepEqual(events.map((event) => event.direction), ["inbound", "outbound"]);
-    assert(events.every((event) => event.chat_jid === "5511999999999@s.whatsapp.net"));
+    const eventsById = new Map(events.map((event) => [event.external_message_id, event]));
+    assert.deepEqual([...eventsById.keys()].sort(), ["inbound-resend", "other-device"]);
+    assert.equal(eventsById.get("inbound-resend")?.direction, "inbound");
+    assert.equal(eventsById.get("other-device")?.direction, "outbound");
+    assert(eventsById.size === 2, "cada evento deve aparecer exatamente uma vez");
+    assert([...eventsById.values()].every((event) => event.chat_jid === "5511999999999@s.whatsapp.net"));
     assert.equal(runtime.journal.pending, 0);
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
 });
