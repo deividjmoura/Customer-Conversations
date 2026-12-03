@@ -922,7 +922,7 @@ export function ConversationPanel({
   return (
     <section
       aria-label={`Conversa com ${conversationDisplayName(conversation)}`}
-      className="flex h-full min-h-0 min-w-0 flex-col bg-bg"
+      className="relative flex h-full min-h-0 min-w-0 flex-col bg-bg"
     >
       {/* Cabeçalho clicável estilo WhatsApp (64px) */}
       <header className="shrink-0 border-b border-line bg-surface-2 px-3 py-1.5 sm:px-4">
