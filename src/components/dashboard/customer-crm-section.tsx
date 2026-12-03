@@ -27,10 +27,10 @@ interface CustomerCrmSectionProps {
 }
 
 const STATUS_OPTIONS: SelectOption[] = [
-  { value: "open", label: "Em aberto", dotTone: "accent" },
-  { value: "pending", label: "Pendente", dotTone: "warning" },
-  { value: "resolved", label: "Concluído", dotTone: "success" },
-  { value: "closed", label: "Encerrado", dotTone: "neutral" },
+  { value: "open", label: "Em aberto" },
+  { value: "pending", label: "Pendente" },
+  { value: "resolved", label: "Concluído" },
+  { value: "closed", label: "Encerrado" },
 ];
 
 async function readError(response: Response, fallback: string): Promise<string> {
