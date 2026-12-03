@@ -25,10 +25,11 @@ describe("DashboardShell", () => {
       <DashboardShell data={data} initialConversationId={data.conversations[0]?.id ?? null} />,
     );
 
-    // Navegação, topo e dock de abas
-    expect(html).toContain("Quadro");
-    expect(html).toContain("Atendimento");
-    expect(html).toContain("Filtros");
+    // Navegação simplificada, sem cabeçalho e filtros duplicados.
+    expect(html).toContain('aria-label="Arquivadas"');
+    expect(html).toContain('aria-label="Configurações"');
+    expect(html).not.toContain("Atendimento");
+    expect(html).not.toContain(">Filtros<");
     expect(html).toContain("Demonstração");
     expect(html).toContain('role="tablist"');
 

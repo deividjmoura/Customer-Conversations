@@ -76,6 +76,14 @@ interface ConversationPanelProps {
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
+export function getVisualViewportKeyboardInset(
+  layoutHeight: number,
+  viewportHeight: number,
+  viewportOffsetTop: number,
+): number {
+  return Math.max(0, layoutHeight - viewportHeight - viewportOffsetTop);
+}
+
 function formatPtBytes(bytes: number | null | undefined): string {
   const raw = formatBytes(bytes);
   return raw ? raw.replace(".", ",") : "";
@@ -789,6 +797,27 @@ export function ConversationPanel({
   onForwardMessage,
 }: ConversationPanelProps) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+
+  // Safari iOS and Android browsers expose the on-screen keyboard through VisualViewport.
+  // Lift the floating composer by the obscured area while keeping message history scrollable.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateKeyboardInset = () => {
+      const inset = getVisualViewportKeyboardInset(window.innerHeight, viewport.height, viewport.offsetTop);
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    updateKeyboardInset();
+    viewport.addEventListener("resize", updateKeyboardInset);
+    viewport.addEventListener("scroll", updateKeyboardInset);
+    window.addEventListener("resize", updateKeyboardInset);
+    return () => {
+      viewport.removeEventListener("resize", updateKeyboardInset);
+      viewport.removeEventListener("scroll", updateKeyboardInset);
+      window.removeEventListener("resize", updateKeyboardInset);
+    };
+  }, []);
   const [search, setSearch] = useState("");
   const visibleMessages = useMemo(() => searchOpen && search.trim()
     ? messages.filter((m) => `${m.content ?? ""} ${m.media_filename ?? ""}`.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR")))
@@ -922,7 +951,7 @@ export function ConversationPanel({
   return (
     <section
       aria-label={`Conversa com ${conversationDisplayName(conversation)}`}
-      className="flex h-full min-h-0 min-w-0 flex-col bg-bg"
+      className="relative flex h-full min-h-0 min-w-0 flex-col bg-bg"
     >
       {/* Cabeçalho clicável estilo WhatsApp (64px) */}
       <header className="shrink-0 border-b border-line bg-surface-2 px-3 py-1.5 sm:px-4">
@@ -1007,7 +1036,7 @@ export function ConversationPanel({
           aria-label="Histórico de mensagens"
           onScroll={handleScroll}
           data-testid="conversation-scroll"
-          className="h-full overflow-y-auto overscroll-contain"
+          className="h-full overflow-y-auto overscroll-contain pb-36 sm:pb-32"
         >
           {loading ? (
             <MessagesSkeleton centered={centered} />
@@ -1071,17 +1100,25 @@ export function ConversationPanel({
         )}
       </div>
 
-      <ConversationComposerFocus conversationId={conversation.id} active={active}>
-        <MessageComposer
-          quickReplies={quickReplies}
-          onSendMessage={chatType === "direct" ? onSendMessage : undefined}
-          onSendMedia={chatType === "direct" ? onSendMedia : undefined}
-          centered={centered}
-          disabledReason={chatType === "direct"
-            ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
-            : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
-        />
-      </ConversationComposerFocus>
+      <div
+        data-testid="conversation-composer-dock"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
+        style={keyboardInset > 0 ? { transform: `translateY(-${keyboardInset}px)` } : undefined}
+      >
+        <div className="pointer-events-auto">
+          <ConversationComposerFocus conversationId={conversation.id} active={active}>
+            <MessageComposer
+              quickReplies={quickReplies}
+              onSendMessage={chatType === "direct" ? onSendMessage : undefined}
+              onSendMedia={chatType === "direct" ? onSendMedia : undefined}
+              centered={centered}
+              disabledReason={chatType === "direct"
+                ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
+                : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
+            />
+          </ConversationComposerFocus>
+        </div>
+      </div>
     </section>
   );
 }

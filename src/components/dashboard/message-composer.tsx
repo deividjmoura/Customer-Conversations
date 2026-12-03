@@ -17,12 +17,11 @@ import {
   StopIcon,
   TrashIcon,
 } from "@/components/ui/icons";
-import { Plus, LockKeyhole } from "lucide-react";
+import { Plus } from "lucide-react";
 import { DropdownMenu } from "@/components/ui/menu";
 import { QuickReplies } from "./QuickReplies";
 import { EmojiPicker } from "./EmojiPicker";
 import { Spinner } from "@/components/ui/feedback";
-import { Kbd } from "@/components/ui/kbd";
 
 interface MessageComposerProps {
   quickReplies: QuickReply[];
@@ -376,7 +375,7 @@ export function MessageComposer({
   };
 
   return (
-    <div className="shrink-0 border-t border-line bg-surface-2 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3">
+    <div className="shrink-0 bg-transparent px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3">
       <div className={cn("relative w-full", centered && "mx-auto max-w-[880px]")}>
         {popoverOpen && (
           <div
@@ -411,7 +410,7 @@ export function MessageComposer({
                         active ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2",
                       )}
                     >
-                      <Kbd className="shrink-0">/{reply.shortcut}</Kbd>
+                      <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-3">/{reply.shortcut}</span>
                       <span className="min-w-0 flex-1 truncate text-body">{reply.content}</span>
                     </button>
                   );
@@ -531,7 +530,7 @@ export function MessageComposer({
 
         <div
           className={cn(
-            "flex min-h-[52px] items-end gap-1 rounded-lg border border-transparent bg-surface px-2 py-1.5",
+            "flex min-h-[52px] items-end gap-1 rounded-2xl border border-line/70 bg-surface/95 px-2 py-1.5 shadow-e2 backdrop-blur-md",
             "transition-[border-color,box-shadow] duration-150 ease-emphasized",
             "focus-within:border-primary",
           )}
@@ -640,47 +639,13 @@ export function MessageComposer({
           )}
         </div>
 
-        <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[10px] leading-4 text-ink-3">
-          <LockKeyhole className="h-3 w-3 shrink-0" aria-hidden="true" />
-          Criptografia de ponta a ponta no WhatsApp · Histórico gerenciado pela organização.
-        </p>
         {sendError && (
           <p role="alert" className="mt-1.5 px-2 text-aux font-medium text-danger">
             {sendError}
           </p>
         )}
 
-        <p className="mt-2 hidden flex-wrap items-center gap-1.5 px-2 text-caption text-ink-3 md:flex">
-          {canSend ? (
-            <>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Enter</Kbd> envia
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Shift+Enter</Kbd> quebra a linha
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>/</Kbd> respostas rápidas
-              </span>
-            </>
-          ) : (
-            <>
-              <span>Rascunho local</span>
-              <span aria-hidden="true">·</span>
-              <span>{disabledReason}</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Shift+Enter</Kbd> quebra a linha
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>/</Kbd> respostas rápidas
-              </span>
-            </>
-          )}
-        </p>
+
       </div>
     </div>
   );

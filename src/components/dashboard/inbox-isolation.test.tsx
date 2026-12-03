@@ -38,6 +38,27 @@ vi.mock("./conversation-panel", () => ({ ConversationPanel: (props: ComponentPro
     <button onClick={props.onToggleInfo}>info {props.conversation.id}</button>
   </section>;
 } }));
+vi.mock("./SettingsPage", () => ({
+  SettingsPage: (props: import("./SettingsPage").SettingsPageProps) => props.open ? (
+    <section role="dialog" aria-label="Configurações de teste">
+      <nav aria-label="Seções de configurações" />
+      <label><input type="radio" name="phone-scope" checked={props.phoneScope.mode === "all"} onChange={() => props.onPhoneScopeChange({ mode: "all", connectionIds: [] })} />Todos os números</label>
+      {props.connections.map((connection) => (
+        <label key={connection.id}>
+          <input type="checkbox" data-connection-id={connection.id} checked={props.phoneScope.mode !== "all" && props.phoneScope.connectionIds.includes(connection.id)}
+            onChange={(event) => {
+              const next = event.target.checked
+                ? [...(props.phoneScope.mode === "all" ? [] : props.phoneScope.connectionIds), connection.id]
+                : props.phoneScope.connectionIds.filter((id) => id !== connection.id);
+              if (next.length) props.onPhoneScopeChange({ mode: next.length === 1 ? "single" : "multiple", connectionIds: next });
+            }} />
+          {connection.phone_number}
+        </label>
+      ))}
+      <span>{props.phoneScope.mode === "all" ? "Todos selecionados" : `${props.phoneScope.connectionIds.length} selecionado(s)`}</span>
+    </section>
+  ) : null,
+}));
 import { DashboardShell } from "./dashboard-shell";
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 const demo = getDemoDashboardData();
@@ -59,7 +80,12 @@ async function click(element: Element | null) {
   expect(element).not.toBeNull();
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
+async function openSettings() {
+  if (container.querySelector('[aria-label="Seções de configurações"]')) return;
+  await click(container.querySelector('button[aria-label="Configurações"]'));
+}
 async function changeConnection(value: string) {
+  await openSettings();
   const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
   if (!target.checked) await act(async () => { target.click(); });
   const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
@@ -79,11 +105,12 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 
 describe("inbox lifecycle isolation", () => {
-  it("renders 25 registered connections, only A's cards/counters and no redundant suffix", async () => {
+  it("renders 25 registered connections and only A's conversations without redundant suffix", async () => {
     await render();
+    await openSettings();
     expect(container.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
-    expect(container.textContent).toContain("2 não lidas");
-    expect(container.textContent).not.toContain("50 não lidas");
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Second A");
     expect(container.textContent).not.toContain("Private B");
     expect(container.querySelector("article")?.textContent).not.toContain("···");
     expect(mocks.handlers.get("conversations")).toBeDefined();
@@ -117,10 +144,11 @@ describe("inbox lifecycle isolation", () => {
     for (const width of [375, 1440]) {
       Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
       await render({ ...fixture(), selectedConnectionId: "empty-24" });
-      expect(container.querySelector('[aria-label="Filtrar por telefones WhatsApp"]')).not.toBeNull();
+      await openSettings();
+      expect(container.querySelector('input[name="phone-scope"]')).not.toBeNull();
       expect(container.querySelectorAll("article")).toHaveLength(0);
       expect(container.textContent).toContain("Nenhuma conversa");
-      expect(container.textContent).toContain("0 conversas");
+      expect(container.textContent).not.toContain("Shared group");
     }
   });
   it("keeps foreign realtime out of the board AND suppresses sound/desktop/refresh", async () => {
@@ -385,6 +413,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
   });
   it("selects multiple phones, all phones, then returns to a single phone through the UI", async () => {
     await render();
+    await openSettings();
     const phoneB = container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)!;
     expect(phoneB.checked).toBe(false);
     await act(async () => { phoneB.click(); });
@@ -392,7 +421,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
     expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
 
-    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os telefones") ?? null);
+    await act(async () => { container.querySelector<HTMLInputElement>('input[name="phone-scope"]')!.click(); });
     expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
 
@@ -406,9 +435,10 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(container.textContent).toContain("Shared group");
     expect(container.textContent).toContain("Private B");
     await render(fixture(), null, { mode: "all", connectionIds: [] });
+    await openSettings();
     expect(container.textContent).toContain("Shared group");
     expect(container.textContent).toContain("Private B");
-    expect(container.textContent).toContain("Todos os telefones");
+    expect(container.textContent).toContain("Todos selecionados");
   });
 
 });
