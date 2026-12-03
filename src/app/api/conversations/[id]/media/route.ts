@@ -7,7 +7,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const HARD_MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const configuredMediaBytes = Number(process.env.WHATSAPP_MEDIA_MAX_BYTES);
+const MAX_MEDIA_BYTES = Number.isSafeInteger(configuredMediaBytes) && configuredMediaBytes > 0 && configuredMediaBytes <= HARD_MAX_MEDIA_BYTES
+  ? configuredMediaBytes
+  : HARD_MAX_MEDIA_BYTES;
 const MAX_REQUEST_BYTES = 36 * 1024 * 1024;
 
 export async function POST(
