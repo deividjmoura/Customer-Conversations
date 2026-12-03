@@ -27,7 +27,7 @@ export interface ForwardMessageDialogProps {
   sourceConversationId: string | null;
   conversations: ConversationSummary[];
   onClose: () => void;
-  onConfirm: (targetConversationId: string, requestId: string) => Promise<void>;
+  onConfirm: (targetConversationIds: string[], requestIds: Record<string, string>) => Promise<{ succeededIds: string[]; failed: Array<{ targetId: string; error: string }> }>;
 }
 
 function getMessagePreviewLabel(message: Message): string {
@@ -117,16 +117,22 @@ export function ForwardMessageDialog({
   onConfirm,
 }: ForwardMessageDialogProps) {
   const [query, setQuery] = useState("");
-  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
-  const [requestId, setRequestId] = useState<string>(() => crypto.randomUUID());
+  const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
+  const [requestIds, setRequestIds] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState<Array<{ targetId: string; error: string }>>([]);
+  const [succeededIds, setSucceededIds] = useState<string[]>([]);
+  const [completed, setCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    setSelectedTargetId(null);
-    setRequestId(crypto.randomUUID());
+    setSelectedTargetIds([]);
+    setRequestIds({});
+    setFailed([]);
+    setSucceededIds([]);
+    setCompleted(false);
     setSubmitting(false);
     setError(null);
   }, [open, message?.id]);
@@ -153,33 +159,35 @@ export function ForwardMessageDialog({
       });
   }, [conversations, query, sourceConversationId]);
 
-  const selectedConversation = useMemo(
-    () => conversations.find((item) => item.id === selectedTargetId) ?? null,
-    [conversations, selectedTargetId],
-  );
+  const selectedCount = selectedTargetIds.length;
 
   const handleSelectTarget = (targetId: string) => {
-    if (submitting) return;
-    if (targetId !== selectedTargetId) {
-      setSelectedTargetId(targetId);
-      setRequestId(crypto.randomUUID());
-      setError(null);
+    if (submitting || targetId === sourceConversationId) return;
+    const alreadySelected = selectedTargetIds.includes(targetId);
+    setSelectedTargetIds((current) => alreadySelected
+      ? current.filter((id) => id !== targetId)
+      : [...current, targetId]);
+    if (!alreadySelected) {
+      setRequestIds((current) => ({ ...current, [targetId]: crypto.randomUUID() }));
     }
+    setFailed((current) => current.filter((item) => item.targetId !== targetId));
+    setError(null);
   };
 
-  const handleConfirm = async () => {
-    if (!selectedTargetId || !message || submitting) return;
+  const handleConfirm = async (retryOnly = false) => {
+    if (!message || submitting) return;
+    const targetIds = retryOnly ? failed.map((item) => item.targetId) : selectedTargetIds;
+    if (targetIds.length === 0) return;
     setSubmitting(true);
     setError(null);
     try {
-      await onConfirm(selectedTargetId, requestId);
-      onClose();
+      const result = await onConfirm(targetIds, requestIds);
+      setSucceededIds((current) => [...new Set([...current, ...result.succeededIds])]);
+      setFailed(result.failed);
+      if (result.failed.length === 0) setCompleted(true);
+      else setError(result.succeededIds.length + " contato(s) receberam a mensagem; " + result.failed.length + " falharam. Você pode tentar novamente somente os que falharam.");
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível confirmar o encaminhamento.",
-      );
+      setError(err instanceof Error ? err.message : "Não foi possível confirmar o encaminhamento.");
     } finally {
       setSubmitting(false);
     }
@@ -192,7 +200,7 @@ export function ForwardMessageDialog({
         if (!submitting) onClose();
       }}
       title="Encaminhar mensagem"
-      description="Selecione a conversa individual com WhatsApp conectado que receberá a mensagem."
+      description="Selecione um ou mais contatos individuais com WhatsApp conectado."
       icon={<ForwardIcon className="h-5 w-5" />}
       size="md"
       disableOverlayClose={submitting}
@@ -203,16 +211,18 @@ export function ForwardMessageDialog({
           </Button>
           <Button
             variant="primary"
-            onClick={() => void handleConfirm()}
+            onClick={() => completed ? onClose() : void handleConfirm(failed.length > 0)}
             loading={submitting}
-            disabled={!selectedConversation || submitting}
+            disabled={(!selectedCount && !failed.length) || submitting}
           >
             {!submitting && <ForwardIcon className="h-4 w-4" />}
             {submitting
               ? "Encaminhando…"
-              : selectedConversation
-                ? `Encaminhar para ${selectedConversation.customer_name}`
-                : "Encaminhar"}
+              : completed
+                ? "Concluir"
+                : failed.length > 0
+                  ? `Tentar novamente (${failed.length})`
+                  : `Encaminhar para ${selectedCount} contato(s)`}
           </Button>
         </div>
       }
@@ -249,6 +259,7 @@ export function ForwardMessageDialog({
           <div
             role="listbox"
             aria-label="Conversas disponíveis para encaminhamento"
+            aria-multiselectable="true"
             className="max-h-[300px] space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-1.5"
           >
             {filteredConversations.length === 0 ? (
@@ -258,7 +269,7 @@ export function ForwardMessageDialog({
             ) : (
               filteredConversations.map((conv) => {
                 const eligibility = getTargetEligibility(conv);
-                const selected = conv.id === selectedTargetId;
+                const selected = selectedTargetIds.includes(conv.id);
                 const isSource = conv.id === sourceConversationId;
                 return (
                   <button
@@ -266,13 +277,13 @@ export function ForwardMessageDialog({
                     type="button"
                     role="option"
                     aria-selected={selected}
-                    disabled={!eligibility.eligible || submitting}
+                    disabled={!eligibility.eligible || isSource || submitting}
                     onClick={() => handleSelectTarget(conv.id)}
                     className={cn(
                       "flex w-full items-center gap-3 rounded-control px-3 py-2.5 text-left transition-colors",
                       selected
                         ? "bg-primary-tint text-ink ring-1 ring-primary-border"
-                        : eligibility.eligible
+                        : eligibility.eligible && !isSource
                           ? "hover:bg-surface-2 text-ink"
                           : "cursor-not-allowed opacity-55 text-ink-2",
                     )}
@@ -287,9 +298,6 @@ export function ForwardMessageDialog({
                         <span className="truncate text-body font-semibold">
                           {conv.customer_name}
                         </span>
-                        {isSource && (
-                          <StatusPill tone="neutral" label="Conversa atual" />
-                        )}
                       </div>
                       <p className="truncate text-caption tabular-nums text-ink-3">
                         {conv.customer_phone ? prettyPhone(conv.customer_phone) : "Sem telefone"}
@@ -297,7 +305,9 @@ export function ForwardMessageDialog({
                         {conv.seller_name} ({prettyPhone(conv.connection_phone)})
                       </p>
                     </div>
-                    {eligibility.eligible ? (
+                    {isSource ? (
+                      <StatusPill tone="neutral" label="Esta é a conversa atual" />
+                    ) : eligibility.eligible ? (
                       <span
                         className={cn(
                           "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
@@ -317,6 +327,26 @@ export function ForwardMessageDialog({
               })
             )}
           </div>
+          {failed.length > 0 && (
+            <div className="space-y-1 rounded-lg border border-danger-border bg-danger-tint px-3 py-2 text-caption">
+              <p className="font-semibold text-danger">Falha por destinatário</p>
+              {failed.map((item) => (
+                <p key={item.targetId} className="text-danger">
+                  {(conversations.find((conv) => conv.id === item.targetId)?.customer_name ?? "Contato") + ": " + item.error}
+                </p>
+              ))}
+            </div>
+          )}
+          {succeededIds.length > 0 && (
+            <div className="space-y-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-caption">
+              <p className="font-semibold text-success">Enviado com sucesso</p>
+              {succeededIds.map((id) => (
+                <p key={id} className="text-success">
+                  {conversations.find((conv) => conv.id === id)?.customer_name ?? "Contato"}
+                </p>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </Dialog>

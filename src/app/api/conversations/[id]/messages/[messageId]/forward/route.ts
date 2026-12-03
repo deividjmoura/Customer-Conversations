@@ -122,47 +122,20 @@ function resolveForwardedMediaMeta(
 }
 
 function mapForwardAuthorizationError(message: string, code?: string): { status: number; error: string } {
-  if (
-    code === "PGRST202" ||
-    message.includes("Could not find the function") ||
-    message.includes("authorize_message_forward")
-  ) {
-    return {
-      status: 503,
-      error: "O encaminhamento aguarda a aplicação da migration 0033 no Supabase.",
-    };
-  }
-  if (message.includes("source_message_not_found")) {
-    return { status: 404, error: "Mensagem de origem não encontrada ou sem permissão." };
-  }
-  if (message.includes("target_conversation_not_found")) {
-    return { status: 404, error: "Conversa de destino não encontrada ou sem permissão." };
-  }
-  if (message.includes("target_chat_not_supported")) {
-    return { status: 422, error: "O encaminhamento está disponível apenas para conversas individuais." };
-  }
-  if (message.includes("target_connection_not_connected")) {
-    return {
-      status: 409,
-      error: "A conexão WhatsApp da conversa de destino não está conectada. Reconecte antes de encaminhar.",
-    };
-  }
-  if (message.includes("target_customer_phone_invalid")) {
-    return { status: 422, error: "O telefone da conversa de destino não está em um formato válido para envio." };
-  }
-  if (message.includes("unsupported_forward_message_type")) {
-    return { status: 422, error: "Este tipo de mensagem não pode ser encaminhado." };
-  }
-  if (message.includes("source_text_empty")) {
-    return { status: 422, error: "A mensagem selecionada não possui texto válido para encaminhar." };
-  }
-  if (message.includes("source_media_not_ready")) {
-    return { status: 409, error: "A mídia desta mensagem ainda não está disponível para encaminhamento." };
-  }
-  if (message.includes("source_media_path_invalid")) {
-    return { status: 422, error: "O arquivo desta mensagem não pôde ser validado com segurança." };
-  }
-  return { status: 403, error: "Não foi possível autorizar o encaminhamento." };
+  const detail = `${code ?? ""} ${message}`.toLowerCase();
+  if (code === "PGRST202" || detail.includes("could not find the function") || detail.includes("authorize_message_forward")) return { status: 503, error: "O encaminhamento ainda não está disponível. Atualize a configuração do sistema." };
+  if (detail.includes("same_conversation_forward")) return { status: 422, error: "Escolha outra conversa: esta é a conversa atual." };
+  if (detail.includes("source_message_not_found")) return { status: 404, error: "Mensagem de origem não encontrada ou sem permissão." };
+  if (detail.includes("target_conversation_not_found") || detail.includes("conversation_not_found")) return { status: 404, error: "Conversa não encontrada ou sem permissão." };
+  if (detail.includes("target_chat_unsupported") || detail.includes("target_chat_not_supported") || detail.includes("unsupported_forward_type") || detail.includes("unsupported_forward_message_type")) return { status: 422, error: "O encaminhamento está disponível apenas para conversas individuais compatíveis." };
+  if (detail.includes("target_connection_inactive") || detail.includes("target_connection_not_connected")) return { status: 409, error: "A conexão WhatsApp do destinatário está desconectada. Reconecte-a antes de encaminhar." };
+  if (detail.includes("customer_not_found") || detail.includes("target_customer_phone_invalid")) return { status: 422, error: "O destinatário não possui um telefone válido para envio." };
+  if (detail.includes("empty_forward_message") || detail.includes("source_text_empty")) return { status: 422, error: "A mensagem selecionada está vazia e não pode ser encaminhada." };
+  if (detail.includes("source_media_unavailable") || detail.includes("source_media_not_ready")) return { status: 409, error: "A mídia desta mensagem ainda não está disponível para encaminhamento." };
+  if (detail.includes("source_media_path_invalid")) return { status: 422, error: "O arquivo desta mensagem não pôde ser validado com segurança." };
+  if (detail.includes("invalid_forward_request")) return { status: 400, error: "Os dados do encaminhamento são inválidos." };
+  if (detail.includes("forbidden") || detail.includes("not_authorized") || code === "42501") return { status: 403, error: "Você não tem permissão para encaminhar esta mensagem." };
+  return { status: 403, error: "Não foi possível autorizar o encaminhamento. Verifique se o destinatário está disponível." };
 }
 
 export async function POST(
@@ -197,6 +170,10 @@ export async function POST(
   }
   if (!REQUEST_ID_PATTERN.test(requestId)) {
     return NextResponse.json({ error: "Identificador de envio inválido." }, { status: 400 });
+  }
+
+  if (targetConversationId === id) {
+    return NextResponse.json({ error: "Escolha outra conversa: esta é a conversa atual." }, { status: 422 });
   }
 
   const supabase = await createClient();
