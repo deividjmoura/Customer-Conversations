@@ -363,6 +363,24 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
       expect(mocks.router.refresh).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
+  it("selects multiple phones, all phones, then returns to a single phone through the UI", async () => {
+    await render();
+    const phoneB = container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)!;
+    expect(phoneB.checked).toBe(false);
+    await act(async () => { phoneB.click(); });
+    expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)?.checked).toBe(true);
+    expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
+
+    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os telefones") ?? null);
+    expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
+    expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
+
+    const phoneA = container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)!;
+    await act(async () => { phoneA.click(); });
+    expect(phoneA.checked).toBe(true);
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=single&connectionIds=${A}`);
+  });
   it("shows conversations from two selected phones and all authorized phones", async () => {
     await render(fixture(), null, { mode: "multiple", connectionIds: [A, B] });
     expect(container.textContent).toContain("Shared group");
