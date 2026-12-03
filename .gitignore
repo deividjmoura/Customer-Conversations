@@ -41,3 +41,7 @@ next-env.d.ts
 
 # Local disposable tooling/data
 /.cache/
+
+# Browser test artifacts
+/test-results/
+/playwright-report/

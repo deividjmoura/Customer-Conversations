@@ -3,13 +3,15 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-import { getDemoDashboardData } from "@/lib/data/demo-data";
-import type { DashboardData } from "@/lib/types";
+import { getDemoDashboardData, getDemoMessages } from "@/lib/data/demo-data";
+import { inboxPresentationKey } from "@/lib/inbox-presentation";
+import type { DashboardData, Message } from "@/lib/types";
 import type { ConversationPanel } from "./conversation-panel";
 const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), refresh: vi.fn(), replace: vi.fn() },
   fetch: vi.fn(), desktop: vi.fn(), read: vi.fn(), unsub: vi.fn(),
   handlers: new Map<string, { options: Record<string, string>; callback: (payload: unknown) => void }>(),
+  streams: new Map<string, (message: Message) => void>(),
   panels: new Map<string, ComponentProps<typeof ConversationPanel>>(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
@@ -19,7 +21,9 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
     return channel;
   }, removeChannel: vi.fn(),
 }) }));
-vi.mock("@/lib/whatsapp/realtime", () => ({ subscribeConversationRealtime: () => mocks.unsub }));
+vi.mock("@/lib/whatsapp/realtime", () => ({ subscribeConversationRealtime: (_client: unknown, id: string, onInsert: (message: Message) => void) => {
+  mocks.streams.set(id, onInsert); return mocks.unsub;
+} }));
 vi.mock("@/lib/whatsapp/mark-conversation-read", () => ({ markConversationRead: mocks.read }));
 vi.mock("@/lib/notifications", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/notifications")>(),
@@ -60,7 +64,7 @@ async function changeConnection(value: string) {
   await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear();
+  vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -133,12 +137,14 @@ describe("inbox lifecycle isolation", () => {
   });
   it("archives via scoped persistent API, removes the card and restores in the archived inbox", async () => {
     await render();
-    await click(container.querySelector('[aria-label="Arquivar conversa"]'));
+    await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
+    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Arquivar conversa") ?? null);
     expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/archive", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }), body: JSON.stringify({ archived: true }) }));
     expect(Array.from(container.querySelectorAll("article")).some((a) => a.textContent?.includes("Shared group"))).toBe(false);
     const archivedData = { ...fixture(), archived: true, conversations: [{ ...fixture().conversations[0], archived_at: "2026-12-03T12:00:00Z" }] };
     await render(archivedData);
-    await click(container.querySelector('[aria-label="Restaurar conversa"]'));
+    await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
+    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Restaurar conversa") ?? null);
     expect(mocks.fetch).toHaveBeenLastCalledWith("/api/conversations/a/archive", expect.objectContaining({ body: JSON.stringify({ archived: false }) }));
   });
   it("sends and marks read with the selected connection ID", async () => {
@@ -147,4 +153,37 @@ describe("inbox lifecycle isolation", () => {
     await act(async () => { await mocks.panels.get("a")!.onSendMessage!("hello"); });
     expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/messages", expect.objectContaining({ method: "POST", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }) }));
   });
+  it("persists pin/mute per user + connection and suppresses muted foreign notifications", async () => {
+    await render();
+    await click(container.querySelector('[aria-label="Mais opções de Second A"]'));
+    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.startsWith("Fixar")) ?? null);
+    expect(container.querySelector("article")?.textContent).toContain("Second A");
+    expect(JSON.parse(localStorage.getItem(inboxPresentationKey("cc-inbox-alice", A))!)).toEqual({ pinned: ["a2"], muted: [] });
+    const foreignKey = inboxPresentationKey("cc-inbox-alice", B);
+    localStorage.setItem(foreignKey, JSON.stringify({ pinned: [], muted: ["b"] }));
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify(fixture().conversations[2])));
+    await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: { id: "muted-b-message", conversation_id: "b", direction: "inbound", source: "live", content: "muted" } }); });
+    expect(mocks.desktop).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(foreignKey)!)).toEqual({ pinned: [], muted: ["b"] });
+  });
+  it("marks unread via scoped API, then closes the active chat to avoid immediate auto-read", async () => {
+    await render(fixture(), "a");
+    await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
+    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Marcar como não lida") ?? null);
+    expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/status", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }), body: JSON.stringify({ markUnread: true }) }));
+    expect(container.querySelector('[data-chat="a"]')).toBeNull();
+    expect(container.querySelector('article')?.textContent).toContain("Shared group");
+  });
+
+  it("does not auto-read an open background/hidden split pane on inbound realtime", async () => {
+    await render(fixture(), "a");
+    await click(Array.from(container.querySelectorAll("article")).find((a) => a.textContent?.includes("Second A"))?.querySelector("button:nth-child(2)") ?? null);
+    mocks.read.mockClear();
+    const sample = getDemoMessages(demo.conversations[0].id)[0];
+    await act(async () => { mocks.streams.get("a")!({ ...sample, id: "hidden-inbound", conversation_id: "a", direction: "inbound", source: "live" }); });
+    expect(mocks.read).not.toHaveBeenCalled();
+    await act(async () => { mocks.streams.get("a2")!({ ...sample, id: "active-inbound", conversation_id: "a2", direction: "inbound", source: "live" }); });
+    expect(mocks.read).toHaveBeenCalledWith("a2", mocks.fetch, A);
+  });
+
 });

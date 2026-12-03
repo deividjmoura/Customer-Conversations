@@ -14,7 +14,8 @@
     "lint": "eslint src whatsapp-service/src whatsapp-service/scripts next.config.mjs",
     "check:changelog": "node scripts/check-changelog.mjs",
     "audit": "npm audit --audit-level=low && npm audit --prefix whatsapp-service --audit-level=low",
-    "test:db": "node scripts/test-db.mjs"
+    "test:db": "node scripts/test-db.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
@@ -30,6 +31,7 @@
     "tailwind-merge": "2.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/node": "22.20.7",
     "@types/react": "19.0.7",
     "@types/react-dom": "19.0.3",
