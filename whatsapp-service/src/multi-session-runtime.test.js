@@ -2220,7 +2220,9 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentText.messageId, "outbound-1");
   assert.equal(socket.sentMessages[0].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 1);
+  // The forwarded marker is attached only after the async DB insert; sending
+  // now confirms the local receipt and must not wait for that RPC.
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 1), true);
   assert.deepEqual(supabase.forwardedMarks[0], {
     connectionId: LEGACY_ID,
     chatJid: "5547993334444@s.whatsapp.net",
@@ -2251,7 +2253,7 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentVideo.messageId, "outbound-2");
   assert.equal(socket.sentMessages[1].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 3); // 1 envio + 1 garantia em retry + 1 vídeo
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 3), true); // 1 envio + 1 garantia em retry + 1 vídeo
   assert.equal(supabase.forwardedMarks[2].externalMessageId, "outbound-2");
 
   await runtime.shutdown();
