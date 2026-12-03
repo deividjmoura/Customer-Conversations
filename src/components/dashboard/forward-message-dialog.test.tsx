@@ -172,7 +172,8 @@ describe("ForwardMessageDialog & helpers", () => {
       confirmBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(dialog.textContent).toContain("Falha momentânea");
-    expect(dialog.textContent).toContain("1 destinatário(s) já receberam");
+    expect(dialog.textContent).toContain("Enviado com sucesso");
+    expect(dialog.textContent).toContain("Marina Silva");
     expect(onClose).not.toHaveBeenCalled();
 
     const firstRequestIds = onConfirm.mock.calls[0][1] as Record<string, string>;
@@ -190,6 +191,12 @@ describe("ForwardMessageDialog & helpers", () => {
     expect(onConfirm.mock.calls[1][0]).toEqual(["conv-target-second"]);
     expect((onConfirm.mock.calls[1][1] as Record<string, string>)["conv-target-second"])
       .toBe(firstRequestIds["conv-target-second"]);
+    expect(onClose).not.toHaveBeenCalled();
+    const finishBtn = Array.from(dialog.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Concluir"),
+    )!;
+    expect(finishBtn).toBeTruthy();
+    await act(async () => finishBtn.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
