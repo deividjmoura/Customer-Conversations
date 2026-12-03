@@ -61,13 +61,9 @@ async function click(element: Element | null) {
 }
 async function changeConnection(value: string) {
   const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
-  if (!target.checked) {
-    await act(async () => { target.checked = true; target.dispatchEvent(new Event("change", { bubbles: true })); });
-  }
+  if (!target.checked) await act(async () => { target.click(); });
   const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
-  if (current && current.dataset.connectionId !== value) {
-    await act(async () => { current.checked = false; current.dispatchEvent(new Event("change", { bubbles: true })); });
-  }
+  if (current && current.dataset.connectionId !== value) await act(async () => { current.click(); });
 }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear(); sessionStorage.clear();
