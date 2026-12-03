@@ -401,6 +401,18 @@ async function main() {
       [F.connA],
     );
     check("ingestão direta não duplica conversa existente", directCount.rows[0].n === 1);
+    const directRow = await su.query(
+      "select customer_id, chat_name from public.conversations where id = $1",
+      [F.convA],
+    );
+    check("chat direto usa o nome do cadastro, sem congelar chat_name", directRow.rows[0].chat_name === null);
+    await su.query("update public.customers set name = 'Nome atualizado' where id = $1", [directRow.rows[0].customer_id]);
+    const directSummary = await su.query(
+      "select customer_name from public.conversation_summaries where id = $1",
+      [F.convA],
+    );
+    check("nome atualizado do contato continua refletindo no título da conversa", directSummary.rows[0].customer_name === "Nome atualizado");
+
 
     const conversation = await su.query(
       "select organization_id, customer_id, chat_type, chat_jid, chat_name from public.conversations where id = $1",

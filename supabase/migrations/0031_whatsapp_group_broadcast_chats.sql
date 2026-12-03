@@ -12,8 +12,7 @@ alter table public.messages add column if not exists sender_jid text;
 
 update public.conversations c
 set chat_jid = ltrim(cust.phone_number, '+') || '@s.whatsapp.net',
-    chat_type = 'direct',
-    chat_name = coalesce(c.chat_name, cust.name)
+    chat_type = 'direct'
 from public.customers cust
 where cust.id = c.customer_id
   and c.chat_jid is null;
@@ -30,10 +29,8 @@ set search_path = ''
 as $$
 begin
   if new.chat_jid is null and new.customer_id is not null then
-    select
-      ltrim(customer.phone_number, '+') || '@s.whatsapp.net',
-      coalesce(new.chat_name, customer.name)
-    into new.chat_jid, new.chat_name
+    select ltrim(customer.phone_number, '+') || '@s.whatsapp.net'
+    into new.chat_jid
     from public.customers customer
     where customer.id = new.customer_id
       and customer.organization_id = new.organization_id;
@@ -203,11 +200,11 @@ begin
     chat_jid, chat_type, chat_name
   )
   values (v_org_id, v_customer_id, v_seller_id, p_connection_id, v_chat_jid,
-    p_chat_type, coalesce(v_chat_name, p_customer_name))
+    p_chat_type, case when p_chat_type = 'direct' then null else coalesce(v_chat_name, p_customer_name) end)
   on conflict (organization_id, whatsapp_connection_id, chat_jid)
   do update set
     customer_id = coalesce(excluded.customer_id, public.conversations.customer_id),
-    chat_name = coalesce(excluded.chat_name, public.conversations.chat_name),
+    chat_name = case when p_chat_type = 'direct' then null else coalesce(excluded.chat_name, public.conversations.chat_name) end,
     updated_at = now()
   returning id into v_conversation_id;
 
