@@ -352,6 +352,57 @@ describe("0036 — ingest_baileys_message_v3 (identidade JID + @lid + E.164)", (
   });
 });
 
+describe("0036 — preserva o diagnóstico invalid_message/22023 do hotfix 0034 (regressão)", () => {
+  // A 0034 (hotfix de produção, merged na main) trocou o raise opaco por um
+  // diagnóstico detalhado: v_reason + detail = {"reason": ...}. A 0036 recria a
+  // MESMA assinatura ingest_baileys_message_v3, então, se não reabsorvesse esse
+  // bloco, a ordem numérica a sobrescreveria e a produção voltaria ao erro
+  // opaco invalid_message/22023 — exatamente o incidente que a 0034 corrigiu.
+  // Este teste é a regressão estática dessa reversão acidental. A validação
+  // comportamental (SQLSTATE + detail.reason por campo) roda no banco
+  // descartável via supabase/rls-audit (ingestion-contract-audit da main).
+  it("declara v_reason e monta o motivo sanitizado em vez do raise opaco", () => {
+    expect(sql0036).toContain("v_reason text;");
+    expect(sql0036).toContain("v_reason := case");
+    expect(sql0036).toContain(
+      "raise exception 'invalid_message' using errcode = '22023', detail = json_build_object('reason', v_reason)::text;",
+    );
+  });
+
+  it("cobre os mesmos campos de validação do hotfix 0034", () => {
+    for (const reason of [
+      "invalid_connection_id",
+      "invalid_external_message_id",
+      "invalid_direction",
+      "invalid_message_type",
+      "invalid_sent_at",
+      "invalid_source",
+      "invalid_chat_type",
+      "invalid_customer_phone",
+      "invalid_chat_jid",
+    ]) {
+      expect(sql0036, `motivo ${reason} presente na 0036`).toContain(`then '${reason}'`);
+    }
+    // O hotfix 0034 também endureceu sent_at (rejeita timestamp não-finito).
+    expect(sql0036).toContain("not isfinite(p_sent_at)");
+  });
+
+  it("não regride ao raise opaco sem detalhe", () => {
+    // A forma exata do raise opaco (sem detail) não pode reaparecer na 0036.
+    expect(sql0036).not.toContain(
+      "raise exception 'invalid_message' using errcode = '22023';",
+    );
+  });
+
+  it("mantém a identidade de cliente da 0036 além do diagnóstico", () => {
+    // A reconciliação é aditiva: o diagnóstico da 0034 não pode ter displacado
+    // a resolução de identidade (nome manual-first, @lid, E.164).
+    expect(sql0036).toContain("v_customer_name text := nullif(left(trim(coalesce(p_customer_name, '')), 120), '');");
+    expect(sql0036).toContain("sync_baileys_customer_profile");
+    expect(sql0036).toContain("@lid");
+  });
+});
+
 describe("0036 — conversation_summaries e Realtime de enriquecimento", () => {
   it("precedência do nome: manual → contato → pushName → telefone formatado", () => {
     expect(sql0036).toContain("create or replace view public.conversation_summaries");
