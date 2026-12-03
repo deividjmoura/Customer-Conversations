@@ -313,6 +313,7 @@ describe("ConversationPanel — reancoragem por ResizeObserver (C1/C3)", () => {
 
     await act(async () => {
       await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
