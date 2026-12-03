@@ -141,6 +141,9 @@ declare
   v_message_id uuid;
   v_chat_jid text;
   v_chat_name text;
+  -- Reconciliação com a main (0034, hotfix de produção): v_reason carrega o
+  -- motivo sanitizado do invalid_message (22023), preservando o diagnóstico.
+  v_reason text;
   v_customer_name text := nullif(left(trim(coalesce(p_customer_name, '')), 120), '');
 begin
   if coalesce(current_setting('role', true), '') <> 'service_role' then
@@ -153,20 +156,26 @@ begin
   end if;
   v_chat_name := nullif(left(trim(coalesce(p_chat_name, '')), 120), '');
 
-  if p_connection_id is null
-     or p_external_message_id is null
-     or length(p_external_message_id) not between 1 and 200
-     or p_direction not in ('inbound', 'outbound')
-     or p_message_type not in ('text', 'image', 'audio', 'video', 'document')
-     or p_sent_at is null
-     or p_source not in ('live', 'history')
-     or p_chat_type is null or p_chat_type not in ('direct', 'group', 'broadcast')
-     or v_chat_jid is null
-     or v_chat_jid = 'status@broadcast'
-     or (p_chat_type = 'direct' and (p_customer_phone is null or p_customer_phone !~ '^[+][1-9][0-9]{7,14}$' or v_chat_jid !~ '^[1-9][0-9]{7,14}(@s[.]whatsapp[.]net)$'))
-     or (p_chat_type = 'group' and v_chat_jid !~ '^[0-9-]+@g[.]us$')
-     or (p_chat_type = 'broadcast' and v_chat_jid !~ '^[0-9-]+@broadcast$') then
-    raise exception 'invalid_message' using errcode = '22023';
+  -- Reconciliação com a main (0034, hotfix de produção): diagnóstico detalhado
+  -- e sanitizado. NÃO regridir para o raise opaco — a reason via detail é o que
+  -- permitiu diagnosticar o incidente invalid_message/22023. A resolução de
+  -- identidade de cliente (#88) mais abaixo é preservada integralmente.
+  v_reason := case
+    when p_connection_id is null then 'invalid_connection_id'
+    when p_external_message_id is null or length(trim(p_external_message_id)) not between 1 and 200 then 'invalid_external_message_id'
+    when p_direction is null or p_direction not in ('inbound', 'outbound') then 'invalid_direction'
+    when p_message_type is null or p_message_type not in ('text', 'image', 'audio', 'video', 'document') then 'invalid_message_type'
+    when p_sent_at is null or not isfinite(p_sent_at) then 'invalid_sent_at'
+    when p_source is null or p_source not in ('live', 'history') then 'invalid_source'
+    when p_chat_type is null or p_chat_type not in ('direct', 'group', 'broadcast') then 'invalid_chat_type'
+    when p_chat_type = 'direct' and (p_customer_phone is null or p_customer_phone !~ '^[+][1-9][0-9]{7,14}$') then 'invalid_customer_phone'
+    when v_chat_jid is null or v_chat_jid = 'status@broadcast'
+      or (p_chat_type = 'direct' and v_chat_jid !~ '^[1-9][0-9]{7,14}@s[.]whatsapp[.]net$')
+      or (p_chat_type = 'group' and v_chat_jid !~ '^[0-9-]+@g[.]us$')
+      or (p_chat_type = 'broadcast' and v_chat_jid !~ '^[0-9-]+@broadcast$') then 'invalid_chat_jid'
+    else null end;
+  if v_reason is not null then
+    raise exception 'invalid_message' using errcode = '22023', detail = json_build_object('reason', v_reason)::text;
   end if;
 
   select wc.organization_id, wc.seller_id
