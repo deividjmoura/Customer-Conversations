@@ -44,7 +44,6 @@ import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
 import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
 import { AppSidebar } from "./app-sidebar";
-import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
 import { ChatHistory } from "./ChatHistory";
@@ -1303,26 +1302,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
       <div className="flex min-w-0 flex-1 flex-col">
         {switching ? <p role="status" className="p-6 text-body text-ink-2">Carregando caixa de entrada…</p> : <>
-        <ConversationDock
-          boardActive={boardOpen && selectedId === null}
-          openConversations={openConversations}
-          activeId={selectedId}
-          secondarySplitId={secondarySplitId}
-          splitMode={splitMode}
-          canSplit={openChatIds.length >= 2}
-          onSelectBoard={() => {
-            setBoardOpen(true);
-            setSelectedId(null);
-            setInfoOpen(false);
-          }}
-          onSelectConversation={(id) => {
-            if (minimizedChatIds.includes(id)) restoreChat(id);
-            else handleSelect(id);
-          }}
-          onCloseConversation={closeChat}
-          onToggleSplit={handleToggleSplit}
-        />
-
         <main className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
           {selectedId === null && boardOpen ? (
             <div
