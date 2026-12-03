@@ -2464,3 +2464,75 @@ test("envio tipado para grupo e lista de transmissão dispara ao JID canônico",
   await runtime.shutdown();
   await removeRecoveryFiles(authDir);
 });
+
+
+test("marca MIME inbound não permitido como skipped sem baixar nem bloquear o journal", async () => {
+  let downloadCalls = 0;
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      downloadCalls += 1;
+      return Readable.from([Buffer.from("<html>not allowed</html>")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HTML-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      documentMessage: {
+        mimetype: "text/html",
+        fileName: "pagina.html",
+        fileLength: 24,
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(downloadCalls, 0, "MIME não permitido deve ser filtrado antes do download");
+    assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
+    assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+    assert.equal(runtime.journal.pending, 0, "registro de formato não suportado não deve virar retry infinito");
+    assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("marca rejeição permanente do Storage como skipped e mantém o journal saudável", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => Readable.from([Buffer.from("image-bytes")]),
+  });
+  const session = runtime.getSession(SECOND_ID);
+  supabase.uploadMedia = async () => {
+    throw Object.assign(new Error("media_upload_failed"), {
+      code: "media_upload_failed",
+      status: 413,
+    });
+  };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-413-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 12,
+        fileName: "foto.jpg",
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+    assert.equal(runtime.journal.pending, 0);
+    assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+    assert.equal(runtime.journal.healthy, true);
+  } finally {
+    await runtime.shutdown();
+  }
+});
