@@ -84,10 +84,10 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     mediaStatuses,
     mediaRequests,
     setFailNextMediaUpload() { failNextMediaUpload = true; },
-    async claimOutboundMediaRequest(connectionId, requestId) {
+    async claimOutboundMediaRequest(connectionId, requestId, mediaHash) {
       const key = `${connectionId}:${requestId}`;
-      if (mediaRequests.has(key)) return { ...mediaRequests.get(key), claimed: false };
-      const claim = { claimed: true, status: "pending", messageId: null, mediaStored: false };
+      if (mediaRequests.has(key)) return { ...mediaRequests.get(key), claimed: false, payloadMismatch: Boolean(mediaRequests.get(key).mediaHash && mediaRequests.get(key).mediaHash !== mediaHash) };
+      const claim = { claimed: true, status: "pending", messageId: null, mediaStored: false, mediaHash };
       mediaRequests.set(key, claim);
       return claim;
     },
@@ -944,7 +944,7 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
 
   const pendingRequestId = "d3f4c5e6-f708-4901-a345-6789abcdef01";
   supabase.mediaRequests.set(`${SECOND_ID}:${pendingRequestId}`, {
-    claimed: true, status: "pending", messageId: null, mediaStored: false,
+    claimed: true, status: "pending", messageId: null, mediaStored: false, mediaHash: "pending-test-hash",
   });
   await assert.rejects(
     () => runtime.sendMedia(SECOND_ID, "5547996162733", {
