@@ -1717,6 +1717,31 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
     ["120363012345678901@g.us", "1234567890@broadcast"],
   );
   assert.equal(await waitFor(() => runtime.metrics.mediaDownloaded === 2), true);
+
+  await socket.emit("messaging-history.set", {
+    messages: [{
+      key: {
+        id: "group-history-message-1",
+        remoteJid: "120363012345678901@g.us",
+        participant: "5547991112222@s.whatsapp.net",
+        fromMe: false,
+      },
+      pushName: "Ana",
+      messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { conversation: "Mensagem recuperada do histórico" },
+    }],
+    contacts: [],
+    syncType: "RECENT",
+    isLatest: true,
+  });
+  assert.equal(await waitFor(() => supabase.calls.filter((call) => call.op === "ingest").length === 5), true);
+  const historyEvent = supabase.calls
+    .filter((call) => call.op === "ingest")
+    .map((call) => call.event)
+    .find((event) => event.external_message_id === "group-history-message-1");
+  assert.equal(historyEvent.chat_type, "group");
+  assert.equal(historyEvent.source, "history");
+
   assert.equal(
     ingested.some((event) => event.external_message_id === "status-message-1"),
     false,
