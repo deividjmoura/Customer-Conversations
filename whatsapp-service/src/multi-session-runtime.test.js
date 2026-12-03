@@ -1983,7 +1983,7 @@ test("LID sem PN permanece no journal até o mapping ficar disponível", async (
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
 });
 
-test("WA confirmou e Supabase falhou: retry/reinício regrava evento, nunca reenvia no WhatsApp", async () => {
+test("WhatsApp ACK returns after durable receipt; Supabase persistence recovers without resend", async () => {
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   const socket = createFakeSocket();
@@ -1991,23 +1991,80 @@ test("WA confirmou e Supabase falhou: retry/reinício regrava evento, nunca reen
   session.socket = socket;
   supabase.ingest = async () => { throw new Error("synthetic DB outage"); };
   const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  const receiptId = journalId(SECOND_ID, options.requestId);
   let restarted;
   try {
-    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic outbound", options), (error) => error.code === "send_persist_failed");
+    const result = await runtime.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
+    assert.equal(result.messageId, "outbound-1");
     assert.equal(socket.sentMessages.length, 1);
     assert.equal(runtime.journal.pending, 1);
+    const receipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(receipt.state, "delivered", "resposta só deve sair depois de o recibo local estar durável");
+    assert.equal(receipt.connectionId, SECOND_ID);
+
     await runtime.shutdown();
     const persisted = [];
-    restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase: { async ingest(id, event) { persisted.push(event.external_message_id); } } });
+    restarted = new MultiSessionRuntime({
+      config: runtime.config,
+      logger: silentLogger,
+      supabase: { async ingest(id, event) { persisted.push(event.external_message_id); } },
+    });
+    // Simulate restart after the WhatsApp receipt was saved and the first DB
+    // attempt failed. Recovery re-stages the receipt and never calls WhatsApp.
+    assert.equal(await restarted.recoverDeliveredOutboundReceipts(), 1);
+    restarted.journal.now = () => Date.now() + 400_000;
+    await restarted.journal.flush();
+    assert.equal(restarted.journal.pending, 0);
+    let nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    const receiptDeadline = Date.now() + 2_000;
+    while (nextReceipt.state !== "persisted" && Date.now() < receiptDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    }
+    assert.equal(nextReceipt.state, "persisted");
     const next = restarted.getSession(SECOND_ID);
     next.socket = createFakeSocket();
-    // A delivered receipt reconciles even while the WhatsApp socket is offline.
-    const result = await restarted.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
-    assert.equal(result.messageId, "outbound-1");
+    const duplicate = await restarted.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
+    assert.equal(duplicate.messageId, "outbound-1");
+    assert.equal(duplicate.duplicate, true);
     assert.equal(next.socket.sentMessages, undefined);
     assert.deepEqual(persisted, ["outbound-1"]);
-    assert.equal(restarted.journal.pending, 0);
   } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("envio não espera a resposta lenta do banco depois de o WhatsApp confirmar", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: "synthetic-owner" };
+  session.socket = socket;
+  const options = { requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  const receiptId = journalId(SECOND_ID, options.requestId);
+  let releaseIngest;
+  let ingestStarted = false;
+  supabase.ingest = async () => {
+    ingestStarted = true;
+    await new Promise((resolve) => { releaseIngest = resolve; });
+  };
+
+  try {
+    const result = await runtime.send(SECOND_ID, "5511999999999", "mensagem com banco lento", options);
+    assert.equal(result.messageId, "outbound-1");
+    assert.equal(socket.sentMessages.length, 1);
+    assert.equal(await waitFor(() => ingestStarted && typeof releaseIngest === "function"), true);
+    assert.equal(runtime.journal.pending, 1);
+    const pendingReceipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(pendingReceipt.state, "delivered");
+
+    releaseIngest();
+    assert.equal(await waitFor(() => runtime.journal.pending === 0), true);
+    const persistedReceipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(persistedReceipt.state, "persisted");
+  } finally {
+    releaseIngest?.();
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
 });
 
 test("resultado outbound ambíguo mantém claim, mesmo erro não-timeout; outro payload é rejeitado", async () => {
@@ -2202,7 +2259,9 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentText.messageId, "outbound-1");
   assert.equal(socket.sentMessages[0].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 1);
+  // The forwarded marker is attached only after the async DB insert; sending
+  // now confirms the local receipt and must not wait for that RPC.
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 1), true);
   assert.deepEqual(supabase.forwardedMarks[0], {
     connectionId: LEGACY_ID,
     chatJid: "5547993334444@s.whatsapp.net",
@@ -2233,7 +2292,7 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentVideo.messageId, "outbound-2");
   assert.equal(socket.sentMessages[1].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 3); // 1 envio + 1 garantia em retry + 1 vídeo
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 3), true); // 1 envio + 1 garantia em retry + 1 vídeo
   assert.equal(supabase.forwardedMarks[2].externalMessageId, "outbound-2");
 
   await runtime.shutdown();

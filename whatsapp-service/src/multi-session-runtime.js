@@ -1372,20 +1372,25 @@ export class WhatsAppSession {
       }
     }
 
-    try {
-      // Persistência síncrona antes do aceite. O listener messages.upsert
-      // também pode ingerir este evento; a RPC deduplica IDs estáveis.
-      await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", null, "outbound", { textRequestId: requestId, forwardedFromMessageId });
-      this.runtime.metrics.outboundSent += 1;
-    } catch (error) {
-      this.runtime.metrics.outboundPersistFailures += 1;
-      this.logger.warn(persistenceDiagnostic(this.connectionId, { ...event, source: "live" }, error, "outbound"),
-        "Outbound WhatsApp message persistence failed; recovery pending.");
-      throw new PairingError(
-        "send_persist_failed",
-        "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
-        502,
-      );
+    // A camada externa pode já ter gravado um recibo outbound durável antes
+    // de chamar o WhatsApp. Nesse contrato, responder após o recibo local
+    // permite persistência remota assíncrona sem perder recuperação/idempotência.
+    const deferPersistence = options?.deferPersistence === true && typeof onDelivered === "function";
+    if (!deferPersistence) {
+      try {
+        // Clientes legados sem recibo local continuam aguardando a persistência.
+        await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", null, "outbound", { textRequestId: requestId, forwardedFromMessageId });
+        this.runtime.metrics.outboundSent += 1;
+      } catch (error) {
+        this.runtime.metrics.outboundPersistFailures += 1;
+        this.logger.warn(persistenceDiagnostic(this.connectionId, { ...event, source: "live" }, error, "outbound"),
+          "Outbound WhatsApp message persistence failed; recovery pending.");
+        throw new PairingError(
+          "send_persist_failed",
+          "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+          502,
+        );
+      }
     }
 
     return { messageId, conversationPhone: event.customer_phone };
@@ -1788,11 +1793,14 @@ export class MultiSessionRuntime {
       if (session.stopping || session.disabled || !session.socket?.user) {
         throw new PairingError("session_not_connected", "A conexão não está disponível para um novo envio.", 409);
       }
-      receipt = { hash, state: "sending", createdAt: new Date().toISOString() };
+      receipt = { connectionId, hash, state: "sending", createdAt: new Date().toISOString() };
       await receipts.write(id, receipt); // Durable claim BEFORE contacting WhatsApp.
-      // Ordinary text works against 0031. Forwarding retains the 0033
-      // authorization/DB claim in addition to the local durable receipt.
-      const sendOptions = options.isForwarded === true ? options : { ...options, requestId: undefined };
+      // The callback below durably stores the WhatsApp message ID/event before
+      // this request is allowed to return. The DB insert then runs from the
+      // encrypted ingestion journal in the background.
+      const sendOptions = options.isForwarded === true
+        ? { ...options, deferPersistence: true }
+        : { ...options, requestId: undefined, deferPersistence: true };
       let outcome;
       let invoked = false;
       try {
@@ -1810,7 +1818,26 @@ export class MultiSessionRuntime {
         }
         throw error;
       }
-      await receipts.write(id, { ...receipt, state: "persisted" });
+      if (!receipt?.event) {
+        throw new PairingError(
+          "send_receipt_missing",
+          "O WhatsApp confirmou o envio, mas o recibo local não ficou disponível. Confira a conversa antes de tentar novamente.",
+          503,
+        );
+      }
+      try {
+        await this.stageOutboundReceipt(session, id, receipt);
+      } catch (error) {
+        this.metrics.outboundPersistFailures += 1;
+        this.logger.warn(persistenceDiagnostic(connectionId, { ...receipt.event, source: "live" }, error, "outbound"),
+          "Outbound message receipt is durable, but its database journal could not be staged.");
+        throw new PairingError(
+          "send_persist_failed",
+          "A mensagem pode ter sido enviada; a gravação foi preservada para recuperação. Confira a conversa antes de tentar novamente.",
+          502,
+        );
+      }
+      this.metrics.outboundSent += 1;
       return { connectionId, ...outcome };
     });
   }
@@ -2069,6 +2096,8 @@ export class MultiSessionRuntime {
 
   async init() {
     await this.journal.init();
+    // Recover a crash between the durable WhatsApp receipt and WAL staging.
+    await this.recoverDeliveredOutboundReceipts();
     this.journal.start();
     void this.journal.flush().catch(() => { this.journal.healthy = false; });
     const { targets } = await this.restoreTargets();
@@ -2227,8 +2256,76 @@ export class MultiSessionRuntime {
     if (payload.completion?.mediaRequestId) {
       await this.supabase.completeOutboundMediaRequest(payload.connectionId, payload.completion.mediaRequestId, event.external_message_id, true);
     }
+    const receiptId = payload.completion?.outboundReceiptId;
+    if (typeof receiptId === "string" && /^[a-f0-9]{64}$/.test(receiptId)) {
+      // Do not await the receipt lock while the ingestion-journal lock is
+      // held. A duplicate request can own the receipt lock while waiting for
+      // this journal record, so awaiting here would invert lock order.
+      void this.outboundReceipts.locked(receiptId, async () => {
+        const receipt = await this.outboundReceipts.read(receiptId);
+        if (receipt?.event?.external_message_id === event.external_message_id && receipt.state !== "persisted") {
+          await this.outboundReceipts.write(receiptId, { ...receipt, state: "persisted" });
+        }
+      }).catch(() => {
+        this.logger.warn("Outbound receipt state reconciliation deferred.", {
+          connectionId: payload.connectionId,
+        });
+      });
+    }
     if (event.direction === "inbound") void this.syncCustomerProfile(session, event);
     return result;
+  }
+
+  async stageOutboundReceipt(session, receiptId, receipt, { attemptNow = true } = {}) {
+    const event = receipt?.event;
+    if (!event || typeof event.external_message_id !== "string" || typeof event.chat_jid !== "string") {
+      throw new Error("outbound_receipt_event_missing");
+    }
+    const journalRecordId = journalId(session.connectionId, event.chat_jid, event.external_message_id);
+    const completion = { ...(receipt.completion ?? {}), outboundReceiptId: receiptId };
+    this.journal.start();
+    await this.journal.stage(journalRecordId, {
+      connectionId: session.connectionId,
+      event: { ...event, source: "live" },
+      media: null,
+      origin: "outbound",
+      completion,
+    });
+    if (attemptNow) {
+      // The encrypted/fsynced WAL is authoritative. A failed RPC remains in
+      // the journal and is retried by its regular recovery worker.
+      void this.journal.attempt(journalRecordId).catch((error) => {
+        this.logger.warn({
+          ...persistenceDiagnostic(session.connectionId, { ...event, source: "live" }, error, "outbound"),
+          durable: true,
+        }, "Outbound message is queued for database persistence.");
+      });
+    }
+    return journalRecordId;
+  }
+
+  async recoverDeliveredOutboundReceipts() {
+    await this.outboundReceipts.init();
+    const files = (await readdir(this.outboundReceipts.directory)).filter((name) => /^[a-f0-9]{64}\.wal$/.test(name));
+    let recovered = 0;
+    for (const file of files) {
+      const receiptId = file.slice(0, -4);
+      let receipt;
+      try { receipt = await this.outboundReceipts.read(receiptId, { silent: true }); } catch { continue; }
+      // Old receipts without a connection ID are kept intact for the normal
+      // requestId retry path; never infer their source connection.
+      if (receipt?.state !== "delivered" || !isConnectionId(receipt.connectionId) || !receipt.event) continue;
+      try {
+        const session = this.getSession(receipt.connectionId);
+        await this.stageOutboundReceipt(session, receiptId, receipt, { attemptNow: false });
+        recovered += 1;
+      } catch {
+        this.logger.warn("A delivered outbound receipt was retained for later recovery.", {
+          connectionId: receipt.connectionId,
+        });
+      }
+    }
+    return recovered;
   }
 
   async persistEvent(session, event, source, media = null, origin = source, completion = null) {

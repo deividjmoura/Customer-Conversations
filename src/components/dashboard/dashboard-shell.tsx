@@ -346,12 +346,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   );
 
   const refreshTimer = useRef<number | null>(null);
+  const lastRefreshAt = useRef(0);
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current !== null) return;
+    // Realtime continua atualizando as bolhas imediatamente. A atualização
+    // server-side do dashboard inteiro é limitada para não disparar dezenas
+    // de leituras de conversas/conexões/tags em uma rajada de mensagens.
+    const minimumIntervalMs = 1_200;
+    const delay = Math.max(0, lastRefreshAt.current + minimumIntervalMs - Date.now());
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = null;
+      lastRefreshAt.current = Date.now();
       router.refresh();
-    }, 180);
+    }, delay);
   }, [router]);
 
   useEffect(
@@ -627,10 +634,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       pendingTextRequests.current.delete(conversationId);
       try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
-      await fetchMessages(conversationId, { force: true });
-      router.refresh();
+      // O realtime já insere a mensagem no cache assim que o banco confirma.
+      // A leitura imediata é best-effort e não deve manter o compositor em
+      // estado "enviando" depois do aceite durável do serviço WhatsApp.
+      void fetchMessages(conversationId, { force: true });
+      scheduleRefresh();
     },
-    [fetchMessages, router],
+    [fetchMessages, scheduleRefresh],
   );
 
   const handleSendMedia = useCallback(
