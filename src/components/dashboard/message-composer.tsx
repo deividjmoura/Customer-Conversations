@@ -640,47 +640,13 @@ export function MessageComposer({
           )}
         </div>
 
-        <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[10px] leading-4 text-ink-3">
-          <LockKeyhole className="h-3 w-3 shrink-0" aria-hidden="true" />
-          Criptografia de ponta a ponta no WhatsApp · Histórico gerenciado pela organização.
-        </p>
         {sendError && (
           <p role="alert" className="mt-1.5 px-2 text-aux font-medium text-danger">
             {sendError}
           </p>
         )}
 
-        <p className="mt-2 hidden flex-wrap items-center gap-1.5 px-2 text-caption text-ink-3 md:flex">
-          {canSend ? (
-            <>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Enter</Kbd> envia
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Shift+Enter</Kbd> quebra a linha
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>/</Kbd> respostas rápidas
-              </span>
-            </>
-          ) : (
-            <>
-              <span>Rascunho local</span>
-              <span aria-hidden="true">·</span>
-              <span>{disabledReason}</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>Shift+Enter</Kbd> quebra a linha
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Kbd>/</Kbd> respostas rápidas
-              </span>
-            </>
-          )}
-        </p>
+
       </div>
     </div>
   );
