@@ -1076,11 +1076,13 @@ export function ConversationPanel({
       <ConversationComposerFocus conversationId={conversation.id} active={active}>
         <MessageComposer
           quickReplies={quickReplies}
-          onSendMessage={chatType === "direct" ? onSendMessage : undefined}
+          onSendMessage={onSendMessage}
           centered={centered}
-          disabledReason={chatType === "direct"
-            ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
-            : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
+          disabledReason={
+            onSendMessage
+              ? undefined
+              : "O envio fica disponível quando uma conta WhatsApp estiver conectada"
+          }
         />
       </ConversationComposerFocus>
     </section>

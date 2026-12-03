@@ -10,6 +10,9 @@ import {
   deliveryStatusOf,
   isOutboxState,
   normalizeOutboxIdempotencyKey,
+  normalizeSendTarget,
+  classifyJid,
+  chatTypeForJid,
   outboxRetryDelayMs,
   outboxSweepAction,
   resolveAmbiguousOutcome,
@@ -122,4 +125,74 @@ test("deliveryStatusOf mapeia estados internos para o contrato HTTP", () => {
   assert.equal(deliveryStatusOf("pending"), "persist_pending");
   assert.equal(deliveryStatusOf("sent"), "persist_pending");
   assert.equal(deliveryStatusOf("failed"), "failed");
+});
+// ---------------------------------------------------------------------------
+// Destinos tipados (individual | group | broadcast)
+// ---------------------------------------------------------------------------
+
+test("classifyJid distingue individual, grupo e lista (e recusa status@broadcast)", () => {
+  assert.equal(classifyJid("554791111111@s.whatsapp.net"), "individual");
+  assert.equal(classifyJid("120363000000000001@g.us"), "group");
+  assert.equal(classifyJid("120363000000000002@broadcast"), "broadcast");
+  // Status é @broadcast, mas NUNCA é um destino de lista válido.
+  assert.equal(classifyJid("status@broadcast"), null);
+  assert.equal(classifyJid("123@newsletter"), null);
+  assert.equal(classifyJid("abc@g.us"), null);
+  // 16 dígitos excede o limite do regex individual (8..15).
+  assert.equal(classifyJid("1234567890123456@s.whatsapp.net"), null);
+  assert.equal(classifyJid(null), null);
+  assert.equal(classifyJid(42), null);
+});
+
+test("chatTypeForJid mapeia o JID canônico para o contrato de ingestão", () => {
+  assert.equal(chatTypeForJid("554791111111@s.whatsapp.net"), "direct");
+  assert.equal(chatTypeForJid("120363000000000001@g.us"), "group");
+  assert.equal(chatTypeForJid("120363000000000002@broadcast"), "broadcast");
+  // JID desconhecido cai para direct na ingestão; o normalizador recusa antes.
+  assert.equal(chatTypeForJid("qualquer"), "direct");
+});
+
+test("normalizeSendTarget aceita string legado e objetos tipados", () => {
+  // Legado: string = telefone individual.
+  assert.deepEqual(normalizeSendTarget("554791111111"), {
+    type: "individual",
+    jid: "554791111111@s.whatsapp.net",
+    phone: "554791111111",
+  });
+  assert.deepEqual(normalizeSendTarget("+55 (47) 91111-1111"), {
+    type: "individual",
+    jid: "5547911111111@s.whatsapp.net",
+    phone: "5547911111111",
+  });
+  // Objeto tipado com telefone.
+  assert.deepEqual(normalizeSendTarget({ type: "individual", phone: "554791111111" }), {
+    type: "individual",
+    jid: "554791111111@s.whatsapp.net",
+    phone: "554791111111",
+  });
+  // Grupo e lista com JID canônico (tipo derivado).
+  assert.deepEqual(normalizeSendTarget({ jid: "120363000000000001@g.us" }), {
+    type: "group",
+    jid: "120363000000000001@g.us",
+  });
+  assert.deepEqual(normalizeSendTarget({ type: "broadcast", jid: "120363000000000002@broadcast" }), {
+    type: "broadcast",
+    jid: "120363000000000002@broadcast",
+  });
+});
+
+test("normalizeSendTarget recusa payloads inconsistentes ou perigosos", () => {
+  // status@broadcast nunca é lista de transmissão.
+  assert.equal(normalizeSendTarget({ jid: "status@broadcast" }), null);
+  // Tipo declarado divergente do JID = manipulação de payload.
+  assert.equal(normalizeSendTarget({ type: "group", phone: "554791111111" }), null);
+  assert.equal(normalizeSendTarget({ type: "individual", jid: "120363000000000001@g.us" }), null);
+  assert.equal(normalizeSendTarget({ type: "broadcast", jid: "120363000000000001@g.us" }), null);
+  // Telefones inválidos.
+  assert.equal(normalizeSendTarget("123"), null);
+  assert.equal(normalizeSendTarget({ type: "individual", phone: "abc" }), null);
+  // Tipos desconhecidos.
+  assert.equal(normalizeSendTarget({ type: "newsletter", jid: "1@newsletter" }), null);
+  assert.equal(normalizeSendTarget(null), null);
+  assert.equal(normalizeSendTarget(42), null);
 });

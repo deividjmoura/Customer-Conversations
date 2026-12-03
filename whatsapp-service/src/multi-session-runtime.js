@@ -18,6 +18,7 @@ import {
   classifyDispatchError,
   deliveryStatusOf,
   normalizeOutboxIdempotencyKey,
+  normalizeSendTarget,
 } from "./outbox.js";
 import { DurableIngestionQueue, rehydrateIngestionQueue } from "./ingestion-queue.js";
 import { ProfileSyncQueue } from "./profile-sync-queue.js";
@@ -43,6 +44,26 @@ import {
   resolveAuthDir,
   resolveCloseOutcome,
 } from "./multi-session-helpers.js";
+
+/**
+ * Mensagem de falha de disparo adequada ao tipo de destino. Grupos com
+ * permissão de envio restrita a admins devolvem erro do próprio WhatsApp;
+ * nesses casos a mensagem explica o motivo em vez de sugerir retry cego.
+ */
+function dispatchFailureMessage(error, target) {
+  const raw = String(error?.message ?? error?.output?.statusCode ?? "");
+  if (target.type === "group") {
+    return (
+      "Não foi possível enviar ao grupo. Se o grupo restringe o envio aos administradores, " +
+      "a mensagem não será entregue — verifique as permissões do grupo. (" + raw.slice(0, 120) + ")"
+    );
+  }
+  return (
+    "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente. (" +
+    raw.slice(0, 120) +
+    ")"
+  );
+}
 
 /**
  * Log técnico sanitizado de falha em estágio do pareamento (issue #27).
@@ -1250,8 +1271,22 @@ export class WhatsAppSession {
    * A chave de idempotência (uma por ação do operador) garante que retry do
    * chamador nunca gere segundo disparo: registro existente devolve o estado
    * atual sem tocar no socket.
+   *
+   * O destino é tipado `{type, jid, phone?}` (individual, grupo ou lista de
+   * transmissão): o JID canônico é SEMPRE derivado/validado pelo
+   * normalizador — um destino de grupo nunca vira telefone individual e
+   * `status@broadcast` nunca é aceito. A mensagem é disparada com o JID real
+   * do destino e persistida no contexto correto da conversa.
    */
-  async sendText(phone, text, options = {}) {
+  async sendText(destination, text, options = {}) {
+    const target = normalizeSendTarget(destination);
+    if (!target) {
+      throw new PairingError(
+        "invalid_send_request",
+        "Informe um destinatário válido: telefone individual, JID de grupo (@g.us) ou de lista de transmissão (@broadcast).",
+        400,
+      );
+    }
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
@@ -1279,7 +1314,9 @@ export class WhatsAppSession {
       );
     }
 
-    const remoteJid = `${phone}@s.whatsapp.net`;
+    const remoteJid = target.jid;
+    const phone = target.phone ?? null;
+    const conversationPhone = target.type === "individual" && phone ? `+${phone}` : null;
     const idempotencyKey =
       normalizeOutboxIdempotencyKey(options.idempotencyKey) ?? randomUUID();
     const requestedAt = new Date().toISOString();
@@ -1290,7 +1327,7 @@ export class WhatsAppSession {
       registration = await this.supabase.registerOutboxSend(this.connectionId, {
         idempotencyKey,
         remoteJid,
-        payload: { requestedAt, phone, text },
+        payload: { requestedAt, jid: remoteJid, chatType: target.type, phone, text },
       });
     } catch {
       this.telemetry?.warn(TELEMETRY_EVENTS.OUTBOX_SWEEP_FAILED, {
@@ -1323,7 +1360,8 @@ export class WhatsAppSession {
         messageId: registration?.external_message_id ?? null,
         outboxId,
         deliveryStatus: deliveryStatusOf(registeredStatus),
-        conversationPhone: `+${phone}`,
+        chatType: target.type,
+        conversationPhone,
         deduplicated: true,
       };
     }
@@ -1361,7 +1399,8 @@ export class WhatsAppSession {
           messageId: null,
           outboxId,
           deliveryStatus: "ambiguous",
-          conversationPhone: `+${phone}`,
+          chatType: target.type,
+          conversationPhone,
         };
       }
       this.logger.warn("WhatsApp outbound message request failed.", {
@@ -1370,7 +1409,7 @@ export class WhatsAppSession {
       });
       throw new PairingError(
         "send_failed",
-        "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.",
+        dispatchFailureMessage(error, target),
         502,
       );
     }
@@ -1387,12 +1426,16 @@ export class WhatsAppSession {
         messageId: null,
         outboxId,
         deliveryStatus: "ambiguous",
-        conversationPhone: `+${phone}`,
+        chatType: target.type,
+        conversationPhone,
       };
     }
 
     const event = normalizeBaileysMessage(result)
-      ?? buildPersistEvent({ requestedAt, phone, text, externalMessageId: messageId }, remoteJid);
+      ?? buildPersistEvent(
+        { requestedAt, jid: remoteJid, chatType: target.type, phone, text, externalMessageId: messageId },
+        remoteJid,
+      );
 
     // 3. sent: WhatsApp confirmou o recebimento. O payload enriquecido
     //    permite ao worker reproduzir a MESMA gravação em caso de crash.
@@ -1422,7 +1465,13 @@ export class WhatsAppSession {
         jid: remoteJid,
         state: "completed",
       });
-      return { messageId, outboxId, deliveryStatus: "completed", conversationPhone: event.customer_phone };
+      return {
+        messageId,
+        outboxId,
+        deliveryStatus: "completed",
+        chatType: target.type,
+        conversationPhone: event.customer_phone ?? conversationPhone,
+      };
     } catch {
       // Enviada, mas a gravação falhou: o worker reexecuta SOMENTE a
       // persistência até completed. O chamador recebe 202, não um erro.
@@ -1443,7 +1492,8 @@ export class WhatsAppSession {
         messageId,
         outboxId,
         deliveryStatus: "persist_pending",
-        conversationPhone: event.customer_phone,
+        chatType: target.type,
+        conversationPhone: event.customer_phone ?? conversationPhone,
       };
     }
   }
@@ -1664,29 +1714,26 @@ export class MultiSessionRuntime {
    *
    * `getSession` já impede IDs inválidos, conexões fora do escopo do
    * deployment e cria a sessão isolada quando necessário — nunca uma sessão
-   * emprestada de outra conexão. A validação do telefone/texto acontece aqui
-   * para que tanto `/send` quanto `/connections/<id>/send` compartilhem o
-   * mesmo contrato. `options.idempotencyKey` (uma chave por ação do
-   * operador) garante que um retry da chamada HTTP nunca gere um segundo
-   * disparo real.
+   * emprestada de outra conexão. O destino pode ser um telefone individual
+   * (legado) ou um destino tipado `{type, jid, phone?}` (individual/grupo/
+   * lista); a normalização canônica acontece dentro da sessão. A validação
+   * da mensagem acontece aqui para que tanto `/send` quanto
+   * `/connections/<id>/send` compartilhem o mesmo contrato.
+   * `options.idempotencyKey` (uma chave por ação do operador) garante que um
+   * retry da chamada HTTP nunca gere um segundo disparo real.
    */
-  async send(connectionId, phone, text, options = {}) {
-    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+  async send(connectionId, destination, text, options = {}) {
     const message = typeof text === "string" ? text.replace(/\u0000/g, "").trim() : "";
-    if (
-      !isConnectionId(connectionId) ||
-      !/^[1-9]\d{9,14}$/.test(normalizedPhone) ||
-      !message ||
-      message.length > 4096
-    ) {
+    const target = normalizeSendTarget(destination);
+    if (!isConnectionId(connectionId) || !target || !message || message.length > 4096) {
       throw new PairingError(
         "invalid_send_request",
-        "Informe uma conexão, destinatário e mensagem válidos.",
+        "Informe uma conexão, um destinatário (telefone, JID de grupo ou de lista de transmissão) e uma mensagem válidos.",
         400,
       );
     }
     const session = this.getSession(connectionId);
-    const outcome = await session.sendText(normalizedPhone, message, options);
+    const outcome = await session.sendText(target, message, options);
     return { connectionId: session.connectionId, ...outcome };
   }
 

@@ -108,29 +108,80 @@ export async function POST(
     return NextResponse.json({ error: "A mensagem deve conter entre 1 e 4096 caracteres." }, { status: 400 });
   }
 
-  // Autorização de envio com escopo de organização (A2): o RPC valida, sob a
-  // org do usuário, que a conversa, o cliente e a conexão pertencem à mesma
-  // organização e libera apenas o connection_id e o telefone validados. Isso
-  // impede envio cross-tenant mesmo com UUID de outra organização.
-  const { data: sendScope, error: sendScopeError } = await supabase.rpc(
-    "send_outbound_message",
+  // Autorização de envio com destino tipado (individual | group | broadcast):
+  // a RPC valida, sob a org do usuário, que a conversa e a conexão pertencem
+  // à mesma organização e devolve o destino canônico (JID) derivado da linha
+  // da conversa — o navegador nunca escolhe conexão nem JID. Isso impede
+  // envio cross-tenant mesmo com UUID de outra organização.
+  //
+  // `send_outbound_target` (0034) cobre os três tipos; o fallback para
+  // `send_outbound_message` (0028) mantém compatibilidade com bancos que
+  // ainda não aplicaram a 0034 durante o rollout — nesse caso apenas
+  // conversas individuais são suportadas.
+  const { data: target, error: targetError } = await supabase.rpc(
+    "send_outbound_target",
     { p_conversation_id: id },
   );
-  if (sendScopeError) {
-    const message = sendScopeError.message ?? "";
+  let sendScope: { connection_id: string; phone: string | null; chat_type?: string; target_jid?: string } | null = null;
+  if (targetError) {
+    const message = targetError.message ?? "";
     if (message.includes("conversation_not_found")) {
       return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
     }
     if (message.includes("customer_not_found")) {
       return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
     }
-    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+    if (message.includes("invalid_outbound_target")) {
+      return NextResponse.json({ error: "Destino de envio inválido para esta conversa." }, { status: 422 });
+    }
+    // Função ausente (migração 0034 ainda não aplicada): cai no contrato
+    // individual legado apenas se o erro não for de autorização.
+    const functionMissing =
+      message.includes("send_outbound_target") &&
+      (message.includes("does not exist") || message.includes("Could not find the function"));
+    if (!functionMissing) {
+      return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+    }
+    const { data: legacyScope, error: legacyError } = await supabase.rpc(
+      "send_outbound_message",
+      { p_conversation_id: id },
+    );
+    if (legacyError) {
+      const legacyMessage = legacyError.message ?? "";
+      if (legacyMessage.includes("conversation_not_found")) {
+        return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+      }
+      if (legacyMessage.includes("customer_not_found")) {
+        return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
+      }
+      return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+    }
+    if (legacyScope && typeof legacyScope.connection_id === "string" && typeof legacyScope.phone === "string") {
+      sendScope = {
+        connection_id: legacyScope.connection_id,
+        phone: legacyScope.phone,
+        chat_type: "direct",
+      };
+    }
+  } else if (target && typeof target.connection_id === "string" && typeof target.target_jid === "string") {
+    sendScope = {
+      connection_id: target.connection_id,
+      phone: typeof target.phone === "string" ? target.phone : null,
+      chat_type: typeof target.chat_type === "string" ? target.chat_type : "direct",
+      target_jid: target.target_jid,
+    };
   }
-  if (!sendScope || typeof sendScope.connection_id !== "string" || typeof sendScope.phone !== "string") {
+  if (!sendScope) {
     return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
   const connectionId = sendScope.connection_id;
   const phone = sendScope.phone;
+  // O destino enviado ao serviço é SEMPRE o validado pela RPC; o corpo da
+  // solicitação do navegador não contribui com nenhum identificador de chat.
+  // Sem target_jid (fallback legado da 0028) o destino é o telefone E.164.
+  const targetPayload = sendScope.target_jid
+    ? { jid: sendScope.target_jid }
+    : { type: "individual", phone };
 
   const serviceUrl = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, "");
   const serviceToken = process.env.WHATSAPP_SERVICE_TOKEN;
@@ -162,7 +213,8 @@ export async function POST(
       },
       body: JSON.stringify({
         connectionId,
-        phone,
+        target: targetPayload,
+        ...(phone ? { phone } : {}),
         text,
         ...(idempotencyKey ? { idempotencyKey } : {}),
       }),

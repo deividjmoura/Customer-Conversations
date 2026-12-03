@@ -141,6 +141,18 @@ describe("POST /api/conversations/[id]/messages", () => {
       throw new Error(`Unexpected table: ${table}`);
     });
     supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "direct",
+            target_jid: "5547996162733@s.whatsapp.net",
+            phone: "+5547996162733",
+            chat_name: null,
+          },
+        });
+      }
       if (fn === "send_outbound_message") {
         return Promise.resolve({
           error: null,
@@ -203,6 +215,7 @@ describe("POST /api/conversations/[id]/messages", () => {
         headers: expect.objectContaining({ authorization: "Bearer test-token" }),
         body: JSON.stringify({
           connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          target: { jid: "5547996162733@s.whatsapp.net" },
           phone: "+5547996162733",
           text: "Olá, tudo bem?",
         }),
@@ -255,6 +268,18 @@ describe("POST /api/conversations/[id]/messages", () => {
     supabaseMock.rpc.mockImplementation((fn: string) => {
       if (fn === "record_admin_access") {
         return new Promise(() => {});
+      }
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "direct",
+            target_jid: "5547996162733@s.whatsapp.net",
+            phone: "+5547996162733",
+            chat_name: null,
+          },
+        });
       }
       if (fn === "send_outbound_message") {
         return Promise.resolve({
@@ -347,9 +372,9 @@ describe("POST /api/conversations/[id]/messages", () => {
 
   it("conversa de outro tenant é recusada pelo RPC de envio com escopo", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    // A2: o RPC send_outbound_message valida a org e recusa conversa alheia.
+    // A2: o RPC de autorização valida a org e recusa conversa alheia.
     supabaseMock.rpc.mockImplementation((fn: string) => {
-      if (fn === "send_outbound_message") {
+      if (fn === "send_outbound_target" || fn === "send_outbound_message") {
         const error = new Error("conversation_not_found");
         (error as { code?: string }).code = "22023";
         return Promise.resolve({ error, data: null });
@@ -387,6 +412,7 @@ describe("POST /api/conversations/[id]/messages", () => {
       expect.objectContaining({
         body: JSON.stringify({
           connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          target: { jid: "5547996162733@s.whatsapp.net" },
           phone: "+5547996162733",
           text: "Olá",
           idempotencyKey: "11111111-2222-4333-8444-555555555555",
@@ -467,6 +493,188 @@ describe("POST /api/conversations/[id]/messages", () => {
 
     expect(response.status).toBe(503);
     expect(payload.error).toBe("conta não conectada");
+    fetchMock.mockRestore();
+  });
+
+  // -------------------------------------------------------------------------
+  // Destinos tipados (0034): o painel envia para o que a RPC autorizar —
+  // individual, grupo ou lista de transmissão — e o corpo do navegador não
+  // contribui com nenhum identificador de chat.
+  // -------------------------------------------------------------------------
+
+  it("envia para grupo usando o JID @g.us autorizado, sem telefone", async () => {
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "group",
+            target_jid: "120363000000000001@g.us",
+            phone: null,
+            chat_name: "Equipe Vendas",
+          },
+        });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "grp-1", deliveryStatus: "completed" }), { status: 200 }),
+    );
+    // O corpo malicioso do cliente não pode interferir no destino.
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({
+        text: "olá grupo",
+        target: { jid: "5511999999999@s.whatsapp.net" },
+        connectionId: "outro-uuid-remoto",
+      }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://service.example/send",
+      expect.objectContaining({
+        body: JSON.stringify({
+          connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          target: { jid: "120363000000000001@g.us" },
+          text: "olá grupo",
+        }),
+      }),
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("envia para lista de transmissão usando o JID @broadcast autorizado", async () => {
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "broadcast",
+            target_jid: "120363000000000002@broadcast",
+            phone: null,
+            chat_name: "Clientes VIP",
+          },
+        });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "bcast-1", deliveryStatus: "completed" }), { status: 200 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "aviso da lista" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://service.example/send",
+      expect.objectContaining({
+        body: JSON.stringify({
+          connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          target: { jid: "120363000000000002@broadcast" },
+          text: "aviso da lista",
+        }),
+      }),
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("destino inválido no banco (invalid_outbound_target) devolve 422 sem chamar o serviço", async () => {
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        const error = new Error("invalid_outbound_target");
+        (error as { code?: string }).code = "22023";
+        return Promise.resolve({ error, data: null });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("usuário não-admin é recusado pela RPC tipada (403)", async () => {
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        const error = new Error("forbidden");
+        (error as { code?: string }).code = "42501";
+        return Promise.resolve({ error, data: null });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("banco sem a 0034 cai no contrato individual legado (0028)", async () => {
+    let legacyCalled = false;
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        const error = new Error(
+          'Could not find the function public.send_outbound_target(p_conversation_id) in the schema cache',
+        );
+        return Promise.resolve({ error, data: null });
+      }
+      if (fn === "send_outbound_message") {
+        legacyCalled = true;
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            phone: "+5547996162733",
+          },
+        });
+      }
+      return Promise.resolve({ error: null });
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ accepted: true, messageId: "legacy-1", deliveryStatus: "completed" }), { status: 200 }),
+    );
+    const request = new NextRequest(`${SITE}/api/conversations/${CONV_ID}/messages`, {
+      method: "POST",
+      headers: { origin: SITE, "content-type": "application/json" },
+      body: JSON.stringify({ text: "Olá" }),
+    });
+    const response = await POST(request, { params: Promise.resolve({ id: CONV_ID }) });
+
+    expect(response.status).toBe(200);
+    expect(legacyCalled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://service.example/send",
+      expect.objectContaining({
+        body: JSON.stringify({
+          connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+          target: { type: "individual", phone: "+5547996162733" },
+          phone: "+5547996162733",
+          text: "Olá",
+        }),
+      }),
+    );
     fetchMock.mockRestore();
   });
 });

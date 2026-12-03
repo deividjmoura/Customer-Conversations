@@ -102,3 +102,4 @@ jobs:
           node supabase/rls-audit/rls_audit.mjs
           node supabase/rls-audit/group-broadcast-audit.mjs
           node supabase/rls-audit/outbox-reliability-audit.mjs
+          node supabase/rls-audit/send-target-audit.mjs

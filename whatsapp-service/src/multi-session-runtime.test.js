@@ -1046,6 +1046,96 @@ test("pareia a segunda conta, conecta, envia texto e persiste outbound pela sess
   assert.equal(runtime.metrics.outboundSent, 1);
 });
 
+test("envio para grupo usa o JID do grupo, não vira telefone e persiste como group", async () => {
+  const { runtime, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  await session.connect();
+  const groupSocket = sockets.at(-1);
+  groupSocket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  groupSocket.emit("connection.update", { connection: "open" });
+
+  const GROUP_JID = "120363000000000001@g.us";
+  const outcome = await runtime.send(
+    SECOND_ID,
+    { type: "group", jid: GROUP_JID },
+    "olá grupo",
+    { idempotencyKey: "grp-send-1" },
+  );
+  assert.equal(outcome.messageId, "outbound-1");
+  assert.equal(outcome.chatType, "group");
+  assert.equal(outcome.conversationPhone, null, "grupo não tem telefone de conversa");
+
+  const sent = groupSocket.sentMessages.at(-1);
+  assert.equal(sent.jid, GROUP_JID, "o disparo usa o JID real do grupo");
+  const register = supabase.calls.filter((c) => c.op === "registerOutbox").at(-1);
+  assert.equal(register.registration.remoteJid, GROUP_JID);
+  assert.equal(register.registration.payload.chatType, "group");
+  const ingestCall = supabase.calls.filter((c) => c.op === "ingest" && c.connectionId === SECOND_ID).at(-1);
+  assert.equal(ingestCall.event.chat_jid, GROUP_JID);
+  assert.equal(ingestCall.event.chat_type, "group");
+  assert.equal(ingestCall.event.customer_phone, null, "grupo não atribui telefone de cliente");
+});
+
+test("envio para lista de transmissão persiste como broadcast", async () => {
+  const { runtime, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  await session.connect();
+  const bcastSocket = sockets.at(-1);
+  bcastSocket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  bcastSocket.emit("connection.update", { connection: "open" });
+
+  const BROADCAST_JID = "120363000000000002@broadcast";
+  const outcome = await runtime.send(
+    SECOND_ID,
+    { type: "broadcast", jid: BROADCAST_JID },
+    "aviso da lista",
+    { idempotencyKey: "bcast-send-1" },
+  );
+  assert.equal(outcome.chatType, "broadcast");
+  assert.equal(outcome.conversationPhone, null);
+  const sent = bcastSocket.sentMessages.at(-1);
+  assert.equal(sent.jid, BROADCAST_JID);
+  const ingestCall = supabase.calls.filter((c) => c.op === "ingest" && c.connectionId === SECOND_ID).at(-1);
+  assert.equal(ingestCall.event.chat_jid, BROADCAST_JID);
+  assert.equal(ingestCall.event.chat_type, "broadcast");
+});
+
+test("destinos inválidos nunca chegam ao socket: status, tipo divergente e JID malformado", async () => {
+  const { runtime, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  await session.connect();
+  const invalidSocket = sockets.at(-1);
+  invalidSocket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  invalidSocket.emit("connection.update", { connection: "open" });
+
+  // status@broadcast não é lista de transmissão.
+  await assert.rejects(
+    () => runtime.send(SECOND_ID, { jid: "status@broadcast" }, "oi"),
+    (error) => error.status === 400 && error.code === "invalid_send_request",
+  );
+  // Tipo declarado divergente do JID = manipulação de payload.
+  await assert.rejects(
+    () => runtime.send(SECOND_ID, { type: "group", jid: "554791111111@s.whatsapp.net" }, "oi"),
+    (error) => error.status === 400 && error.code === "invalid_send_request",
+  );
+  // JID malformado.
+  await assert.rejects(
+    () => runtime.send(SECOND_ID, { type: "group", jid: "abc@g.us" }, "oi"),
+    (error) => error.status === 400 && error.code === "invalid_send_request",
+  );
+  const sentAny = sockets.flatMap((s) => s.sentMessages ?? []);
+  assert.equal(sentAny.length, 0, "nenhum disparo pode ocorrer com destino inválido");
+});
+
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
   const { runtime } = await createRuntime({
     connectionId: LEGACY_ID,

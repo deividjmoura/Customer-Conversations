@@ -366,3 +366,65 @@ describe("0033 — conversation_summaries e Realtime de enriquecimento", () => {
     expect(sql0033).toContain("alter publication supabase_realtime add table public.customers");
   });
 });
+
+// =====================================================================
+// 0034 — Autorização de envio com destino tipado (individual|group|broadcast)
+// =====================================================================
+
+const sql0034 = readMigration("0034_outbound_target_authorization.sql");
+const sendBody0034 = functionBody(
+  sql0034,
+  "create or replace function public.send_outbound_target(",
+);
+
+describe("0034 — send_outbound_target com destino tipado", () => {
+  it("é security definer com search_path fixo e repete as checagens da 0028", () => {
+    expect(sendBody0034).toContain("security definer");
+    expect(sendBody0034).toContain("set search_path = ''");
+    expect(sendBody0034).toContain("if auth.uid() is null then");
+    expect(sendBody0034).toContain("v_profile_role <> 'admin'");
+    expect(sendBody0034).toContain("raise exception 'forbidden' using errcode = '42501'");
+    expect(sendBody0034).toContain("c.organization_id = private.current_org_id()");
+  });
+
+  it("valida a conexão da conversa dentro da mesma organização", () => {
+    expect(sendBody0034).toContain("from public.whatsapp_connections wc");
+    expect(sendBody0034).toContain("wc.organization_id = v_org_id");
+    expect(sendBody0034).toContain("raise exception 'conversation_not_found' using errcode = '22023'");
+  });
+
+  it("resolve o JID do próprio chat da conversa (fonte confiável)", () => {
+    expect(sendBody0034).toContain("c.chat_type");
+    expect(sendBody0034).toContain("c.chat_jid");
+    expect(sendBody0034).toContain("c.chat_name");
+    expect(sendBody0034).toContain("'target_jid', v_chat_jid");
+    expect(sendBody0034).toContain("'chat_name'");
+  });
+
+  it("exige que o individual derive do telefone validado do cliente", () => {
+    expect(sendBody0034).toContain("v_chat_type = 'direct'");
+    expect(sendBody0034).toContain("cu.phone_number ~ '^\\+[1-9][0-9]{7,14}$'");
+    expect(sendBody0034).toContain("raise exception 'customer_not_found' using errcode = '22023'");
+    expect(sendBody0034).toContain("v_chat_jid <> ltrim(v_phone, '+') || '@s.whatsapp.net'");
+    expect(sendBody0034).toContain("raise exception 'invalid_outbound_target' using errcode = '22023'");
+  });
+
+  it("usa os mesmos padrões de JID da ingestão e recusa status@broadcast", () => {
+    expect(sendBody0034).toContain("v_chat_jid !~ '^[0-9-]+@g[.]us$'");
+    expect(sendBody0034).toContain("v_chat_jid !~ '^[0-9-]+@broadcast$'");
+    expect(sendBody0034).toContain("v_chat_jid = 'status@broadcast'");
+  });
+
+  it("não altera a 0028 (rollout seguro) e concede execução ao authenticated", () => {
+    // A 0028 permanece intocada: instâncias antigas do serviço continuam
+    // funcionando com send_outbound_message durante o rollout.
+    expect(sql0034).not.toContain("send_outbound_message(");
+    expect(sql0034).toContain(
+      "revoke all on function public.send_outbound_target(uuid) from public, anon, authenticated;",
+    );
+    expect(sql0034).toContain(
+      "grant execute on function public.send_outbound_target(uuid) to authenticated;",
+    );
+    expect(sql0034).toContain("notify pgrst, 'reload schema'");
+  });
+});

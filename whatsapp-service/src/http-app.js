@@ -166,7 +166,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
   async function handleSend(connectionId, body, response) {
     if (requireEnabled(response)) return;
     try {
-      const result = await runtime.send(connectionId, body?.phone, body?.text, {
+      const result = await runtime.send(connectionId, body?.target ?? body?.phone, body?.text, {
         idempotencyKey: typeof body?.idempotencyKey === "string" ? body.idempotencyKey : undefined,
       });
       const deliveryStatus =

@@ -24,7 +24,7 @@
 // O lease de claim (60s no banco) evita colisão entre execuções sobrepostas
 // e entre deployments (cada conexão é gerenciada por um único deployment).
 
-import { OUTBOX_SWEEP_STATES, outboxSweepAction, resolveAmbiguousOutcome } from "./outbox.js";
+import { OUTBOX_SWEEP_STATES, chatTypeForJid, outboxSweepAction, resolveAmbiguousOutcome } from "./outbox.js";
 import { TELEMETRY_EVENTS, createTelemetry } from "./telemetry.js";
 
 const DEFAULT_INTERVAL_MS = 15_000;
@@ -41,6 +41,11 @@ export function buildPersistEvent(payload, remoteJid) {
   }
   // Fallback defensivo para linhas antigas sem evento normalizado: a chave de
   // deduplicação (external_message_id) continua idêntica à do eco do upsert.
+  // O tipo de conversa é derivado do JID canônico (individual/grupo/lista):
+  // gravar um envio de grupo como "direct" faria a ingestão criar uma
+  // conversa individual errada ou recusar a mensagem.
+  const chatType = chatTypeForJid(remoteJid);
+  const isDirect = chatType === "direct";
   const phone = String(payload?.phone ?? "").replace(/\D/g, "");
   return {
     external_message_id: payload?.externalMessageId ?? null,
@@ -48,9 +53,9 @@ export function buildPersistEvent(payload, remoteJid) {
     message_type: "text",
     content: typeof payload?.text === "string" ? payload.text : null,
     chat_jid: remoteJid,
-    chat_type: "direct",
+    chat_type: chatType,
     chat_name: null,
-    customer_phone: phone ? `+${phone}` : null,
+    customer_phone: isDirect && phone ? `+${phone}` : null,
     customer_name: null,
     sender_jid: null,
     sender_name: null,
