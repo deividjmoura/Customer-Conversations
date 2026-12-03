@@ -44,7 +44,6 @@ import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
 import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
 import { AppSidebar } from "./app-sidebar";
-import { TopBar } from "./top-bar";
 import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
@@ -1202,6 +1201,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     onOpenBoard: () => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
     onOpenInbox: () => { setBoardOpen(false); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
     onOpenSettings: () => { setSettingsOpen(true); setMobileNavOpen(false); },
+    onOpenArchived: () => { navigatePhoneScope(phoneScope, !Boolean(data.archived)); setMobileNavOpen(false); },
+    archivedActive: Boolean(data.archived),
     isAdmin: data.isAdmin,
     userEmail: data.userEmail,
     onOpenConnections: () => setConnectionsOpen(true),
@@ -1301,30 +1302,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar
-          showSearch={boardOpen}
-          onOpenSettings={() => setSettingsOpen(true)}
-          summary={summary}
-          filters={filters}
-          onFiltersChange={setFilters}
-          sellers={data.sellers}
-          connections={connections}
-          connectionId={connectionId}
-          phoneScope={phoneScope}
-          onPhoneScopeChange={(next) => navigatePhoneScope(next)}
-          archived={Boolean(data.archived)}
-          onArchivedChange={(archived) => navigatePhoneScope(phoneScope, archived)}
-          tags={tags}
-          mode={data.mode}
-          notificationPreferences={notificationPreferences}
-          notificationPermission={notificationPermission}
-          onNotificationPreferencesChange={handleNotificationPreferencesChange}
-          onRequestNotificationPermission={handleRequestNotificationPermission}
-          onTestNotification={handleTestNotification}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onClearFilters={() => setFilters(DEFAULT_FILTERS)}
-        />
-
         {switching ? <p role="status" className="p-6 text-body text-ink-2">Carregando caixa de entrada…</p> : <>
         <ConversationDock
           boardActive={boardOpen && selectedId === null}
@@ -1548,6 +1525,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         onOpenConnections={() => setConnectionsOpen(true)} onOpenPairing={() => openPairing()} onOpenQuickReplies={() => setQuickRepliesOpen(true)}
         preferences={notificationPreferences} onPreferencesChange={handleNotificationPreferencesChange} permission={notificationPermission}
         onRequestPermission={handleRequestNotificationPermission} onTestNotification={handleTestNotification}
+        phoneScope={phoneScope} onPhoneScopeChange={(next) => navigatePhoneScope(next)}
+        filters={filters} onFiltersChange={setFilters} onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         wallpaper={wallpaper} onWallpaperChange={(next) => { setWallpaper(next); try { localStorage.setItem(`${presentationKey}:wallpaper`, next); } catch { /* Optional preference. */ } }} />
 
       <ConnectionsPanel
