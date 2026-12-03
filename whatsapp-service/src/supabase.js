@@ -34,6 +34,38 @@ function mediaExtension(mimeType) {
   return known[String(mimeType || "").toLowerCase()] ?? null;
 }
 
+// RPCs da exclusão definitiva (0039) e os códigos de erro que elas emitem.
+const PURGE_RPCS = new Set([
+  "get_whatsapp_connection_purge_state",
+  "list_whatsapp_connection_media_objects",
+  "purge_whatsapp_connection_data",
+]);
+const PURGE_ERROR_CODES = [
+  "purge_verification_failed",
+  "connection_not_deleting",
+  "phone_confirmation_mismatch",
+  "connection_not_found",
+  "storage_not_empty",
+  "purge_blocked",
+  "invalid_purge_request",
+  "not_authorized",
+];
+
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Caminho de objeto pertencente EXATAMENTE à conexão: primeiro segmento é o
+ * UUID da conexão e nenhum segmento é vazio, `.` ou `..`. Qualquer outro
+ * caminho é recusado antes de qualquer chamada ao Storage.
+ */
+export function isConnectionMediaPath(connectionId, storagePath) {
+  if (typeof connectionId !== "string" || !UUID_SEGMENT.test(connectionId)) return false;
+  if (typeof storagePath !== "string" || storagePath.length > 1024) return false;
+  const parts = storagePath.split("/");
+  if (parts.length < 2 || parts[0].toLowerCase() !== connectionId.toLowerCase()) return false;
+  return parts.slice(1).every((part) => part !== "" && part !== "." && part !== ".." && !/[\u0000-\u001f]/.test(part));
+}
+
 export function createSupabaseRpc(config) {
   const MAX_ATTEMPTS = 4;
   const BASE_DELAY_MS = 500;
@@ -95,6 +127,14 @@ export function createSupabaseRpc(config) {
           "connection_not_found",
         ];
         error.code = knownCodes.find((code) => message.includes(code)) ?? "connection_delete_failed";
+      }
+      if (PURGE_RPCS.has(name)) {
+        const message = typeof diagnostic?.message === "string" ? diagnostic.message : "";
+        error.code = PURGE_ERROR_CODES.find((code) => message === code || message.includes(code)) ?? "purge_rpc_failed";
+        // DETAIL do Postgres carrega o relatório de escopo (somente contagens).
+        let report = null;
+        try { report = JSON.parse(diagnostic?.details ?? "null"); } catch { /* Sem relatório estruturado. */ }
+        if (report && typeof report === "object" && !Array.isArray(report)) error.report = report;
       }
       if (isTransient(error) && attempt < MAX_ATTEMPTS) {
         await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
@@ -194,6 +234,48 @@ export function createSupabaseRpc(config) {
         p_connection_id: connectionId,
         p_expected_phone: expectedPhone,
       });
+    },
+    getConnectionPurgeState(connectionId) {
+      return rpc("get_whatsapp_connection_purge_state", { p_connection_id: connectionId });
+    },
+    listConnectionMediaObjects(connectionId, limit = 500) {
+      return rpc("list_whatsapp_connection_media_objects", { p_connection_id: connectionId, p_limit: limit });
+    },
+    purgeConnectionData(connectionId, expectedPhone) {
+      return rpc("purge_whatsapp_connection_data", {
+        p_connection_id: connectionId,
+        p_expected_phone: expectedPhone,
+      });
+    },
+    /**
+     * Remoção em lote (API `remove` do Storage) limitada ao prefixo da
+     * conexão. Todos os caminhos são validados antes da chamada; um caminho
+     * fora do escopo aborta o lote inteiro.
+     */
+    async deleteConnectionMediaObjects(connectionId, storagePaths) {
+      if (!Array.isArray(storagePaths) || storagePaths.length === 0) return 0;
+      if (storagePaths.length > 1000) throw new Error("media_batch_too_large");
+      for (const path of storagePaths) {
+        if (!isConnectionMediaPath(connectionId, path)) throw new Error("media_path_out_of_scope");
+      }
+      const response = await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media`, {
+        method: "DELETE",
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prefixes: storagePaths }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) {
+        const error = new Error("media_purge_delete_failed");
+        error.code = "media_purge_delete_failed";
+        error.status = response.status;
+        throw error;
+      }
+      const removed = await response.json().catch(() => null);
+      return Array.isArray(removed) ? removed.length : 0;
     },
     claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
       return rpc("claim_whatsapp_outbound_media_request", {

@@ -154,12 +154,66 @@ export class IngestionJournal {
           await unlink(this.path(id));
           await this.syncDirectory();
           removed += 1;
+          this.pending = Math.max(0, this.pending - 1);
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
         }
       });
     }
     return removed;
+  }
+  /**
+   * Remove arquivos temporários (`<id>.wal.<hex>.tmp`) de gravações
+   * interrompidas SOMENTE quando o conteúdo decifra e o predicado prova o
+   * dono. Temporários ilegíveis/incompletos não têm dono comprovável e são
+   * mantidos (contados em `unattributed`).
+   */
+  async pruneTemporary(predicate) {
+    await this.init();
+    let removed = 0;
+    let unattributed = 0;
+    for (const file of (await readdir(this.directory)).filter((name) => /^[a-f0-9]{64}\.wal\.[a-f0-9]+\.tmp$/.test(name))) {
+      const record = await this.readFileRecord(join(this.directory, file));
+      if (record === undefined) { unattributed += 1; continue; }
+      if (!record || !predicate(record)) continue;
+      try {
+        await unlink(join(this.directory, file));
+        removed += 1;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    if (removed > 0) await this.syncDirectory();
+    return { removed, unattributed };
+  }
+  /** Decifra um arquivo arbitrário do diretório; `undefined` quando ilegível. */
+  async readFileRecord(path) {
+    try {
+      const bytes = await readFile(path);
+      const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12));
+      decipher.setAuthTag(bytes.subarray(12, 28));
+      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString());
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      return undefined;
+    }
+  }
+  /**
+   * Verificação sem efeitos colaterais: quantos registros (WAL e temporários
+   * legíveis) satisfazem o predicado. Usado para provar que uma conexão não
+   * deixou nada para trás.
+   */
+  async countMatching(predicate) {
+    await this.init();
+    let matching = 0;
+    let unreadable = 0;
+    for (const file of await readdir(this.directory)) {
+      if (!/^[a-f0-9]{64}\.wal(\.[a-f0-9]+\.tmp)?$/.test(file)) continue;
+      const record = await this.readFileRecord(join(this.directory, file));
+      if (record === undefined) { unreadable += 1; continue; }
+      if (record && predicate(record)) matching += 1;
+    }
+    return { matching, unreadable };
   }
   async flushOnce() {
     await this.init();

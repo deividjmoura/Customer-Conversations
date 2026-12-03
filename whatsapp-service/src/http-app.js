@@ -129,6 +129,34 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  /**
+   * Exclusão definitiva (POST /connections/<id>/purge).
+   * Corpo: { expectedPhone: "+55...", confirm: true }. O runtime só purga
+   * conexões marcadas por um administrador no banco; sucesso (200) só quando
+   * TODAS as camadas foram verificadas. Falhas parciais devolvem o relatório
+   * por camada com `complete: false` e `retryable: true`.
+   */
+  async function handlePurge(connectionId, request, response) {
+    if (requireEnabled(response)) return;
+    let body = {};
+    try {
+      body = await readJson(request);
+    } catch {
+      return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" });
+    }
+    if (body?.confirm !== true) {
+      return sendJson(response, 400, { error: "Confirmação explícita ausente.", code: "purge_confirmation_required" });
+    }
+    const expectedPhone = typeof body.expectedPhone === "string" ? body.expectedPhone.trim() : "";
+    if (!expectedPhone) return sendJson(response, 400, { error: "Confirme o telefone exato antes de excluir.", code: "invalid_phone_confirmation" });
+    try {
+      const result = await runtime.purgeConnection(connectionId, expectedPhone);
+      return sendJson(response, 200, result);
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "purge" });
+    }
+  }
+
   async function handleReset(connectionId, request, response) {
     if (requireEnabled(response)) return;
     let body = {};
@@ -260,6 +288,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
       if (scoped.action === "disconnect" && request.method === "POST") return handleDisconnect(scoped.connectionId, response);
       if (scoped.action === "reset" && request.method === "POST") return handleReset(scoped.connectionId, request, response);
       if (scoped.action === "delete-registration" && request.method === "DELETE") return handleDeleteRegistration(scoped.connectionId, request, response);
+      if (scoped.action === "purge" && request.method === "POST") return handlePurge(scoped.connectionId, request, response);
       if (scoped.action === "send" && request.method === "POST") {
         let body = {};
         try {

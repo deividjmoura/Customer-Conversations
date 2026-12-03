@@ -398,3 +398,67 @@ test("preserva status HTTP e código seguro quando Storage rejeita upload defini
     stub.restore();
   }
 });
+
+const PURGE_TARGET = "203311c6-34d2-49d0-a2f7-b8cd9b22f632";
+const PURGE_OTHER = "304411d7-45e3-49e4-8af5-a90cd0e3f743";
+
+test("purga: erro de bloqueio vira código estável com relatório só de contagens e sem retry", async () => {
+  const report = { blockers: ["unattributed_history"], unattributed_messages: 2 };
+  const stub = stubFetch(() => jsonResponse({ code: "55000", message: "purge_blocked", details: JSON.stringify(report) }, 400));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(() => rpc.purgeConnectionData(PURGE_TARGET, "+5547992209877"), (error) => {
+      assert.equal(error.code, "purge_blocked");
+      assert.equal(error.sqlstate, "55000");
+      assert.deepEqual(error.report, report);
+      return true;
+    });
+    assert.equal(stub.calls.length, 1, "erro de validação não é reensaiado");
+    assert.match(stub.calls[0].url, /purge_whatsapp_connection_data$/);
+    assert.deepEqual(stub.calls[0].body, { p_connection_id: PURGE_TARGET, p_expected_phone: "+5547992209877" });
+  } finally {
+    stub.restore();
+  }
+});
+
+test("purga: mensagem desconhecida não é confundida com sucesso", async () => {
+  const stub = stubFetch(() => jsonResponse({ message: "something else" }, 400));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(() => rpc.getConnectionPurgeState(PURGE_TARGET), (error) => error.code === "purge_rpc_failed");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("Storage: remoção em lote recusa qualquer caminho fora do prefixo antes da chamada", async () => {
+  const stub = stubFetch(() => jsonResponse([]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    for (const bad of [`${PURGE_OTHER}/a.jpg`, `${PURGE_TARGET}/../${PURGE_OTHER}/a.jpg`, `${PURGE_TARGET}`, "a.jpg"]) {
+      await assert.rejects(() => rpc.deleteConnectionMediaObjects(PURGE_TARGET, [`${PURGE_TARGET}/ok.jpg`, bad]), /media_path_out_of_scope/);
+    }
+    assert.equal(stub.calls.length, 0, "nenhum lote parcialmente inválido chega ao Storage");
+    assert.equal(await rpc.deleteConnectionMediaObjects(PURGE_TARGET, []), 0);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("Storage: remoção usa a API remove do bucket privado e falha explicitamente", async () => {
+  let status = 200;
+  const stub = stubFetch(() => (status === 200 ? jsonResponse([{ name: "x" }, { name: "y" }]) : jsonResponse({}, status)));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const paths = [`${PURGE_TARGET}/a.jpg`, `${PURGE_TARGET}/b.ogg`];
+    assert.equal(await rpc.deleteConnectionMediaObjects(PURGE_TARGET, paths), 2);
+    assert.equal(stub.calls[0].url, "https://example.supabase.co/storage/v1/object/whatsapp-media");
+    assert.equal(stub.calls[0].init.method, "DELETE");
+    assert.deepEqual(stub.calls[0].body, { prefixes: paths });
+    status = 500;
+    await assert.rejects(() => rpc.deleteConnectionMediaObjects(PURGE_TARGET, paths), (error) => error.code === "media_purge_delete_failed" && error.status === 500);
+  } finally {
+    stub.restore();
+  }
+});
