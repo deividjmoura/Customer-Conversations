@@ -27,7 +27,6 @@ interface CustomerInfoPanelProps {
   onConversationChanged?: () => void;
   onClose?: () => void;
   resourcesSlot?: React.ReactNode;
-  actionsSlot?: React.ReactNode;
 }
 
 function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -46,7 +45,7 @@ export function CustomerInfoPanel({
   tags,
   onTagsChanged,
   onConversationChanged = () => undefined,
-  onClose, resourcesSlot, actionsSlot,
+  onClose, resourcesSlot,
 }: CustomerInfoPanelProps) {
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
@@ -345,7 +344,6 @@ export function CustomerInfoPanel({
             </InfoRow>
           </dl>
         </section>
-        {actionsSlot}
       </div>
     </aside>
   );

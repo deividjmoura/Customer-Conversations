@@ -61,7 +61,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <p className="text-xs text-ink-3">{props.serviceAvailable ? "Serviço Baileys disponível. Estado ao vivo na gestão de conexões." : "Estado ao vivo do serviço indisponível para esta sessão."}</p>
           <ul className="max-h-44 divide-y divide-line overflow-y-auto rounded-md border border-line">{props.connections.map((connection) => <li key={connection.id} className="flex min-w-0 items-center justify-between gap-2 px-3 py-3 text-body"><span className="truncate text-ink">{connection.seller_name || connection.phone_number}</span><span className="shrink-0 text-xs text-ink-2">{CONNECTION_STATUS_LABELS[connection.connection_status]}</span></li>)}</ul>
           {props.mode === "supabase" && props.isAdmin && <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => launch(props.onOpenConnections)}>Gerenciar sessões</Button><Button size="sm" onClick={() => launch(props.onOpenPairing)}>Conectar WhatsApp</Button></div>}
-          <p className="text-xs leading-5 text-ink-3">Reconectar e desconectar usam os controles existentes por sessão. Pareamento por código no celular; o serviço atual não expõe QR nesta interface.</p>
+          <p className="text-xs leading-5 text-ink-3">Reconectar e desconectar usam os controles existentes por sessão. Pareamento por código no celular.</p>
         </>}
         {tab === "replies" && <>
           <h3 className="text-lg font-medium text-ink">Respostas rápidas</h3>
@@ -80,7 +80,7 @@ export function SettingsPage(props: SettingsPageProps) {
         {tab === "privacy" && <>
           <h3 className="text-lg font-medium text-ink">Privacidade e segurança</h3>
           <div className="rounded-md border border-line bg-surface-2 p-4 text-body leading-6 text-ink-2"><LockKeyhole className="mb-3 h-6 w-6 text-primary" />O transporte do WhatsApp usa criptografia de ponta a ponta. Esta plataforma é um dispositivo autorizado: mensagens são persistidas no backend e ficam acessíveis aos membros autorizados da organização. Isso não significa criptografia de ponta a ponta entre o navegador e o banco.</div>
-          <p className="text-body leading-6 text-ink-2">O histórico e as ações são protegidos pelas políticas RLS e permissões do usuário. Bloqueios devem ser gerenciados no WhatsApp: a integração não expõe uma lista de bloqueios.</p>
+          <p className="text-body leading-6 text-ink-2">O histórico e as ações são protegidos pelas políticas RLS e permissões do usuário.</p>
           <p className="text-xs leading-5 text-ink-3">Fixar, silenciar e papel de parede são preferências deste navegador por usuário e conexão. Arquivamento e etiquetas são persistidos pela organização.</p>
         </>}
       </section>

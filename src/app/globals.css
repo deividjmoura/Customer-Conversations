@@ -645,7 +645,7 @@ html[data-theme="dark"] {
   --wa-current-out: var(--wa-light-out);
   --wa-current-in: #ffffff;
   --wa-current-out-meta: #667781;
-  --wa-pattern-ink: #54656f;
+  --wa-wallpaper-image: url("/wallpapers/conversations-light.png");
   --bg: var(--wa-current-bg);
   --surface: var(--wa-current-surface);
   --surface-2: var(--wa-current-panel);
@@ -680,7 +680,7 @@ html[data-theme="dark"] .wa-workspace {
   --wa-current-out: var(--wa-bubble-out);
   --wa-current-in: var(--wa-bubble-in);
   --wa-current-out-meta: #ffffff99;
-  --wa-pattern-ink: var(--wa-text-secondary);
+  --wa-wallpaper-image: url("/wallpapers/conversations-dark.png");
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) .wa-workspace {
@@ -696,7 +696,7 @@ html[data-theme="dark"] .wa-workspace {
     --wa-current-out: var(--wa-bubble-out);
     --wa-current-in: var(--wa-bubble-in);
     --wa-current-out-meta: #ffffff99;
-    --wa-pattern-ink: var(--wa-text-secondary);
+    --wa-wallpaper-image: url("/wallpapers/conversations-dark.png");
   }
 }
 .wa-workspace .font-display { font-family: inherit; }
@@ -708,10 +708,11 @@ html[data-theme="dark"] .wa-workspace {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--wa-pattern-ink);
-  mask: url('/whatsapp-doodle.svg') repeat;
-  mask-size: 360px 360px;
-  opacity: var(--wa-wallpaper-opacity, 0.06);
+  background-image: var(--wa-wallpaper-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  opacity: var(--wa-wallpaper-opacity, 1);
 }
 .wa-workspace[data-wallpaper="plain"] { --wa-wallpaper-opacity: 0; }
 .wa-message-tail::before {

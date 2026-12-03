@@ -28,9 +28,10 @@ describe("WhatsApp presentation contract", () => {
     const conversation = getDemoDashboardData().conversations[0];
     const html = renderToStaticMarkup(<ContactInfo conversation={conversation} messages={getDemoMessages(conversation.id)} tags={[]} mode="demo" onTagsChanged={() => undefined} />);
     expect(html).toContain("Somente mensagens carregadas");
-    expect(html).toContain("Exportar histórico carregado");
+    expect(html).not.toContain("Exportar histórico carregado");
     expect(html).not.toContain('href="/api/');
-    expect(html).toContain("Bloqueio e exclusão não estão habilitados");
+    expect(html).not.toContain("Bloquear");
+    expect(html).not.toContain("Excluir");
     expect(html).toContain("<details open=");
   });
   it("toolbar inserts quick replies and emoji only into the draft, and switches mic to send", async () => {

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, MessageSquarePlus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { LayoutGrid } from "lucide-react";
 import type { ConversationSummary, ConversationTag } from "@/lib/types";
 import type { InboxPresentation } from "@/lib/inbox-presentation";
 import { cn } from "@/lib/utils";
@@ -29,10 +29,8 @@ type InboxTab = typeof TABS[number]["id"];
 
 /** Presentation only: receives connection-scoped data and delegates all mutations to the shell. */
 export function SidebarConversations(props: SidebarConversationsProps) {
-  const [showNewChatHint, setShowNewChatHint] = useState(false);
   const [tab, setTab] = useState<InboxTab>("all");
   const [search, setSearch] = useState(props.search);
-  const searchRegion = useRef<HTMLDivElement>(null);
   useEffect(() => { setSearch(props.search); }, [props.search]);
   useEffect(() => {
     const timer = window.setTimeout(() => { if (search !== props.search) props.onSearchChange(search); }, 120);
@@ -50,16 +48,12 @@ export function SidebarConversations(props: SidebarConversationsProps) {
       <header className="flex h-16 shrink-0 items-center justify-between px-4">
         <h2 className="text-[22px] font-semibold tracking-tight">Conversas</h2>
         <div className="flex gap-1">
-          <IconButton label="Localizar conversa para novo atendimento" onClick={() => { setShowNewChatHint(true); searchRegion.current?.querySelector("input")?.focus(); }}>
-            <MessageSquarePlus className="h-5 w-5" />
-          </IconButton>
           <IconButton label="Abrir quadro de atendimento" onClick={props.onOpenBoard}><LayoutGrid className="h-5 w-5" /></IconButton>
         </div>
       </header>
-      <div ref={searchRegion} className="shrink-0 px-3 pb-2">
+      <div className="shrink-0 px-3 pb-2">
         <SearchInput value={search} onChange={setSearch} label="Pesquisar nesta conexão" placeholder="Pesquisar conversas desta conexão" />
       </div>
-      {showNewChatHint && <p role="status" className="px-4 pb-2 text-xs leading-5 text-ink-2">Localize uma conversa existente. O envio para novos números não está disponível nesta integração.</p>}
       <div role="tablist" aria-label="Filtrar conversas" className="flex shrink-0 gap-2 px-3 pb-3">
         {TABS.map(({ id, label }, index) => <button key={id} id={`inbox-tab-${id}`} type="button" role="tab"
           aria-selected={tab === id} aria-controls="inbox-conversation-list" tabIndex={tab === id ? 0 : -1}

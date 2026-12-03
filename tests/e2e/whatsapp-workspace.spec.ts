@@ -71,3 +71,34 @@ test("split and dock remain usable at 1600px without clipping actions", async ({
   await expect(page.getByRole("tablist", { name: "Conversas abertas" }).getByRole("tab")).toHaveCount(3);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 1600);
 });
+
+for (const theme of ["light", "dark", "system"] as const) {
+  test(`uses supplied wallpaper for ${theme} and honors plain background`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.addInitScript((choice) => localStorage.setItem("cc-theme", choice), theme);
+    await page.goto("/dashboard");
+    const inbox = page.getByRole("complementary", { name: "Caixa de conversas" });
+    await expect(inbox.getByRole("button", { name: "Localizar conversa para novo atendimento" })).toHaveCount(0);
+    await inbox.locator("article").first().locator("button").nth(1).click();
+    const canvas = page.locator(".wa-chat-canvas");
+    const expected = theme === "light" ? "conversations-light.png" : "conversations-dark.png";
+    await expect.poll(() => canvas.evaluate((node) => getComputedStyle(node, "::before").backgroundImage)).toContain(expected);
+    expect((await page.request.get(`/wallpapers/${expected}`)).ok()).toBe(true);
+    await expect(page.getByRole("textbox", { name: "Rascunho de mensagem" })).toBeVisible();
+    await page.screenshot({ animations: "disabled", path: `test-results/wallpaper-${theme}.png` });
+    await page.getByRole("button", { name: "Ver mídia e documentos", exact: true }).click();
+    const info = page.locator("#customer-info-panel-desktop");
+    await expect(info.getByRole("button", { name: /Bloquear|Excluir|Exportar/ })).toHaveCount(0);
+    await info.getByRole("button", { name: "Fechar informações" }).click();
+    await page.getByRole("button", { name: "Configurações", exact: true }).first().click();
+    const settings = page.getByRole("dialog", { name: "Configurações", exact: true });
+    await settings.getByRole("tab", { name: "Notificações e aparência", exact: true }).click();
+    await settings.getByRole("radio", { name: "Fundo liso" }).check();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => canvas.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("0");
+    await page.emulateMedia({ colorScheme: "light" });
+    const afterSwitch = theme === "system" || theme === "light" ? "conversations-light.png" : "conversations-dark.png";
+    await expect.poll(() => canvas.evaluate((node) => getComputedStyle(node, "::before").backgroundImage)).toContain(afterSwitch);
+  });
+}
