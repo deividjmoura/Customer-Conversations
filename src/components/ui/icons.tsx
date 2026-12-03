@@ -23,6 +23,7 @@ import {
   Columns2,
   Copy,
   CornerDownLeft,
+  CornerUpRight,
   Download,
   Eye,
   EyeOff,
@@ -44,6 +45,7 @@ import {
   Moon,
   MoreHorizontal,
   PanelRight,
+  Paperclip,
   Pause,
   Pencil,
   Phone,
@@ -56,6 +58,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Square,
   Sun,
   Tag,
   Trash2,
@@ -116,6 +119,8 @@ export const CheckCheckIcon = createIcon(CheckCheck, "CheckCheckIcon");
 export const LogoutIcon = createIcon(LogOut, "LogoutIcon");
 export const SettingsIcon = createIcon(Settings2, "SettingsIcon");
 export const CornerDownLeftIcon = createIcon(CornerDownLeft, "CornerDownLeftIcon");
+export const ForwardIcon = createIcon(CornerUpRight, "ForwardIcon");
+export const PaperclipIcon = createIcon(Paperclip, "PaperclipIcon");
 export const BookmarkIcon = createIcon(Bookmark, "BookmarkIcon");
 export const SplitIcon = createIcon(Columns2, "SplitIcon");
 export const MinimizeIcon = createIcon(Minimize2, "MinimizeIcon");
@@ -145,6 +150,7 @@ export const FileIcon = createIcon(FileText, "FileIcon");
 export const DownloadIcon = createIcon(Download, "DownloadIcon");
 export const PlayIcon = createIcon(Play, "PlayIcon");
 export const PauseIcon = createIcon(Pause, "PauseIcon");
+export const StopIcon = createIcon(Square, "StopIcon");
 
 /* Estados */
 export const AlertIcon = createIcon(TriangleAlert, "AlertIcon");

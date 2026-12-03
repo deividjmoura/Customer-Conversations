@@ -85,10 +85,27 @@ test("classifica lista de transmissão e ignora status", () => {
   assert.equal(normalizeBaileysMessage({
     ...base, key: { ...base.key, remoteJid: "status@broadcast" },
   }), null);
+  assert.equal(normalizeBaileysMessage({
+    ...base, key: { ...base.key, remoteJid: "true_status@broadcast" },
+  }), null);
+  const cUs = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJid: "5511999999999@c.us" },
+    messageTimestamp: { low: 1796122800, high: 0, unsigned: true },
+  });
+  assert.equal(cUs.chat_jid, "5511999999999@s.whatsapp.net");
+  assert.equal(cUs.customer_phone, "+5511999999999");
 });
 
 test("mantém conversa individual compatível e ignora LID não resolvido", () => {
-  assert.equal(normalizeBaileysMessage(base).chat_type, "direct");
+  const direct = normalizeBaileysMessage(base);
+  assert.equal(direct.chat_type, "direct");
+  assert.equal(direct.chat_jid, "5511999999999@s.whatsapp.net");
+  const directWithDevice = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJid: "5511999999999:12@s.whatsapp.net" },
+  });
+  assert.equal(directWithDevice.chat_jid, "5511999999999@s.whatsapp.net");
   assert.equal(normalizeBaileysMessage({
     ...base, key: { ...base.key, remoteJid: "abc@lid", remoteJidAlt: "" },
   }), null);
@@ -223,4 +240,31 @@ test("Long serializado no WAL e PN legado são canônicos sem relaxar validaçã
   for (const remoteJid of ["5511999999999@s.whatsapp.net@s.whatsapp.net", "5511a999999999@s.whatsapp.net", "true_status@broadcast"]) {
     assert.equal(normalizeBaileysMessage({ ...base, key: { ...base.key, remoteJid } }), null);
   }
+});
+
+test("detecta metadados de encaminhamento em texto estendido e mídia", () => {
+  const forwardedText = normalizeBaileysMessage({
+    ...base,
+    message: {
+      extendedTextMessage: {
+        text: "Mensagem encaminhada",
+        contextInfo: { isForwarded: true, forwardingScore: 2 },
+      },
+    },
+  });
+  assert.equal(forwardedText.is_forwarded, true);
+
+  const forwardedPdf = normalizeBaileysMessage({
+    ...base,
+    message: {
+      documentMessage: {
+        mimetype: "application/pdf",
+        fileName: "proposta.pdf",
+        fileLength: 1024,
+        contextInfo: { forwardingScore: 1 },
+      },
+    },
+  });
+  assert.equal(forwardedPdf.message_type, "document");
+  assert.equal(forwardedPdf.is_forwarded, true);
 });

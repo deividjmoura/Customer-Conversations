@@ -6,8 +6,9 @@ function timestampToIso(value) {
   else if (typeof value === "string" && /^\d+$/.test(value)) seconds = Number(value);
   else if (value && typeof value.toNumber === "function") seconds = value.toNumber();
   else if (value && typeof value === "object" && typeof value.low === "number") {
-    const high = value.high ?? 0;
-    seconds = high * 0x100000000 + (value.low >>> 0);
+    const low = value.unsigned === true ? value.low >>> 0 : value.low;
+    const high = typeof value.high === "number" ? value.high : 0;
+    seconds = high > 0 ? high * 0x100000000 + (value.low >>> 0) : low;
   }
   if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
   const date = new Date(seconds * 1000);
@@ -52,10 +53,16 @@ function extractPayload(message) {
   }
 
   if (typeof node.conversation === "string") {
-    return { type: "text", content: node.conversation, media: null };
+    return { type: "text", content: node.conversation, media: null, is_forwarded: false };
   }
   if (typeof node.extendedTextMessage?.text === "string") {
-    return { type: "text", content: node.extendedTextMessage.text, media: null };
+    const ctx = node.extendedTextMessage.contextInfo;
+    return {
+      type: "text",
+      content: node.extendedTextMessage.text,
+      media: null,
+      is_forwarded: ctx?.isForwarded === true || Number(ctx?.forwardingScore ?? 0) > 0,
+    };
   }
 
   const candidates = [
@@ -80,9 +87,11 @@ function extractPayload(message) {
     const mimeType = isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
       ? "image/gif"
       : suppliedMimeType;
+    const ctx = media.contextInfo;
     return {
       type: normalizedType,
       content: typeof media.caption === "string" ? media.caption : null,
+      is_forwarded: ctx?.isForwarded === true || Number(ctx?.forwardingScore ?? 0) > 0,
       media: {
         mime_type: mimeType,
         filename,
@@ -102,21 +111,33 @@ function phoneFromJid(jid) {
 }
 
 function classifyChat(key) {
-  const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
-  const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+  const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid.trim() : "";
+  const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt.trim() : "";
   if (remoteJid === "status@broadcast" || remoteJidAlt === "status@broadcast") return null;
 
   const candidates = [remoteJid, remoteJidAlt].filter(Boolean);
   const groupJid = candidates.find((jid) => jid.endsWith("@g.us"));
-  if (groupJid && /^[0-9-]+@g\.us$/.test(groupJid)) return { chat_jid: groupJid, chat_type: "group", customer_phone: null };
+  if (groupJid) {
+    const canonicalGroupJid = `${groupJid.split("@")[0].split(":")[0]}@g.us`;
+    if (!/^[0-9-]+@g\.us$/.test(canonicalGroupJid)) return null;
+    return { chat_jid: canonicalGroupJid, chat_type: "group", customer_phone: null };
+  }
 
   const broadcastJid = candidates.find((jid) => jid.endsWith("@broadcast"));
-  if (broadcastJid && /^[0-9-]+@broadcast$/.test(broadcastJid)) return { chat_jid: broadcastJid, chat_type: "broadcast", customer_phone: null };
+  if (broadcastJid) {
+    const canonicalBroadcastJid = `${broadcastJid.split("@")[0].split(":")[0]}@broadcast`;
+    if (!/^[0-9-]+@broadcast$/.test(canonicalBroadcastJid)) return null;
+    return { chat_jid: canonicalBroadcastJid, chat_type: "broadcast", customer_phone: null };
+  }
 
   const phoneJid = candidates.find((jid) => phoneFromJid(jid));
   const customerPhone = phoneFromJid(phoneJid);
   if (!customerPhone) return null;
-  return { chat_jid: `${customerPhone.slice(1)}@s.whatsapp.net`, chat_type: "direct", customer_phone: customerPhone };
+  return {
+    chat_jid: `${customerPhone.slice(1)}@s.whatsapp.net`,
+    chat_type: "direct",
+    customer_phone: customerPhone,
+  };
 }
 
 export function normalizeBaileysMessage(message) {
@@ -168,6 +189,7 @@ export function normalizeBaileysMessage(message) {
     media_filename: payload.media?.filename ?? null,
     media_size_bytes: payload.media?.size_bytes ?? null,
     media_is_gif: payload.media?.is_gif === true,
+    ...(payload.is_forwarded === true ? { is_forwarded: true } : {}),
   };
 }
 

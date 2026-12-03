@@ -74,3 +74,21 @@ test("perda da chave não cria substituta nem destrói registros criptografados"
     assert.equal((await readdir(directory)).includes(".key"), false);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("eco upsert não elimina conclusão/bytes da entrega outbound já confirmada", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-test-"));
+  const received = [];
+  const id = journalId("a");
+  const journal = new IngestionJournal({ directory, process: async (p) => received.push(p) });
+  try {
+    await journal.stage(id, { ...payload, raw: { key: { id: "original-id" } } });
+    const confirmed = { ...payload, origin: "outbound", media: { buffer: Buffer.from("synthetic") }, completion: { mediaRequestId: "uuid" } };
+    await journal.stage(id, confirmed);
+    await journal.stage(id, { ...payload, raw: { key: { id: "original-id" } } });
+    await journal.attempt(id);
+    assert.equal(received[0].completion.mediaRequestId, "uuid");
+    assert.equal(received[0].raw, undefined);
+    assert(Buffer.isBuffer(received[0].media.buffer));
+    assert.equal(journal.pending, 0);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

@@ -379,4 +379,61 @@ describe("MessageComposer — foco com preventScroll (C2)", () => {
     });
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
   });
+
+  it("renderiza selo 'Encaminhada', aciona encaminhamento em mensagens prontas e bloqueia anexos em grupos", async () => {
+    const onForward = vi.fn();
+    root = createRoot(container);
+    const messages = [
+      makeMessage("m-fwd", {
+        content: "Aviso repassado",
+        is_forwarded: true,
+      }),
+      makeMessage("m-pending-doc", {
+        message_type: "document",
+        media_filename: "contrato.pdf",
+        media_download_status: "pending",
+      }),
+    ];
+    await act(async () => {
+      root!.render(
+        <ConversationPanel
+          {...baseProps(messages, {
+            mode: "supabase",
+            onSendMessage: async () => undefined,
+            onSendMedia: async () => null,
+            onForwardMessage: onForward,
+          })}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain("Encaminhada");
+    const forwardButtons = Array.from(
+      container.querySelectorAll('button[aria-label="Encaminhar mensagem"]'),
+    ) as HTMLButtonElement[];
+    expect(forwardButtons.length).toBe(2);
+    expect(forwardButtons[0].disabled).toBe(false);
+    expect(forwardButtons[1].disabled).toBe(true);
+
+    await act(async () => {
+      forwardButtons[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(onForward).toHaveBeenCalledWith(messages[0]);
+
+    // Em conversa de grupo, os botões de envio de mídia/áudio não são expostos
+    await act(async () => {
+      root!.render(
+        <ConversationPanel
+          {...baseProps(messages, {
+            mode: "supabase",
+            conversation: { ...makeConversation(), chat_type: "group" },
+            onSendMessage: async () => undefined,
+            onSendMedia: async () => null,
+          })}
+        />,
+      );
+    });
+    expect(container.querySelector('button[aria-label="Anexar arquivo"]')).toBeNull();
+  });
 });
+

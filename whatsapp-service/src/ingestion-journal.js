@@ -22,7 +22,7 @@ export class IngestionJournal {
     this.healthy = true;
   }
   async init() {
-    if (!this.ready) this.ready = this.initialize();
+    if (!this.ready) this.ready = this.initialize().catch((error) => { this.healthy = false; throw error; });
     return this.ready;
   }
   async initialize() {
@@ -51,13 +51,17 @@ export class IngestionJournal {
       const bytes = await readFile(this.path(id));
       const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12));
       decipher.setAuthTag(bytes.subarray(12, 28));
-      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(), (_key, value) => value?.type === "Buffer" && Array.isArray(value.data) ? Buffer.from(value.data) : value);
+      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(), (_key, value) => {
+        if (value?.type === "BufferBase64" && typeof value.data === "string") return Buffer.from(value.data, "base64");
+        return value?.type === "Buffer" && Array.isArray(value.data) ? Buffer.from(value.data) : value;
+      });
     } catch (error) { if (error.code === "ENOENT") return null; throw error; }
   }
   async write(id, record) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const body = Buffer.concat([cipher.update(JSON.stringify(record)), cipher.final()]);
+    const body = Buffer.concat([cipher.update(JSON.stringify(record, (_key, value) => value?.type === "Buffer" && Array.isArray(value.data)
+      ? { type: "BufferBase64", data: Buffer.from(value.data).toString("base64") } : value)), cipher.final()]);
     const bytes = Buffer.concat([iv, cipher.getAuthTag(), body]);
     const temporary = `${this.path(id)}.${randomBytes(6).toString("hex")}.tmp`;
     const file = await open(temporary, "wx", 0o600);
@@ -78,7 +82,16 @@ export class IngestionJournal {
   async stage(id, payload) {
     await this.init();
     return this.locked(id, async () => {
-      if (await this.read(id)) return;
+      const existing = await this.read(id);
+      if (existing) {
+        // An upsert echo can be staged before the authoritative outbound
+        // callback. Upgrade its record with bytes/claim completion; never let
+        // an echo erase recovery data needed to finish an already-sent request.
+        if (payload.origin === "outbound" || payload.completion || payload.media?.buffer) {
+          await this.write(id, { ...existing, payload: { ...existing.payload, ...payload, raw: payload.raw } });
+        }
+        return;
+      }
       await this.write(id, { version: 1, payload, attempts: 0, nextAttempt: 0 });
       this.pending += 1;
     });
@@ -134,7 +147,7 @@ export class IngestionJournal {
         await this.deliver(id, record).catch((error) => {
           // Circuit-break on outages; a poison validation record must NOT
           // starve otherwise valid entries. Pending records are never dropped.
-          unavailable = error.status == null || error.status === 429 || error.status >= 500;
+          unavailable = error.code !== "identity_mapping_pending" && (error.status == null || error.status === 429 || error.status >= 500);
         });
       });
     }

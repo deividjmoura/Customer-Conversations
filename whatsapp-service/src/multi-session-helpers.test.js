@@ -242,3 +242,11 @@ test("marcadores de sessão têm nomes estáveis", () => {
   assert.equal(SESSION_MARKERS.disabled, "session.disabled");
   assert.equal(SESSION_MARKERS.loggedOut, "session.logged-out");
 });
+
+test("parseConnectionPath reconhece a rota send-media por conexão", () => {
+  assert.deepEqual(parseConnectionPath(`/connections/${SECOND_ID}/send-media`), {
+    connectionId: SECOND_ID,
+    action: "send-media",
+  });
+});
+

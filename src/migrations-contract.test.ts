@@ -235,3 +235,67 @@ describe("0031 — identidade independente de chats WhatsApp", () => {
     expect(sql0031).toContain("c.chat_type");
   });
 });
+
+describe("0032 — documentos no pipeline v2 e idempotência de mídia outbound (#62)", () => {
+  const sql0032 = readMigration("0032_whatsapp_document_and_outbound_media.sql");
+  const attachV2Body = functionBody(
+    sql0032,
+    "create or replace function public.attach_baileys_message_media_v2(",
+  );
+
+  it("mantém o bucket whatsapp-media privado e estende a allowlist para documentos", () => {
+    expect(sql0032).toContain("'whatsapp-media'");
+    expect(sql0032).toContain("public = false");
+    expect(sql0032).toContain("'application/pdf'");
+    expect(sql0032).toContain("'application/vnd.openxmlformats-officedocument.wordprocessingml.document'");
+  });
+
+  it("estende attach_baileys_message_media_v2 para document preservando isolamento por chat_jid", () => {
+    expect(attachV2Body).toContain("p_chat_jid text");
+    expect(attachV2Body).toContain("and c.chat_jid = p_chat_jid");
+    expect(attachV2Body).toContain("and m.message_type in ('image', 'audio', 'video', 'document')");
+    expect(sql0032).toContain("grant execute on function public.attach_baileys_message_media_v2(");
+  });
+
+  it("protege as RPCs de idempotência outbound e órfãos com service_role", () => {
+    expect(sql0032).toContain("claim_whatsapp_outbound_media_request");
+    expect(sql0032).toContain("complete_whatsapp_outbound_media_request");
+    expect(sql0032).toContain("release_whatsapp_outbound_media_request");
+    expect(sql0032).toContain("list_orphaned_whatsapp_media");
+    expect(sql0032).toContain("revoke all on public.whatsapp_outbound_media_requests");
+  });
+});
+
+describe("0033 — encaminhamento de mensagens com escopo de tenant (#61)", () => {
+  const sql0033 = readMigration("0033_message_forwarding.sql");
+  const forwardAuthBody = functionBody(
+    sql0033,
+    "create or replace function public.authorize_message_forward(",
+  );
+  const markForwardBody = functionBody(
+    sql0033,
+    "create or replace function public.mark_baileys_message_forwarded(",
+  );
+
+  it("adiciona metadados de encaminhamento e atualiza list_conversation_messages", () => {
+    expect(sql0033).toContain("add column if not exists is_forwarded boolean not null default false");
+    expect(sql0033).toContain("add column if not exists forwarded_from_message_id uuid");
+    expect(sql0033).toContain("create or replace function public.list_conversation_messages(");
+  });
+
+  it("valida mesmo tenant, papel admin, chat direto e conexão ativa antes de encaminhar", () => {
+    expect(forwardAuthBody).toContain("v_profile_role <> 'admin'");
+    expect(forwardAuthBody).toContain("private.current_org_id()");
+    expect(forwardAuthBody).toContain("same_conversation_forward");
+    expect(forwardAuthBody).toContain("target_chat_unsupported");
+    expect(forwardAuthBody).toContain("target_connection_inactive");
+    expect(forwardAuthBody).toContain("source_media_unavailable");
+  });
+
+  it("impede vínculo cross-tenant em mark_baileys_message_forwarded e restringe a service_role", () => {
+    expect(markForwardBody).toContain("current_setting('role', true)");
+    expect(markForwardBody).toContain("cross_tenant_forward_reference");
+    expect(sql0033).toContain("grant execute on function public.mark_baileys_message_forwarded(");
+  });
+});
+

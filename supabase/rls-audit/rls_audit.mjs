@@ -509,6 +509,251 @@ async function main() {
   }
   await c.end();
 
+  // ===== 0032 & 0033: Documentos v2 com chat_jid, idempotência outbound e encaminhamento (#62 + #61) =====
+  {
+    const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await su.connect();
+    const sc2 = await serviceClient();
+    const clientA = await authedClient(F.uidA);
+
+    // 1. authenticated não pode chamar RPCs service_role de 0032 e 0033
+    await expectError(
+      clientA.query(
+        "select public.claim_whatsapp_outbound_media_request($1, gen_random_uuid(), repeat('a', 64))",
+        [F.connA],
+      ),
+      "authenticated: claim_whatsapp_outbound_media_request rejeita",
+      "42501",
+    );
+    await expectError(
+      clientA.query("select * from public.list_orphaned_whatsapp_media(10)"),
+      "authenticated: list_orphaned_whatsapp_media rejeita",
+      "42501",
+    );
+    await expectError(
+      clientA.query(
+        "select public.claim_whatsapp_outbound_text_request($1, gen_random_uuid(), repeat('b', 64))",
+        [F.connA],
+      ),
+      "authenticated: claim_whatsapp_outbound_text_request rejeita",
+      "42501",
+    );
+    await expectError(
+      clientA.query(
+        "select public.mark_baileys_message_forwarded($1, '554791111111@s.whatsapp.net', 'ext-a1', null)",
+        [F.connA],
+      ),
+      "authenticated: mark_baileys_message_forwarded rejeita",
+      "42501",
+    );
+
+    // 2. Ingestão de documentos com mesmo external_message_id em chat direto e grupo:
+    //    attach_baileys_message_media_v2 deve isolar por chat_jid e aceitar message_type = 'document'.
+    const directDoc = await sc2.query(
+      "select public.ingest_baileys_message_v3($1,'shared-doc-id','inbound','document','Proposta','+554791111111','Cliente A','Cliente A',now(),'application/pdf','proposta.pdf',1024,'live','554791111111@s.whatsapp.net','direct',null,'554791111111@s.whatsapp.net') as result",
+      [F.connA],
+    );
+    const groupDoc = await sc2.query(
+      "select public.ingest_baileys_message_v3($1,'shared-doc-id','inbound','document',null,null,null,'Ana',now(),'application/pdf','ata.pdf',2048,'live','120363012345678901@g.us','group','Grupo A','554791111111@s.whatsapp.net') as result",
+      [F.connA],
+    );
+    const directDocMsgId = directDoc.rows[0].result?.message_id;
+    const groupDocMsgId = groupDoc.rows[0].result?.message_id;
+    const groupConvId = groupDoc.rows[0].result?.conversation_id;
+
+    const pendingDirectDoc = await su.query(
+      "select media_download_status from public.messages where id = $1",
+      [directDocMsgId],
+    );
+    check(
+      "0032: trigger marca documento recém-ingerido como pending",
+      pendingDirectDoc.rows[0]?.media_download_status === "pending",
+    );
+
+    const directDocPath = `${F.connA}/direct-shared-doc.pdf`;
+    await sc2.query(
+      "select public.attach_baileys_message_media_v2($1,'shared-doc-id',$2,'application/pdf','proposta.pdf',1024,false,'ready','554791111111@s.whatsapp.net')",
+      [F.connA, directDocPath],
+    );
+    const afterAttachDirect = await su.query(
+      "select media_download_status, media_storage_path from public.messages where id = $1",
+      [directDocMsgId],
+    );
+    const afterAttachGroup = await su.query(
+      "select media_download_status, media_storage_path from public.messages where id = $1",
+      [groupDocMsgId],
+    );
+    check(
+      "0032: attach_baileys_message_media_v2 associa documento apenas ao chat_jid alvo",
+      afterAttachDirect.rows[0]?.media_download_status === "ready"
+        && afterAttachDirect.rows[0]?.media_storage_path === directDocPath
+        && afterAttachGroup.rows[0]?.media_download_status === "pending"
+        && afterAttachGroup.rows[0]?.media_storage_path === null,
+    );
+
+    // 3. Idempotência outbound de mídia + limpeza de órfãos (0032)
+    const mediaReqId = "b1e2a3c4-d5f6-4789-8123-456789abcdef";
+    const claim1 = (await sc2.query(
+      "select public.claim_whatsapp_outbound_media_request($1,$2,repeat('c',64)) as res",
+      [F.connA, mediaReqId],
+    )).rows[0].res;
+    const claim2Mismatch = (await sc2.query(
+      "select public.claim_whatsapp_outbound_media_request($1,$2,repeat('d',64)) as res",
+      [F.connA, mediaReqId],
+    )).rows[0].res;
+    await sc2.query(
+      "select public.complete_whatsapp_outbound_media_request($1,$2,'ext-media-sent-1',true)",
+      [F.connA, mediaReqId],
+    );
+    const claim3Duplicate = (await sc2.query(
+      "select public.claim_whatsapp_outbound_media_request($1,$2,repeat('c',64)) as res",
+      [F.connA, mediaReqId],
+    )).rows[0].res;
+    check(
+      "0032: idempotência de mídia reivindica uma vez, detecta mismatch e devolve envio concluído",
+      claim1?.claimed === true
+        && claim2Mismatch?.claimed === false
+        && claim2Mismatch?.payloadMismatch === true
+        && claim3Duplicate?.status === "sent"
+        && claim3Duplicate?.messageId === "ext-media-sent-1"
+        && claim3Duplicate?.mediaStored === true,
+    );
+
+    await su.query(
+      "insert into storage.objects (bucket_id, name, created_at) values ('whatsapp-media', $1, now() - interval '2 hours'), ('whatsapp-media', $2, now() - interval '2 hours'), ('whatsapp-media', $3, now())",
+      [directDocPath, `${F.connA}/orphan-old.pdf`, `${F.connA}/orphan-recent.pdf`],
+    );
+    const orphans = await sc2.query("select * from public.list_orphaned_whatsapp_media(50)");
+    const orphanPaths = orphans.rows.map((r) => r.storage_path);
+    check(
+      "0032: list_orphaned_whatsapp_media lista apenas objetos antigos sem mensagem associada",
+      orphanPaths.includes(`${F.connA}/orphan-old.pdf`)
+        && !orphanPaths.includes(directDocPath)
+        && !orphanPaths.includes(`${F.connA}/orphan-recent.pdf`),
+    );
+
+    // 4. Encaminhamento (#61 / 0033): conexão desconectada, cross-tenant, grupo e fluxo válido
+    const convA2Row = await su.query(
+      "select id from public.conversations where organization_id = $1 and customer_id = (select id from public.customers where organization_id = $1 and phone_number = '+554791333333')",
+      [F.orgA],
+    );
+    const convA2 = convA2Row.rows[0]?.id;
+    const msgARow = await su.query(
+      "select id, content from public.messages where conversation_id = $1 and external_message_id = 'ext-a1'",
+      [F.convA],
+    );
+    const msgAId = msgARow.rows[0]?.id;
+    const msgBRow = await su.query(
+      "select id from public.messages where conversation_id = $1 and external_message_id = 'ext-b1'",
+      [F.convB],
+    );
+    const msgBId = msgBRow.rows[0]?.id;
+
+    // Neste ponto F.connA ainda está 'disconnected' (linha 292): deve bloquear encaminhamento!
+    await expectError(
+      clientA.query("select public.authorize_message_forward($1,$2,$3)", [F.convA, msgAId, convA2]),
+      "0033: authorize_message_forward bloqueia destino com conexão desconectada",
+      "22023",
+    );
+
+    // Reconecta F.connA para validar demais cenários
+    await sc2.query("select * from public.set_baileys_connection_status($1,'connected')", [F.connA]);
+
+    await expectError(
+      clientA.query("select public.authorize_message_forward($1,$2,$3)", [F.convA, msgAId, F.convA]),
+      "0033: authorize_message_forward bloqueia encaminhar para a mesma conversa",
+      "22023",
+    );
+    await expectError(
+      clientA.query("select public.authorize_message_forward($1,$2,$3)", [F.convA, msgAId, groupConvId]),
+      "0033: authorize_message_forward bloqueia encaminhar para conversa de grupo",
+      "22023",
+    );
+    await expectError(
+      clientA.query("select public.authorize_message_forward($1,$2,$3)", [F.convB, msgBId, convA2]),
+      "0033: authorize_message_forward bloqueia origem de outro tenant",
+      "22023",
+    );
+    await expectError(
+      clientA.query("select public.authorize_message_forward($1,$2,$3)", [F.convA, msgAId, F.convB]),
+      "0033: authorize_message_forward bloqueia destino de outro tenant",
+      "22023",
+    );
+    await expectError(
+      clientA.query(
+        "select public.authorize_message_forward($1,$2,$3)",
+        [F.convA, msgAId, F.convAWithForeignConnection],
+      ),
+      "0033: authorize_message_forward bloqueia conexão vinculada a outro tenant",
+      "22023",
+    );
+    await expectError(
+      clientA.query(
+        "select public.authorize_message_forward($1,$2,$3)",
+        [groupConvId, groupDocMsgId, convA2],
+      ),
+      "0033: authorize_message_forward bloqueia mídia ainda pendente",
+      "22023",
+    );
+
+    const authForwardText = (await clientA.query(
+      "select public.authorize_message_forward($1,$2,$3) as scope",
+      [F.convA, msgAId, convA2],
+    )).rows[0].scope;
+    const authForwardDoc = (await clientA.query(
+      "select public.authorize_message_forward($1,$2,$3) as scope",
+      [F.convA, directDocMsgId, convA2],
+    )).rows[0].scope;
+    check(
+      "0033: authorize_message_forward autoriza texto e documento prontos dentro do mesmo tenant",
+      authForwardText?.target_connection_id === F.connA
+        && authForwardText?.target_phone === "+554791333333"
+        && authForwardText?.content === "Olá A"
+        && authForwardDoc?.message_type === "document"
+        && authForwardDoc?.media_storage_path === directDocPath,
+    );
+
+    // Simula persistência da mensagem encaminhada em convA2 e marcação de metadados
+    await sc2.query(
+      "select public.ingest_baileys_message_v3($1,'fwd-msg-1','outbound','text','Olá A','+554791333333','Nome recebido do WhatsApp',null,now(),null,null,null,'live','554791333333@s.whatsapp.net','direct',null,null)",
+      [F.connA],
+    );
+    await expectError(
+      sc2.query(
+        "select public.mark_baileys_message_forwarded($1,'554791333333@s.whatsapp.net','fwd-msg-1',$2)",
+        [F.connA, msgBId],
+      ),
+      "0033: mark_baileys_message_forwarded rejeita referência de mensagem de outro tenant",
+      "42501",
+    );
+    await sc2.query(
+      "select public.mark_baileys_message_forwarded($1,'554791333333@s.whatsapp.net','fwd-msg-1',$2)",
+      [F.connA, msgAId],
+    );
+
+    const listedTarget = await clientA.query(
+      "select id, content, is_forwarded, forwarded_from_message_id from public.list_conversation_messages($1, 20)",
+      [convA2],
+    );
+    const forwardedRow = listedTarget.rows.find((r) => r.is_forwarded === true);
+    const originalAfter = await su.query(
+      "select content, is_forwarded, forwarded_from_message_id from public.messages where id = $1",
+      [msgAId],
+    );
+    check(
+      "0033: mensagem encaminhada aparece no destino com referência à origem e preserva original intacta",
+      forwardedRow?.content === "Olá A"
+        && forwardedRow?.forwarded_from_message_id === msgAId
+        && originalAfter.rows[0]?.content === "Olá A"
+        && originalAfter.rows[0]?.is_forwarded === false
+        && originalAfter.rows[0]?.forwarded_from_message_id === null,
+    );
+
+    await clientA.end();
+    await sc2.end();
+    await su.end();
+  }
+
   // ===== Resumo =====
   const pass = results.filter((r) => r.ok).length;
   const fail = results.filter((r) => !r.ok).length;

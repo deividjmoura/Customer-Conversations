@@ -49,9 +49,58 @@ function createFakeSocket() {
     async sendMessage(jid, payload) {
       socket.sentMessages = socket.sentMessages ?? [];
       socket.sentMessages.push({ jid, payload });
+      let message;
+      if (payload.document) {
+        message = {
+          documentMessage: {
+            mimetype: payload.mimetype,
+            fileName: payload.fileName,
+            caption: payload.caption,
+            fileLength: payload.document.length,
+            contextInfo: payload.contextInfo,
+          },
+        };
+      } else if (payload.image) {
+        message = {
+          imageMessage: {
+            mimetype: payload.mimetype,
+            caption: payload.caption,
+            fileLength: payload.image.length,
+            contextInfo: payload.contextInfo,
+          },
+        };
+      } else if (payload.audio) {
+        message = {
+          audioMessage: {
+            mimetype: payload.mimetype,
+            ptt: payload.ptt === true,
+            fileLength: payload.audio.length,
+            contextInfo: payload.contextInfo,
+          },
+        };
+      } else if (payload.video) {
+        message = {
+          videoMessage: {
+            mimetype: payload.mimetype,
+            gifPlayback: payload.gifPlayback === true,
+            caption: payload.caption,
+            fileLength: payload.video.length,
+            contextInfo: payload.contextInfo,
+          },
+        };
+      } else if (payload.contextInfo) {
+        message = {
+          extendedTextMessage: {
+            text: payload.text,
+            contextInfo: payload.contextInfo,
+          },
+        };
+      } else {
+        message = { conversation: payload.text };
+      }
       const sent = {
         key: { id: `outbound-${socket.sentMessages.length}`, fromMe: true, remoteJid: jid },
-        message: { conversation: payload.text },
+        message,
         messageTimestamp: Math.floor(Date.now() / 1000),
       };
       return sent;
@@ -70,10 +119,16 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const calls = [];
   const mediaUploads = [];
   const mediaStatuses = [];
+  const mediaClaims = new Map();
+  const textClaims = new Map();
+  const forwardedMarks = [];
   return {
     calls,
     mediaUploads,
     mediaStatuses,
+    mediaClaims,
+    textClaims,
+    forwardedMarks,
     async listConnections() {
       return connections;
     },
@@ -100,6 +155,72 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     },
     async setMediaStatus(connectionId, externalMessageId, status, metadata) {
       mediaStatuses.push({ connectionId, externalMessageId, status, metadata });
+    },
+    async claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
+      const key = `${connectionId}:${requestId}`;
+      const existing = mediaClaims.get(key);
+      if (!existing) {
+        mediaClaims.set(key, { status: "pending", mediaSha256, messageId: null, mediaStored: false });
+        return { claimed: true, status: "pending", messageId: null, mediaStored: false, payloadMismatch: false };
+      }
+      if (existing.mediaSha256 !== mediaSha256) {
+        return {
+          claimed: false,
+          status: existing.status,
+          messageId: existing.messageId,
+          mediaStored: existing.mediaStored,
+          payloadMismatch: true,
+        };
+      }
+      return {
+        claimed: false,
+        status: existing.status,
+        messageId: existing.messageId,
+        mediaStored: existing.mediaStored,
+        payloadMismatch: false,
+      };
+    },
+    async completeOutboundMediaRequest(connectionId, requestId, externalMessageId, mediaStored) {
+      const key = `${connectionId}:${requestId}`;
+      const existing = mediaClaims.get(key);
+      if (!existing) return false;
+      mediaClaims.set(key, { ...existing, status: "sent", messageId: externalMessageId, mediaStored });
+      return true;
+    },
+    async releaseOutboundMediaRequest(connectionId, requestId) {
+      return mediaClaims.delete(`${connectionId}:${requestId}`);
+    },
+    async claimOutboundTextRequest(connectionId, requestId, payloadSha256) {
+      const key = `${connectionId}:${requestId}`;
+      const existing = textClaims.get(key);
+      if (!existing) {
+        textClaims.set(key, { status: "pending", payloadSha256, messageId: null });
+        return { claimed: true, status: "pending", messageId: null, payloadMismatch: false };
+      }
+      if (existing.payloadSha256 !== payloadSha256) {
+        return { claimed: false, status: existing.status, messageId: existing.messageId, payloadMismatch: true };
+      }
+      return { claimed: false, status: existing.status, messageId: existing.messageId, payloadMismatch: false };
+    },
+    async completeOutboundTextRequest(connectionId, requestId, externalMessageId) {
+      const key = `${connectionId}:${requestId}`;
+      const existing = textClaims.get(key);
+      if (!existing) return false;
+      textClaims.set(key, { ...existing, status: "sent", messageId: externalMessageId });
+      return true;
+    },
+    async releaseOutboundTextRequest(connectionId, requestId) {
+      return textClaims.delete(`${connectionId}:${requestId}`);
+    },
+    async markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId) {
+      forwardedMarks.push({ connectionId, chatJid, externalMessageId, forwardedFromMessageId });
+      return true;
+    },
+    async listOrphanedMedia() {
+      return [];
+    },
+    async deleteMediaObject() {
+      return true;
     },
   };
 }
@@ -1893,4 +2014,245 @@ test("reconciliação recente solicita histórico sem reenviar; resposta request
     assert.equal(saved.event.external_message_id, "missed-while-disconnected");
     assert.equal(socket.sentMessages, undefined);
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("envia mídia (PDF/áudio/vídeo) com idempotência durável, preserva chatJid e deduplica retries", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  const requestId = "33333333-3333-4333-8333-333333333333";
+  const pdfBase64 = Buffer.from("%PDF-1.7\nproposta comercial").toString("base64");
+
+  const first = await runtime.sendMedia(LEGACY_ID, "5547991112222", {
+    base64: pdfBase64,
+    mimeType: "application/pdf",
+    filename: "proposta.pdf",
+    caption: "Segue proposta",
+    requestId,
+  });
+  assert.equal(first.messageId, "outbound-1");
+  assert.equal(first.mediaStored, true);
+  assert.equal(first.duplicate, undefined);
+  assert.equal(socket.sentMessages.length, 1);
+  assert.equal(supabase.mediaUploads.length, 1);
+  assert.equal(supabase.mediaUploads[0].metadata.chatJid, "5547991112222@s.whatsapp.net");
+  assert.equal(supabase.mediaUploads[0].metadata.filename, "proposta.pdf");
+
+  // Retry com a mesma requestId e payload idêntico não reenvia no socket
+  const duplicate = await runtime.sendMedia(LEGACY_ID, "5547991112222", {
+    base64: pdfBase64,
+    mimeType: "application/pdf",
+    filename: "proposta.pdf",
+    caption: "Segue proposta",
+    requestId,
+  });
+  assert.equal(duplicate.messageId, "outbound-1");
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(socket.sentMessages.length, 1);
+
+  // Mesma requestId com payload divergente retorna conflito 409
+  await assert.rejects(
+    () =>
+      runtime.sendMedia(LEGACY_ID, "5547991112222", {
+        base64: pdfBase64,
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        caption: "Outra legenda",
+        requestId,
+      }),
+    (err) => err.code === "media_request_payload_mismatch" && err.status === 409,
+  );
+
+  // Mesma requestId para OUTRO destinatário também é rejeitada como payload divergente
+  await assert.rejects(
+    () =>
+      runtime.sendMedia(LEGACY_ID, "5547998887777", {
+        base64: pdfBase64,
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        caption: "Segue proposta",
+        requestId,
+      }),
+    (err) => err.code === "media_request_payload_mismatch" && err.status === 409,
+  );
+
+  // Falha ambígua após chamar socket.sendMessage preserva claim pending (impede reenvio cego)
+  const ambiguousReqId = "77777777-7777-4777-8777-777777777777";
+  const origSendMessage = socket.sendMessage;
+  socket.sendMessage = async () => {
+    throw new Error("socket_reset_after_write");
+  };
+  await assert.rejects(
+    () =>
+      runtime.sendMedia(LEGACY_ID, "5547991112222", {
+        base64: pdfBase64,
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        caption: "Segue proposta",
+        requestId: ambiguousReqId,
+      }),
+    (err) => err.code === "send_media_failed" && err.status === 502,
+  );
+  socket.sendMessage = origSendMessage;
+  await assert.rejects(
+    () =>
+      runtime.sendMedia(LEGACY_ID, "5547991112222", {
+        base64: pdfBase64,
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        caption: "Segue proposta",
+        requestId: ambiguousReqId,
+      }),
+    (err) => err.code === "media_request_in_progress" && err.status === 409,
+  );
+
+  // Baixa documentos inbound (incluindo grupos) preservando chatJid
+  await socket.emit("messages.upsert", {
+    type: "notify",
+    messages: [
+      {
+        key: {
+          id: "inbound-doc-group-1",
+          remoteJid: "120363012345678901@g.us",
+          participant: "5547991112222@s.whatsapp.net",
+          fromMe: false,
+        },
+        pushName: "Cliente",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: {
+          documentMessage: {
+            mimetype: "application/pdf",
+            fileName: "contrato.pdf",
+            fileLength: 5,
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 2), true);
+  assert.equal(supabase.mediaUploads[1].externalMessageId, "inbound-doc-group-1");
+  assert.equal(supabase.mediaUploads[1].metadata.chatJid, "120363012345678901@g.us");
+
+  await runtime.shutdown();
+});
+
+test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita idempotência de requestId", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  const originId = "44444444-4444-4444-8444-444444444444";
+  const textReqId = "55555555-5555-4555-8555-555555555555";
+  const sentText = await runtime.send(LEGACY_ID, "5547993334444", "Mensagem encaminhada", {
+    requestId: textReqId,
+    isForwarded: true,
+    forwardedFromMessageId: originId,
+  });
+  assert.equal(sentText.messageId, "outbound-1");
+  assert.equal(socket.sentMessages[0].payload.contextInfo.isForwarded, true);
+  assert.equal(supabase.forwardedMarks.length, 1);
+  assert.deepEqual(supabase.forwardedMarks[0], {
+    connectionId: LEGACY_ID,
+    chatJid: "5547993334444@s.whatsapp.net",
+    externalMessageId: "outbound-1",
+    forwardedFromMessageId: originId,
+  });
+
+  // Retry idempotente do mesmo encaminhamento de texto não duplica envio
+  const retryText = await runtime.send(LEGACY_ID, "5547993334444", "Mensagem encaminhada", {
+    requestId: textReqId,
+    isForwarded: true,
+    forwardedFromMessageId: originId,
+  });
+  assert.equal(retryText.duplicate, true);
+  assert.equal(retryText.messageId, "outbound-1");
+  assert.equal(socket.sentMessages.length, 1);
+
+  // Encaminhamento de mídia (vídeo MP4) inclui contextInfo e grava vínculo de origem
+  const mp4Base64 = Buffer.from("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00").toString("base64");
+  const sentVideo = await runtime.sendMedia(LEGACY_ID, "5547993334444", {
+    base64: mp4Base64,
+    mimeType: "video/mp4",
+    filename: "video.mp4",
+    caption: "Vídeo encaminhado",
+    requestId: "66666666-6666-4666-8666-666666666666",
+    isForwarded: true,
+    forwardedFromMessageId: originId,
+  });
+  assert.equal(sentVideo.messageId, "outbound-2");
+  assert.equal(socket.sentMessages[1].payload.contextInfo.isForwarded, true);
+  assert.equal(supabase.forwardedMarks.length, 3); // 1 envio + 1 garantia em retry + 1 vídeo
+  assert.equal(supabase.forwardedMarks[2].externalMessageId, "outbound-2");
+
+  await runtime.shutdown();
+});
+
+
+test("texto web com UUID funciona sobre 0031 mesmo se RPCs de 0033 não existem", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: "synthetic-owner" };
+  supabase.claimOutboundTextRequest = async () => { assert.fail("ordinary text must not need 0033"); };
+  try {
+    const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f633" };
+    const first = await runtime.send(SECOND_ID, "5511999999999", "synthetic text", options);
+    const again = await runtime.send(SECOND_ID, "5511999999999", "synthetic text", options);
+    assert.equal(first.messageId, again.messageId);
+    assert.equal(session.socket.sentMessages.length, 1);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("mídia já entregue com DB indisponível recupera bytes/claim no restart sem resend", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  session.socket = socket;
+  socket.user = { id: "synthetic-owner" };
+  const ingest = supabase.ingest;
+  supabase.ingest = async () => { throw new Error("synthetic DB outage"); };
+  const media = { base64: Buffer.from("%PDF-1.7\nsynthetic").toString("base64"), mimeType: "application/pdf", filename: "synthetic.pdf", requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f634" };
+  let restarted;
+  try {
+    await assert.rejects(runtime.sendMedia(SECOND_ID, "5511999999999", media), (error) => error.code === "send_media_persist_failed");
+    assert.equal(socket.sentMessages.length, 1);
+    assert.equal(runtime.journal.pending, 1);
+    await runtime.shutdown();
+    supabase.ingest = ingest;
+    restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase });
+    const next = restarted.getSession(SECOND_ID);
+    next.socket = createFakeSocket();
+    next.socket.user = { id: "synthetic-owner" };
+    await restarted.journal.init();
+    const { readdir, readFile } = await import("node:fs/promises");
+    const id = (await readdir(restarted.journal.directory)).find((name) => name.endsWith(".wal")).slice(0, -4);
+    const record = await restarted.journal.read(id);
+    assert.equal(record.payload.completion.mediaRequestId, media.requestId);
+    assert(Buffer.isBuffer(record.payload.media.buffer));
+    const encrypted = await readFile(restarted.journal.path(id));
+    assert(!encrypted.toString().includes("%PDF"));
+    await restarted.journal.attempt(id);
+    assert.equal(restarted.journal.pending, 0);
+    const duplicate = await restarted.sendMedia(SECOND_ID, "5511999999999", media);
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(next.socket.sentMessages, undefined);
+    assert.equal(supabase.mediaUploads.length, 1);
+  } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
 });

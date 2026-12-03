@@ -59,6 +59,9 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 27 | `0028_scoped_outbound_send_authorization.sql` | RPC `send_outbound_message`: autoriza envio apenas para admin e valida tenant da conversa, conexão WhatsApp e cliente/telefone antes de devolver `connection_id` e telefone ao servidor. |
 | 28 | `0029_whatsapp_contact_name_sync.sql` | Sincroniza nomes de contatos recebidos pelo Baileys, com isolamento por conexão e organização. |
 | 29 | `0030_customer_profile_names_and_avatars.sql` | Sincroniza nome verificado e URL de foto de perfil do WhatsApp; RPC restrita a `service_role`. |
+| 30 | `0031_whatsapp_group_broadcast_chats.sql` | Identidade de chat (`chat_jid`, `chat_type`, `chat_name`, `sender_jid`) para conversas individuais, grupos e listas de transmissão; `ingest_baileys_message_v3` e `attach_baileys_message_media_v2`. |
+| 31 | `0032_whatsapp_document_and_outbound_media.sql` | Suporte a documentos no bucket privado `whatsapp-media`, atualização de `attach_baileys_message_media` (v1 e v2), idempotência durável de mídia outbound (`whatsapp_outbound_media_requests`) e listagem de objetos órfãos. |
+| 32 | `0033_message_forwarding.sql` | Metadados de encaminhamento (`is_forwarded`, `forwarded_from_message_id`), atualização de `list_conversation_messages`, idempotência de texto outbound (`whatsapp_outbound_text_requests`), `mark_baileys_message_forwarded` (`service_role`) e `authorize_message_forward` (`authenticated` admin da organização). |
 
 ### Status das migrations (verificado em 2026-12-02)
 
@@ -90,7 +93,10 @@ A auditoria automatizada de PostgreSQL no GitHub Actions aplica as migrations em
 | `mark_conversation_read(conversation_id)` | `authenticated` (membro) | Zera o contador de não lidas, idempotente. |
 | `list_conversation_messages(conversation_id, limit, before_sent_at, before_id)` | `authenticated` (membro) | Paginação por cursor estável dentro da organização. |
 | `record_admin_access(...)` | `authenticated` | Auditoria de leitura e ações administrativas autorizadas. |
-| `send_outbound_message(conversation_id)` | `authenticated` (somente admin da organização) | Valida conversa, conexão WhatsApp e cliente/telefone no mesmo tenant; devolve somente o escopo necessário ao backend. |
+| `send_outbound_message(conversation_id)` | `authenticated` (somente admin da organização) | Valida conversa individual (`direct`), conexão WhatsApp e cliente/telefone no mesmo tenant; devolve somente o escopo necessário ao backend. |
+| `authorize_message_forward(source_conversation_id, source_message_id, target_conversation_id)` | `authenticated` (somente admin da organização) | Valida que mensagem/conversa de origem e conversa de destino pertencem à mesma organização, exige conversa de destino `direct` com conexão `connected` e mídia `ready` com prefixo `whatsapp-media` compatível. |
+| `claim_whatsapp_outbound_media_request` / `complete_...` / `release_...` / `list_orphaned_whatsapp_media` | `service_role` | Idempotência durável de envio de arquivos/áudio e inventário de objetos órfãos no Storage privado. |
+| `claim_whatsapp_outbound_text_request` / `complete_...` / `release_...` / `mark_baileys_message_forwarded` | `service_role` | Idempotência durável de texto outbound e gravação de metadados de encaminhamento sem referência cross-tenant. |
 
 Nenhuma dessas RPCs pode ser executada pelo papel `anon`. O navegador não grava linhas diretamente em `messages`: o envio de texto é uma ação explícita de administrador, autorizada por `send_outbound_message` e encaminhada pelo backend ao serviço Baileys. As escritas diretas do cliente via RLS permanecem limitadas a etiquetas, vínculos, respostas rápidas e notas/workflow conforme grants e políticas específicas.
 

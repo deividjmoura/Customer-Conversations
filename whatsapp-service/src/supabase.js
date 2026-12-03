@@ -20,6 +20,16 @@ function mediaExtension(mimeType) {
     "audio/webm": "webm",
     "video/mp4": "mp4",
     "video/3gpp": "3gp",
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "text/csv": "csv",
+    "application/rtf": "rtf",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
   };
   return known[String(mimeType || "").toLowerCase()] ?? null;
 }
@@ -185,13 +195,90 @@ export function createSupabaseRpc(config) {
         p_expected_phone: expectedPhone,
       });
     },
+    claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
+      return rpc("claim_whatsapp_outbound_media_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_media_sha256: mediaSha256,
+      });
+    },
+    completeOutboundMediaRequest(connectionId, requestId, externalMessageId, mediaStored) {
+      return rpc("complete_whatsapp_outbound_media_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_external_message_id: externalMessageId,
+        p_media_stored: mediaStored === true,
+      });
+    },
+    releaseOutboundMediaRequest(connectionId, requestId) {
+      return rpc("release_whatsapp_outbound_media_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+      });
+    },
+    claimOutboundTextRequest(connectionId, requestId, payloadSha256) {
+      return rpc("claim_whatsapp_outbound_text_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_payload_sha256: payloadSha256,
+      });
+    },
+    completeOutboundTextRequest(connectionId, requestId, externalMessageId) {
+      return rpc("complete_whatsapp_outbound_text_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_external_message_id: externalMessageId,
+      });
+    },
+    releaseOutboundTextRequest(connectionId, requestId) {
+      return rpc("release_whatsapp_outbound_text_request", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+      });
+    },
+    markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId = null) {
+      return rpc("mark_baileys_message_forwarded", {
+        p_connection_id: connectionId,
+        p_chat_jid: chatJid,
+        p_external_message_id: externalMessageId,
+        p_forwarded_from_message_id: forwardedFromMessageId ?? null,
+      });
+    },
+    listOrphanedMedia(limit = 100) {
+      return rpc("list_orphaned_whatsapp_media", { p_limit: limit });
+    },
+    async deleteMediaObject(storagePath) {
+      if (typeof storagePath !== "string") return false;
+      const parts = storagePath.split("/");
+      if (
+        parts.length !== 2 ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[0]) ||
+        !/^[A-Za-z0-9_-]{1,96}\.[a-z0-9]{1,8}$/.test(parts[1])
+      ) {
+        return false;
+      }
+      const encodedPath = parts.map(encodeURIComponent).join("/");
+      const response = await fetch(
+        `${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`,
+        {
+          method: "DELETE",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!response.ok && response.status !== 404) throw new Error("media_orphan_delete_failed");
+      return true;
+    },
     async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
       if (!Buffer.isBuffer(buffer) || buffer.length < 1 || buffer.length > MAX_MEDIA_BYTES) {
         throw new Error("invalid_media_size");
       }
       const mimeType = String(metadata?.mimeType || "").split(";")[0].trim().toLowerCase();
       const extension = mediaExtension(mimeType);
-      if (!extension || !["image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))) {
+      if (!extension) {
         throw new Error("unsupported_media_type");
       }
       const objectId = createHash("sha256").update(JSON.stringify([metadata?.chatJid ?? "direct", externalMessageId])).digest("hex");
