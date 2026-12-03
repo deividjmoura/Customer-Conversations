@@ -53,15 +53,17 @@ function fixture(): DashboardData {
 let root: Root;
 let container: HTMLDivElement;
 async function render(data = fixture(), initial: string | null = null, phoneScope?: import("@/lib/phone-scope").PhoneScope) {
-  await act(async () => { root.render(<DashboardShell key={`${data.selectedConnectionId}:${data.archived}:${initial}`} data={data} initialConversationId={initial} phoneScope={phoneScope} />); });
+  await act(async () => { root.render(<DashboardShell key={`${data.selectedConnectionId}:${data.archived}:${initial}:${JSON.stringify(phoneScope ?? data.phoneScope)}`} data={data} initialConversationId={initial} phoneScope={phoneScope} />); });
 }
 async function click(element: Element | null) {
   expect(element).not.toBeNull();
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 async function changeConnection(value: string) {
-  const select = container.querySelector<HTMLSelectElement>("#inbox-connection")!;
-  await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
+  if (!target.checked) await act(async () => { target.click(); });
+  const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
+  if (current && current.dataset.connectionId !== value) await act(async () => { current.click(); });
 }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear(); sessionStorage.clear();
@@ -79,7 +81,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlo
 describe("inbox lifecycle isolation", () => {
   it("renders 25 registered connections, only A's cards/counters and no redundant suffix", async () => {
     await render();
-    expect(container.querySelectorAll("#inbox-connection option")).toHaveLength(25);
+    expect(container.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
     expect(container.textContent).toContain("2 não lidas");
     expect(container.textContent).not.toContain("50 não lidas");
     expect(container.textContent).not.toContain("Private B");
@@ -100,8 +102,8 @@ describe("inbox lifecycle isolation", () => {
     expect(container.querySelectorAll("[data-chat]")).toHaveLength(0);
     expect(container.querySelector('[aria-label="Conversas abertas"]')).toBeNull();
     expect(container.querySelector("#customer-info-drawer")).toBeNull();
-    expect(document.cookie).toContain(`cc-inbox-alice=${B}`);
-    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?connection=${B}`);
+    
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=single&connectionIds=${B}`);
     await expect(staleSend("stale text")).rejects.toThrow("Conversa fora");
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(mocks.read).toHaveBeenCalledTimes(readCount);
@@ -115,7 +117,7 @@ describe("inbox lifecycle isolation", () => {
     for (const width of [375, 1440]) {
       Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
       await render({ ...fixture(), selectedConnectionId: "empty-24" });
-      expect(container.querySelector("#inbox-connection")).not.toBeNull();
+      expect(container.querySelector('[aria-label="Filtrar por telefones WhatsApp"]')).not.toBeNull();
       expect(container.querySelectorAll("article")).toHaveLength(0);
       expect(container.textContent).toContain("Nenhuma conversa");
       expect(container.textContent).toContain("0 conversas");
@@ -188,7 +190,7 @@ describe("inbox lifecycle isolation", () => {
 
 const C = "empty-2";
 const singleA = { mode: "single", connectionIds: [A] } as const;
-const both = { mode: "multiple", connectionIds: [A, B] } as const;
+const both: import("@/lib/phone-scope").PhoneScope = { mode: "multiple", connectionIds: [A, B] };
 async function inbound(id: string, connection: string, conversationId = connection === A ? "a" : connection === B ? "b" : "c") {
   await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: {
     id, conversation_id: conversationId, origin_connection_id: connection, direction: "inbound", source: "live", content: "Synthetic incoming",
@@ -219,6 +221,26 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(mocks.chime).toHaveBeenCalledTimes(expected ? 1 : 0);
     expect(mocks.desktop).toHaveBeenCalledTimes(expected ? 1 : 0);
     if (!expected) expect(mocks.router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("opens a B notification without collapsing an A+B inbox to single B", async () => {
+    await render(originsFixture(), null, both);
+    await inbound("multi-b-click", B);
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    const notification = mocks.desktop.mock.calls[0][0];
+    await act(async () => { notification.onClick(); });
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat="b"]')).not.toBeNull();
+  });
+
+  it("opens a notification from B inside an A+B scope without narrowing the filter", async () => {
+    await render(originsFixture(), null, both);
+    await inbound("multi-b-click", B);
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    const notification = mocks.desktop.mock.calls[0][0];
+    await act(async () => { notification.onClick(); });
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat="b"]')).not.toBeNull();
   });
 
   it("blocks delayed origin lookup AND retired subscriptions across A -> B -> A", async () => {
@@ -361,4 +383,32 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
       expect(mocks.router.refresh).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
+  it("selects multiple phones, all phones, then returns to a single phone through the UI", async () => {
+    await render();
+    const phoneB = container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)!;
+    expect(phoneB.checked).toBe(false);
+    await act(async () => { phoneB.click(); });
+    expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)?.checked).toBe(true);
+    expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
+
+    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os telefones") ?? null);
+    expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
+    expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
+
+    const phoneA = container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)!;
+    await act(async () => { phoneA.click(); });
+    expect(phoneA.checked).toBe(true);
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=single&connectionIds=${A}`);
+  });
+  it("shows conversations from two selected phones and all authorized phones", async () => {
+    await render(fixture(), null, { mode: "multiple", connectionIds: [A, B] });
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Private B");
+    await render(fixture(), null, { mode: "all", connectionIds: [] });
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Private B");
+    expect(container.textContent).toContain("Todos os telefones");
+  });
+
 });
