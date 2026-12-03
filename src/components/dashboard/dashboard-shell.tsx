@@ -137,6 +137,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const connectionId = data.selectedConnectionId ?? resolveConnectionId(data.connections);
   const connectionScopeMode: InboxScopeMode = data.connectionScopeMode ?? "single";
   const selectedConnectionIds = data.selectedConnectionIds ?? (connectionId ? [connectionId] : []);
+  const connectionIdForConversation = (id: string) => conversationRows.find((row) => row.id === id)?.whatsapp_connection_id ?? connectionId;
   const [switching, setSwitching] = useState(false);
   const scopeActive = useRef(true);
   const [conversationRows, setConversations] = useState(data.conversations);
@@ -324,7 +325,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         ),
       );
       try {
-        const unreadCount = await markConversationRead(id, fetch, connectionId ?? undefined);
+        const unreadCount = await markConversationRead(id, fetch, connectionIdForConversation(id) ?? undefined);
         setConversations((previous) =>
           previous.map((conversation) =>
             conversation.id === id
@@ -457,8 +458,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       if (!origin?.whatsapp_connection_id) return;
       const notificationOrigin = origin;
-      const originPreferences = isConnectionInInboxScope(notificationOrigin.whatsapp_connection_id, connectionScopeMode, selectedConnectionIds)
-        ? presentationRef.current : loadInboxPresentation(inboxPresentationKey(data.preferenceKey, notificationOrigin.whatsapp_connection_id));
+      const originPreferences = loadInboxPresentation(inboxPresentationKey(data.preferenceKey, notificationOrigin.whatsapp_connection_id));
       if (originPreferences.muted.includes(message.conversation_id)) return;
 
       const isOutOfScreen =
@@ -760,7 +760,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `/api/conversations/${conversationId}/media`);
-        xhr.setRequestHeader("x-whatsapp-connection-id", connectionId ?? "");
+        xhr.setRequestHeader("x-whatsapp-connection-id", connectionIdForConversation(conversationId) ?? "");
         xhr.timeout = 95_000;
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable && event.total > 0) {
