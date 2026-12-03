@@ -376,7 +376,7 @@ export function MessageComposer({
   };
 
   return (
-    <div className="shrink-0 border-t border-line bg-surface-2 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3">
+    <div className="shrink-0 bg-transparent px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3">
       <div className={cn("relative w-full", centered && "mx-auto max-w-[880px]")}>
         {popoverOpen && (
           <div
@@ -531,7 +531,7 @@ export function MessageComposer({
 
         <div
           className={cn(
-            "flex min-h-[52px] items-end gap-1 rounded-lg border border-transparent bg-surface px-2 py-1.5",
+            "flex min-h-[52px] items-end gap-1 rounded-2xl border border-line/70 bg-surface/95 px-2 py-1.5 shadow-e2 backdrop-blur-md",
             "transition-[border-color,box-shadow] duration-150 ease-emphasized",
             "focus-within:border-primary",
           )}
