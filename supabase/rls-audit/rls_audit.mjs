@@ -365,6 +365,10 @@ async function main() {
     );
     const first = inserted.rows[0].result;
     check("service_role: ingere grupo sem criar customer/telefone", first?.conversation_id && first?.message_id);
+    // O papel service_role tem EXECUTE na RPC, mas o shim de CI não replica
+    // todos os GRANTs implícitos do projeto. Leia o resultado via superuser.
+    const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await su.connect();
     const directArgs = [
       F.connA,
       "audit-direct-message-1",
@@ -398,10 +402,6 @@ async function main() {
     );
     check("ingestão direta não duplica conversa existente", directCount.rows[0].n === 1);
 
-    // O papel service_role tem EXECUTE na RPC, mas o shim de CI não replica
-    // todos os GRANTs implícitos do projeto. Leia o resultado via superuser.
-    const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
-    await su.connect();
     const conversation = await su.query(
       "select organization_id, customer_id, chat_type, chat_jid, chat_name from public.conversations where id = $1",
       [first.conversation_id],
