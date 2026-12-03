@@ -6,7 +6,8 @@
 // =====================================================================
 
 import { cookies } from "next/headers";
-import { inboxPreferenceKey, resolveConnectionId, scopeConversations } from "@/lib/inbox-scope";
+import { inboxPreferenceKey, resolveConnectionId } from "@/lib/inbox-scope";
+import { normalizePhoneScope, isConnectionInPhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import type {
   ConversationSummary,
   ConversationTag,
@@ -25,11 +26,15 @@ const MAX_MESSAGE_PAGE_SIZE = 200;
 
 type TagLinkRow = { conversation_id: string; tag_id: string };
 
-export async function getDashboardData(options: { connectionId?: string; archived?: boolean } = {}): Promise<DashboardData | null> {
+export async function getDashboardData(options: { connectionId?: string; phoneScope?: PhoneScope; archived?: boolean } = {}): Promise<DashboardData | null> {
+  const requestedScope = options.phoneScope ? normalizePhoneScope(options.phoneScope) : undefined;
+  const requestedConnection = requestedScope?.mode === "single" ? requestedScope.connectionIds[0] ?? options.connectionId : options.connectionId;
   if (getDataMode() === "demo") {
     const demo = getDemoDashboardData();
-    const selectedConnectionId = resolveConnectionId(demo.connections, options.connectionId);
-    return { ...demo, selectedConnectionId, archived: options.archived === true, conversations: scopeConversations(demo.conversations, selectedConnectionId, options.archived) };
+    const selectedConnectionId = resolveConnectionId(demo.connections, requestedConnection);
+    const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
+    return { ...demo, phoneScope, selectedConnectionId, archived: options.archived === true,
+      conversations: demo.conversations.filter((row) => isConnectionInPhoneScope(phoneScope, row.whatsapp_connection_id, demo.connections.map((c) => c.id)) && Boolean(row.archived_at) === Boolean(options.archived)) };
   }
 
   const supabase = await createClient();
@@ -49,10 +54,15 @@ export async function getDashboardData(options: { connectionId?: string; archive
   const overview = await getConnectionOverview({ withService: profileResult.data?.role === "admin" });
   const preferenceKey = inboxPreferenceKey(user.id);
   const saved = (await cookies()).get(preferenceKey)?.value;
-  const selectedConnectionId = resolveConnectionId(overview.connections, options.connectionId ?? saved);
-  // Always push the connection and archive predicate into PostgREST, never load another inbox.
-  let query = supabase.from("conversation_summaries").select("*")
-    .eq("whatsapp_connection_id", selectedConnectionId ?? "00000000-0000-0000-0000-000000000000");
+  const selectedConnectionId = resolveConnectionId(overview.connections, requestedConnection ?? saved);
+  const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
+  const authorizedIds = overview.connections.map((connection) => connection.id);
+  const scopedIds = authorizedIds.filter((id) => isConnectionInPhoneScope(phoneScope, id, authorizedIds));
+  // Query predicates match the UI contract; RLS remains the authorization boundary.
+  let query = supabase.from("conversation_summaries").select("*");
+  if (scopedIds.length === 1) query = query.eq("whatsapp_connection_id", scopedIds[0]);
+  else if (scopedIds.length > 1) query = query.in("whatsapp_connection_id", scopedIds);
+  else query = query.eq("whatsapp_connection_id", "00000000-0000-0000-0000-000000000000");
   query = options.archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
   const [conversationsResult, sellersResult, tagsResult, quickRepliesResult] = await Promise.all([
     query.order("last_message_at", { ascending: false }),
@@ -92,7 +102,7 @@ export async function getDashboardData(options: { connectionId?: string; archive
 
   return {
     mode: "supabase",
-    selectedConnectionId, preferenceKey, archived: options.archived === true,
+    phoneScope, selectedConnectionId, preferenceKey, archived: options.archived === true,
     conversations,
     sellers: (sellersResult.data ?? []).map((s) => ({
       id: s.id,

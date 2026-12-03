@@ -1,12 +1,13 @@
+import { phoneScopeFromParams } from "@/lib/phone-scope";
 import { redirect } from "next/navigation";
 import { getDashboardData } from "@/lib/data/conversations";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ connection?: string; conversation?: string; archived?: string }> }) {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ connection?: string; conversation?: string; archived?: string; mode?: string | string[]; connectionIds?: string | string[] }> }) {
   const params = await searchParams;
-  const data = await getDashboardData({ connectionId: params.connection, archived: params.archived === "1" });
+  const data = await getDashboardData({ connectionId: params.connection, phoneScope: phoneScopeFromParams(params), archived: params.archived === "1" });
 
   if (!data) {
     // Sem usuário autenticado (modo Supabase) -> tela de login.
@@ -19,7 +20,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   return (
     <DashboardShell
-      key={`${data.selectedConnectionId}:${data.archived}:${initialConversationId}`}
+      key={`${data.preferenceKey}:${JSON.stringify(data.phoneScope)}:${data.selectedConnectionId}:${data.archived}:${initialConversationId}`}
       data={data}
       initialConversationId={initialConversationId}
     />

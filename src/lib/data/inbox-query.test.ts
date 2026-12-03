@@ -20,8 +20,8 @@ describe("server inbox query + user preference", () => {
       auth: { getUser: async () => ({ data: { user: { id: "alice", email: "alice@example.test" } } }) },
       from: (table: string) => {
         const result = { data: table === "profiles" ? { role: "admin", organization_id: "org" } : [], error: null };
-        const chain = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue(result), then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-        if (table === "conversation_summaries") { calls.eq = chain.eq; calls.is = chain.is; calls.not = chain.not; }
+        const chain = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue(result), then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
+        if (table === "conversation_summaries") { calls.eq = chain.eq; calls.in = chain.in; calls.is = chain.is; calls.not = chain.not; }
         return chain;
       },
     });
@@ -45,6 +45,21 @@ describe("server inbox query + user preference", () => {
     mocks.cookie.mockReturnValue({ value: connB });
     expect((await getDashboardData({ connectionId: connA, archived: true }))?.selectedConnectionId).toBe(connA);
     expect(calls.not).toHaveBeenCalledWith("archived_at", "is", null);
+  });
+  it.each(["multiple", "all"] as const)("pushes %s scope IDs into the database query without disabling RLS", async (mode) => {
+    const data = await getDashboardData({ phoneScope: { mode, connectionIds: mode === "all" ? [] : [connA, connB, "other-tenant"] } });
+    expect(calls.in).toHaveBeenCalledWith("whatsapp_connection_id", [connA, connB]);
+    expect(data?.phoneScope?.mode).toBe(mode);
+    expect(calls.is).toHaveBeenCalledWith("archived_at", null);
+  });
+  it("explicit single scope aligns the existing connection context with its selected ID", async () => {
+    const data = await getDashboardData({ phoneScope: { mode: "single", connectionIds: [connB] } });
+    expect(data?.selectedConnectionId).toBe(connB);
+    expect(calls.eq).toHaveBeenCalledWith("whatsapp_connection_id", connB);
+  });
+  it("empty/unauthorized restricted scope never falls back to all or the primary inbox", async () => {
+    await getDashboardData({ phoneScope: { mode: "multiple", connectionIds: ["other-tenant"] } });
+    expect(calls.eq).toHaveBeenCalledWith("whatsapp_connection_id", "00000000-0000-0000-0000-000000000000");
   });
   it("does not trust a deleted or foreign connection cookie", async () => {
     mocks.cookie.mockReturnValue({ value: "other-tenant" });

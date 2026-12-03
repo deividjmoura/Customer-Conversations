@@ -33,7 +33,7 @@ Branch da sessão: `arena/7f07441e-customer-conversations` (fixada pelo Arena; n
 
 - `inbox-scope.ts` resolve somente IDs cadastrados e visíveis por RLS. Preferência válida → primeira conectada → primeira cadastrada → vazio. Não existe escopo implícito “Todos”.
 - Cookie `cc-inbox-<auth.user.id>`, SameSite=Lax, um ano e Secure no HTTPS, guarda somente o UUID; nunca serve de autorização. Preferência isolada entre usuários do navegador, não sincronizada entre dispositivos. A URL explícita tem precedência para notificações e navegação. Cookies inválidos/de outra organização são descartados na resolução.
-- `getDashboardData` consulta a view com `eq(whatsapp_connection_id)` e predicado `archived_at` antes de carregar conversas. Links de etiquetas só das conversas retornadas. Conexões vêm da tabela de conexões, inclusive vazias.
+- `getDashboardData` consulta a view com `eq`/`in(whatsapp_connection_id)` conforme o contrato de escopo explícito e predicado `archived_at` antes de carregar conversas. Links de etiquetas só das conversas retornadas. Conexões vêm da tabela de conexões, inclusive vazias.
 - Seletor nativo sempre visível, com navegação por teclado e lista rolável do sistema, testado com 25 opções. Nome do vendedor/equipe e telefone completo diferenciam conexões; telefone não é chave. Sem sufixo repetido no cartão.
 - Troca invalida ações imediatamente, oculta dock/painéis e navega. A página remonta o workspace com chave por conexão/arquivamento/conversa explícita: seleção, minimizadas, caches, split e painéis laterais não atravessam o escopo.
 - Pesquisa, quadro, filtros, contadores, badge de não lidas e título da aba recebem somente conversas do escopo atual. O contador administrativo de conexões com erro também usa a conexão selecionada.
@@ -41,10 +41,10 @@ Branch da sessão: `arena/7f07441e-customer-conversations` (fixada pelo Arena; n
 
 ### Realtime e notificações
 
-- Conversas assinam eventos pelo ID da conexão. Assinaturas dos chats são por ID de conversa e callbacks descartam conversa divergente/escopo invalidado. Polling continua como fallback.
-- Mensagens globais continuam recebidas sob RLS para notificações de outras conexões. Evento referencia `conversation_id`; metadados de origem são resolvidos na conversa (endpoint `/scope`) quando não estão no inbox. Não se deduz origem por nome/telefone/sufixo.
-- Notificações mostram origem; clique muda URL/conexão/arquivamento antes de abrir a conversa validada no servidor. Notificações já criadas antes de uma troca também navegam corretamente.
-- Regra explícita de contadores: título/topo/quadro = somente inbox selecionado (ou arquivadas quando nessa visão). Alertas de novas mensagens podem ser globais da organização conforme preferências existentes; não somam mensagens de outra conexão no contador local.
+- O canal de conversas aplica a política central de IDs selecionados antes de agendar refresh. Assinaturas dos chats são por ID de conversa e callbacks descartam origem/conversa divergente ou escopo invalidado. Polling continua como fallback de dados, sem alertas sintéticos.
+- Mensagens globais continuam recebidas sob RLS, mas **somente conexões selecionadas** podem gerar som/desktop ou refresh provocado pelo evento. A revisão de escopo `single`/`multiple`/`all` e o contrato para a interface estão em [phone-scope-notifications.md](./phone-scope-notifications.md). Evento referencia `conversation_id`; metadados de origem são resolvidos na conversa (endpoint `/scope`) quando não estão no inbox. Não se deduz origem por nome/telefone/sufixo.
+- Notificações mostram origem; clique válido muda URL/conexão/arquivamento antes de abrir a conversa validada no servidor. Ao trocar escopo/usuário, alertas existentes são fechados e seus callbacks antigos perdem validade.
+- Regra explícita de contadores: título/topo/quadro = somente o escopo selecionado (ou arquivadas quando nessa visão). Alertas globais só são permitidos no modo explícito `all`; em `single`/`multiple`, conexões não selecionadas não produzem som/desktop.
 
 ### Arquivar/restaurar
 
