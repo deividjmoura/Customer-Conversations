@@ -29,7 +29,7 @@ export interface SettingsPageProps {
 }
 const TABS = [
   { id: "account", title: "Conta e perfil", Icon: UserRound },
-  { id: "connections", title: "Conexões", Icon: Plug },
+  { id: "connections", title: "Caixa de entrada e conexões", Icon: Plug },
   { id: "replies", title: "Respostas rápidas", Icon: MessageSquare },
   { id: "appearance", title: "Notificações e aparência", Icon: Bell },
   { id: "privacy", title: "Privacidade e segurança", Icon: LockKeyhole },
