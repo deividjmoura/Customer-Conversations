@@ -3,16 +3,22 @@
 ## [Unreleased]
 
 ### Added
+- Workspace WhatsApp Web com lista persistente, arena e contexto responsivo; busca, atalhos/emoji, recursos compartilhados e configurações integradas aos fluxos existentes.
+- Preferências locais de fixar/silenciar por usuário e conexão e seleção de wallpaper, com testes de interação e sete cenários de navegador.
 - Caixa de entrada por ID de conexão WhatsApp, com seletor permanente, preferência por usuário e navegação de notificações entre conexões.
 - Arquivamento e restauração persistentes por conversa, sem excluir mensagens; consulta separada de arquivadas.
 - Migration aditiva `0038_connection_scoped_inbox.sql`, proveniência explícita para novas mensagens e proteção contra alteração da identidade de conversas/mensagens.
 - Relatório SQL somente leitura para auditoria de origem histórica e testes PostgreSQL 16 de isolamento, reconexão e arquivamento.
 
 ### Changed
+- Paleta WhatsApp com escopo exclusivo do workspace/diálogos; rail modular, quadro, dock/split, mídia privada e pipeline de envio/reconciliação preservados.
+- Demo carrega mensagens fictícias localmente sem contornar a validação UUID das APIs reais.
 - Consultas do dashboard limitadas à conexão e ao estado de arquivamento; troca de conexão limpa painéis, dock, minimizadas e modo dividido.
 - Cartões deixam de repetir o sufixo do telefone; ações de arquivamento usam ícones compactos com rótulo acessível.
 
 ### Security
+- Recursos não expostos pelo backend (presença, digitando, QR, bloqueio e exclusão) não são simulados; exportação indica explicitamente o histórico carregado, sem prometer backup completo.
+- Preview embutido exige flag explícita em desenvolvimento; CSP e bloqueio de iframe de produção permanecem ativos.
 - Ações da caixa de entrada informam a conexão esperada e são verificadas com RLS antes de leitura/envio; autorizações existentes continuam obrigatórias.
 - Ingestão de eventos brutos valida a conta observada no recebimento antes da persistência. Journals brutos antigos sem evidência de conta permanecem pendentes, sem atribuição inferida; revisar antes de adotar esta versão do serviço.
 - Nenhum dado histórico é movido ou corrigido automaticamente. A origem de mensagens legadas continua inconclusiva sem evidência independente.
