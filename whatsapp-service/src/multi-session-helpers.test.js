@@ -137,6 +137,10 @@ test("parseConnectionPath expõe apenas ações conhecidas por conexão", () => 
     connectionId: SECOND_ID,
     action: "send",
   });
+  assert.deepEqual(parseConnectionPath(`/connections/${SECOND_ID}/send-media`), {
+    connectionId: SECOND_ID,
+    action: "send-media",
+  });
   assert.deepEqual(parseConnectionPath(`/connections/${SECOND_ID}/delete-registration`), {
     connectionId: SECOND_ID,
     action: "delete-registration",
