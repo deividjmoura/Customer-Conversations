@@ -25,6 +25,7 @@ import {
 import { NotificationCenter } from "./notification-center";
 import { TagChip } from "./tag-chips";
 
+// Seletor por escopo de conexões: um telefone, vários ou todos.
 interface TopBarProps {
   summary: BoardSummary;
   showSearch?: boolean;
