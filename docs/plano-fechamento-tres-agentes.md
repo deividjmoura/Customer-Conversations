@@ -70,6 +70,25 @@ Execute tudo em PostgreSQL DESCARTÁVEL: migrations completas, reaplicação sup
 
 Entregue PR revisável, SHA, CI e `docs/auditoria-final-dados.md` com reprodução, correções, matriz de requisitos preservados de #69/#88, resultados exatos e bloqueios. Não mergeie/feche/exclua branches sozinho. Nunca aplicar SQL em produção, acessar clientes reais para testes, desabilitar RLS/validações, alterar segredos/env/sessões ou executar deploy manual. Publique resultado na #81.
 
+## Análise de branches (checkpoint 8153ac4)
+
+Método: `git diff --name-only origin/main <branch>` para cada head remoto. Resultado: **nenhuma branch é idêntica a main em zero arquivos** — todas carregam trabalho único não integrado. Motivo: todas as PRs anteriores foram squash-merged, reescrevendo o histórico, de modo que nenhuma branch antiga é ancestral direto de main por patch-id.
+
+Conclusão operacional: **nenhuma branch é comprovadamente obsoleta**; excluir qualquer uma perderia trabalho exclusivo. Preservar todas. Candidatas a revisão humana por nome (possíveis duplicatas/abandonadas, mas com conteúdo ainda fora de main):
+- `fix/align-profile-migration-history` vs `fix/align-profile-migration-history-v2`
+- `feat/63-whatsapp-profile-avatars` vs `feat/63-whatsapp-profile-avatars-mainline`
+- `arena/*` (sessões de outros agentes; algumas ainda em uso para revisão cruzada)
+- `feat/62-outbound-media-and-audio` (#69, draft — preservar até reconciliar requisitos)
+
+Não excluir sem confirmação do usuário após revisão de conteúdo.
+
+## Plano de integração das PRs abertas
+
+- **#87** integrada (8153ac4). Não recriar a correção de domínio duplicado.
+- **#89** `chore/composer-placeholder-and-shortcuts`: UI pequena, CI 3/3 verde (47032469859). Agente B deve revisar preservação e, se ok, integrar após review.
+- **#88** `arena/da5e2f76`: **CONFLICTING** com main, 14 patches únicos (grupos/broadcast, outbox/fila/identidade, migrations 0035–0037). Não mesclar em bloco: reconciliar WAL/recibos da #87 (A lidera runtime/API) e SQL (C lidera migrations), preservando requisitos de #69. Sem checks reportados ainda.
+- **#69** draft: preservar; comparar requisitos/SQL com main/#86/#87 antes de qualquer fechamento.
+
 ## Baseline executada nesta rodada (antes das correções novas)
 
 Main8153ac4: instalação limpa raiz/serviço; lint e typecheck passaram; frontend/API369/369 (50 arquivos); serviço196/196; build produção passou; npm audit raiz/serviço zero vulnerabilidades conhecidas. Estes são testes de baseline, não encerramento da auditoria. Banco descartável não reexecutado nesta rodada ainda (o CI anterior tem evidências próprias). #89 concluiu3/3 CI verde47032469859, mas ainda depende de revisão funcional/preservação antes de integração. #88 segue com conflito; não foi integrada. Inventariadas23 branches remotas reais, sem exclusões.
