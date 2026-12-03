@@ -65,7 +65,8 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 33 | `0034_ingestion_validation_diagnostics.sql` | Diagnósticos de validação na ingestão Baileys. |
 | 34 | `0037_outbound_target_authorization.sql` | Endurecimento da autorização de alvo de envio outbound. |
 | 35 | `0038_connection_scoped_inbox.sql` | Caixa de entrada e arquivamento (`archived_at`) por conexão WhatsApp e proveniência explícita `origin_connection_id`. |
-| 36 | `0039_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), convites por tenant com hash `SHA-256` (`organization_invitations`) e trilha auditável de aceites legais (`legal_acceptances`). |
+| 36 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e coordenada de conexão WhatsApp com escopo estrito por `connection_id`, proteção da conexão principal, preflight administrativo e auditoria sem dados pessoais (`whatsapp_connection_purges`). |
+| 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável de aceites legais (`legal_acceptances`) e rate limit atômico compartilhado (`private.auth_rate_limits`). |
 
 ### Status das migrations (verificado em 2026-12-02)
 
@@ -73,7 +74,8 @@ A verificação foi feita diretamente no histórico de migrations do projeto Sup
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **Aplicadas em produção** | 0001, 0002, 0004–0030 | O histórico remoto contém os registros correspondentes às 29 migrations de schema do repositório. A 0030 está registrada remotamente como versão 20261202234325. |
+| **Aplicadas em produção** | 0001, 0002, 0004–0039 | Inclui a migration `0039_whatsapp_connection_purge.sql` integrada e aplicada em produção. |
+| **Pendente de aplicação após merge** | 0040_email_auth_provisioning_and_consents.sql | Migration aditiva para provisionamento pós-confirmação, convites por organização, aceites legais e rate limit atômico (`private.auth_rate_limits`). |
 | **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
 | **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
 

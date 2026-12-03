@@ -50,25 +50,28 @@ Antes de liberar o auto-cadastro para clientes reais, conclua e valide as etapas
    Escolher o domínio institucional sob titularidade do fornecedor para envio transacional.
 2. **Contratar provedor SMTP transacional:**
    Configurar serviço dedicado (por exemplo, Amazon SES, Postmark, Resend SMTP ou Mailgun) vinculado ao domínio escolhido.
-3. **Autenticar DNS do domínio:**
-   - Publicar registro **SPF** autorizando o provedor SMTP;
-   - Publicar chaves **DKIM** fornecidas pelo provedor;
-   - Publicar política **DMARC** (`_dmarc.<dominio>`) alinhada ao domínio remetente.
-4. **Configurar SMTP no Supabase Dashboard:**
+3. **Autenticar DNS do domínio (`SPF`, `DKIM` e `DMARC`):**
+   - **SPF (`TXT` na raiz `@` ou subdomínio de envio):** autorizar explicitamente apenas o provedor SMTP contratado (exemplo ilustrativo: `v=spf1 include:<host-spf-do-provedor> -all`, nunca inventando hosts não contratados);
+   - **DKIM (`CNAME` ou `TXT` nos seletores `<seletor>._domainkey`):** publicar as chaves públicas assinadoras geradas pelo provedor SMTP e confirmar status *Verified*;
+   - **DMARC (`TXT` em `_dmarc.<dominio>`):** publicar política alinhada ao domínio remetente (por exemplo, iniciando em monitoramento `v=DMARC1; p=quarantine; adkim=s; aspf=s; pct=100` e evoluindo para `p=reject` após validação de alinhamento).
+4. **Confirmar domínio canônico dos links de autenticação (`{{ .ConfirmationURL }}`):**
+   - Em produção (`NODE_ENV=production`), a aplicação exige `NEXT_PUBLIC_SITE_URL` configurada com `https://` e **nunca** deriva o link mágico a partir de cabeçalhos `Host`/`X-Forwarded-Host` da requisição (prevenindo *Host Header Poisoning*);
+   - No Supabase Dashboard (**Authentication → URL Configuration**), `Site URL` deve corresponder exatamente a `NEXT_PUBLIC_SITE_URL` e `Redirect URLs` deve listar explicitamente `https://<dominio-producao>/auth/callback` (sem curingas abertos).
+5. **Configurar SMTP no Supabase Dashboard:**
    Em **Authentication → SMTP Settings**:
    - Habilitar **Enable Custom SMTP**;
    - Definir **Sender name** como `Customer Conversations`;
    - Definir **Sender email** somente com o endereço efetivamente autorizado e verificado no provedor SMTP (nunca usar endereço não verificado);
    - Ajustar `Minimum interval between emails being sent` (recomendado `60` segundos, alinhado ao cooldown da aplicação) e expiração do OTP/Magic Link (recomendado `900` a `3600` segundos, uso único).
-5. **Aplicar os templates no Supabase Dashboard:**
+6. **Aplicar os templates no Supabase Dashboard:**
    Em **Authentication → Email Templates**:
    - Aba **Confirm signup**: definir Subject `Seu acesso ao Customer Conversations` e colar `supabase/templates/confirm-signup.html`.
    - Aba **Magic Link**: definir Subject `Seu acesso ao Customer Conversations` e colar `supabase/templates/magic-link.html`.
-6. **Configurar URLs permitidas:**
+7. **Configurar URLs permitidas:**
    Em **Authentication → URL Configuration**:
    - **Site URL:** URL HTTPS canônica de produção;
    - **Redirect URLs:** adicionar `https://<dominio-producao>/auth/callback` (e `http://localhost:3000/auth/callback` apenas em projeto de desenvolvimento).
-7. **Executar teste real de homologação antes do lançamento:**
+8. **Executar teste real de homologação antes do lançamento:**
    - Solicitar cadastro em `/cadastro` com caixa real de teste controlada;
    - Confirmar recebimento na caixa de entrada (não spam) e inspecionar cabeçalhos `SPF=PASS`, `DKIM=PASS`, `DMARC=PASS`;
    - Validar layout em cliente web e celular;

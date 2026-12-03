@@ -36,6 +36,7 @@ import {
   isConnectionId,
   normalizeSendTarget,
   pairingCodeReusable,
+  connectionAuthDirCandidates,
   parseCredsRegistered,
   resolveAuthDir,
   resolveCloseOutcome,
@@ -489,6 +490,8 @@ export class WhatsAppSession {
 
   attach(socket, state, saveCreds) {
     socket.ev.on("creds.update", async () => {
+      // Exclusão definitiva: nunca regravar credenciais de uma conexão em purga.
+      if (this.runtime?.isPurgeLocked?.(this.connectionId)) return;
       this.registered = Boolean(state.creds.registered);
       try {
         await saveCreds();
@@ -1692,6 +1695,12 @@ export class MultiSessionRuntime {
     this.downloadMedia = downloadMedia;
     this.mediaQueue = [];
     this.activeMediaDownloads = 0;
+    // Exclusão definitiva: conexões travadas (em purga, purga incompleta ou
+    // já purgadas neste processo) nunca recebem sessão, ingestão nem envio.
+    this.activeMediaByConnection = new Map();
+    this.purgeRuns = new Map();
+    this.purgeLocked = new Set();
+    this.purgedConnections = new Set();
     this.customerProfileCache = new Map();
     this.sessions = new Map();
     this.stopping = false;
@@ -1699,7 +1708,7 @@ export class MultiSessionRuntime {
     this.versionCachedAt = 0;
     this.journal = new IngestionJournal({
       directory: `${config.authDir}/.ingestion`,
-      managed: (id) => this.isManaged(id),
+      managed: (id) => this.isManaged(id) && !this.isPurgeLocked(id),
       process: (payload) => this.processJournalRecord(payload),
       onFailure: (payload, error) => this.logger.warn({
         ...persistenceDiagnostic(payload.connectionId, payload.event, error, payload.origin),
@@ -2033,9 +2042,42 @@ export class MultiSessionRuntime {
     }
   }
 
+  isPurgeLocked(connectionId) {
+    return this.purgeLocked.has(connectionId) || this.purgedConnections.has(connectionId);
+  }
+
+  assertManageable(connectionId) {
+    if (!isConnectionId(connectionId)) {
+      throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
+    }
+    if (!this.config.multiSession && connectionId !== this.config.connectionId) {
+      throw new PairingError(
+        "connection_not_managed",
+        "Este serviço está configurado para uma única conexão. Ative WHATSAPP_MULTI_SESSION para gerenciar várias.",
+        409,
+      );
+    }
+    if (!this.isManaged(connectionId)) {
+      throw new PairingError(
+        "connection_not_managed",
+        "Esta conexão não é gerenciada por este deployment. Ajuste WHATSAPP_MANAGED_CONNECTION_IDS no serviço correto.",
+        409,
+      );
+    }
+  }
+
   getSession(connectionId) {
     if (!isConnectionId(connectionId)) {
       throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
+    }
+    if (this.isPurgeLocked(connectionId)) {
+      throw new PairingError(
+        "connection_deleting",
+        this.purgedConnections.has(connectionId)
+          ? "Esta conexão foi excluída definitivamente."
+          : "Esta conexão está em exclusão definitiva e não aceita novas operações.",
+        409,
+      );
     }
     if (!this.config.multiSession && connectionId !== this.config.connectionId) {
       throw new PairingError(
@@ -2143,7 +2185,26 @@ export class MultiSessionRuntime {
     });
   }
 
+  /**
+   * Registra a conexão principal (`WHATSAPP_CONNECTION_ID`) como protegida no
+   * banco. Com isso nem a RPC de solicitação nem a de purga aceitam a
+   * principal, por qualquer caminho. Idempotente e não bloqueia o boot: a
+   * recusa local em `purgeConnection` continua valendo de qualquer forma.
+   */
+  async ensurePrimaryProtected() {
+    const primary = this.config.connectionId;
+    if (!isConnectionId(primary) || typeof this.supabase?.protectPrimaryConnection !== "function") return false;
+    try {
+      await this.supabase.protectPrimaryConnection(primary);
+      return true;
+    } catch {
+      this.logger.warn("Could not register the primary WhatsApp connection as purge-protected.");
+      return false;
+    }
+  }
+
   async init() {
+    await this.ensurePrimaryProtected();
     await this.journal.init();
     // Recover a crash between the durable WhatsApp receipt and WAL staging.
     await this.recoverDeliveredOutboundReceipts();
@@ -2302,6 +2363,10 @@ export class MultiSessionRuntime {
   }
 
   async processJournalRecord(payload) {
+    if (this.isPurgeLocked(payload?.connectionId)) {
+      // Mantém o registro intacto; a purga o remove sob o lock do journal.
+      throw Object.assign(new Error("connection_deleting"), { code: "connection_deleting" });
+    }
     const session = this.getSession(payload.connectionId);
     let event = payload.event;
     let identity;
@@ -2449,6 +2514,10 @@ export class MultiSessionRuntime {
 
   async ingest(session, messages, source) {
     if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
+    if (session.stopping || this.isPurgeLocked(session.connectionId)) {
+      this.metrics.ingestionSkipped += messages.length;
+      return;
+    }
     const staged = [];
     const owner = session.socket?.user ?? session.authState?.creds?.me;
     const ownerJids = [owner?.id, owner?.lid].filter(Boolean);
@@ -2552,6 +2621,7 @@ export class MultiSessionRuntime {
     if (typeof this.supabase?.uploadMedia !== "function" || typeof this.downloadMedia !== "function") {
       return;
     }
+    if (this.isPurgeLocked(session.connectionId)) return;
     if (this.mediaQueue.length >= MAX_QUEUED_MEDIA) {
       this.metrics.mediaDownloadSkipped += 1;
       void this.supabase.setMediaStatus?.(
@@ -2570,9 +2640,15 @@ export class MultiSessionRuntime {
   pumpMediaQueue() {
     while (this.activeMediaDownloads < MEDIA_DOWNLOAD_CONCURRENCY && this.mediaQueue.length > 0) {
       const item = this.mediaQueue.shift();
+      const connectionId = item.session.connectionId;
+      if (this.isPurgeLocked(connectionId)) continue;
       this.activeMediaDownloads += 1;
+      this.activeMediaByConnection.set(connectionId, (this.activeMediaByConnection.get(connectionId) ?? 0) + 1);
       void this.downloadAndStoreMedia(item).catch(() => {}).finally(() => {
         this.activeMediaDownloads -= 1;
+        const remaining = (this.activeMediaByConnection.get(connectionId) ?? 1) - 1;
+        if (remaining > 0) this.activeMediaByConnection.set(connectionId, remaining);
+        else this.activeMediaByConnection.delete(connectionId);
         this.pumpMediaQueue();
       });
     }
@@ -2728,6 +2804,325 @@ export class MultiSessionRuntime {
       }
       throw error;
     }
+  }
+
+  /**
+   * Exclusão definitiva coordenada de UMA conexão adicional.
+   *
+   * Só age sobre conexões que um administrador marcou no banco
+   * (`request_whatsapp_connection_purge`). Ordem: validação → trava local →
+   * parar/invalidar a sessão → drenar mídia → journals/receipts → credenciais
+   * → Storage (prefixo exato) → banco (RPC atômica, recusa se ainda houver
+   * objeto no Storage) → verificação de todas as camadas → memória.
+   *
+   * O registro da conexão no banco é apagado POR ÚLTIMO: enquanto qualquer
+   * camada falhar, a conexão continua visível, bloqueada e a operação pode
+   * ser repetida com segurança (cada passo é idempotente).
+   */
+  async purgeConnection(connectionId, expectedPhone) {
+    if (!isConnectionId(connectionId)) {
+      throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
+    }
+    if (!this.config.connectionId || connectionId === this.config.connectionId) {
+      throw new PairingError("primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
+    }
+    const phone = typeof expectedPhone === "string" ? expectedPhone.trim() : "";
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      throw new PairingError("invalid_phone_confirmation", "Confirme o telefone exato antes de excluir.", 400);
+    }
+    this.assertManageable(connectionId);
+    if (this.purgeRuns.has(connectionId)) {
+      throw new PairingError("purge_in_progress", "A exclusão desta conexão já está em andamento.", 409);
+    }
+    const supabase = this.supabase;
+    if (
+      typeof supabase?.getConnectionPurgeState !== "function" ||
+      typeof supabase?.listConnectionMediaObjects !== "function" ||
+      typeof supabase?.deleteConnectionMediaObjects !== "function" ||
+      typeof supabase?.purgeConnectionData !== "function"
+    ) {
+      throw new PairingError("supabase_unavailable", "Não foi possível confirmar a exclusão no banco de dados.", 503);
+    }
+    const run = this.runPurge(connectionId, phone);
+    this.purgeRuns.set(connectionId, run);
+    try {
+      return await run;
+    } finally {
+      this.purgeRuns.delete(connectionId);
+    }
+  }
+
+  async runPurge(connectionId, phone) {
+    const layers = {};
+    const fail = (layer, code, message, status = 500, extra = {}) => {
+      layers[layer] = { ...(layers[layer] ?? {}), status: "failed", code };
+      const error = new PairingError(code, message, status);
+      error.details = {
+        complete: false,
+        retryable: true,
+        failedLayer: layer,
+        connectionId,
+        layers,
+        ...extra,
+      };
+      return error;
+    };
+
+    // 0. Reafirma a proteção da principal no banco (idempotente). Fica aqui,
+    //    depois de `purgeRuns.set`, para não abrir janela de concorrência.
+    await this.ensurePrimaryProtected();
+
+    // 1. Validação (nenhuma alteração ainda).
+    let state;
+    try {
+      state = await this.supabase.getConnectionPurgeState(connectionId);
+    } catch {
+      throw new PairingError("purge_state_unavailable", "Não foi possível verificar a conexão no banco de dados. Nada foi apagado.", 503);
+    }
+    const report = state?.report ?? {};
+    const blockers = Array.isArray(report.blockers) ? report.blockers : [];
+    if (state?.purge_protected === true) {
+      // Registrada como principal no banco: nunca trava, para ou apaga.
+      throw new PairingError("primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
+    }
+    if (!state?.exists && !state?.purge_recorded) {
+      throw new PairingError("connection_not_found", "Conexão não encontrada.", 404);
+    }
+    if (state.exists) {
+      if (!state.deletion_requested) {
+        throw new PairingError("purge_not_requested", "A exclusão definitiva não foi solicitada por um administrador para esta conexão.", 409);
+      }
+      if (state.phone_number !== phone) {
+        throw new PairingError("phone_confirmation_mismatch", "O telefone digitado não corresponde ao cadastro.", 400);
+      }
+      if (blockers.length > 0) {
+        const error = new PairingError("purge_blocked", "Há registros que não podem ser atribuídos com segurança a esta conexão. A exclusão foi bloqueada.", 409);
+        error.details = { blockers, report };
+        throw error;
+      }
+    }
+    layers.validation = { status: "ok", alreadyDeletedInDatabase: !state.exists };
+
+    // 2. Trava local: a partir daqui nenhuma sessão, ingestão ou envio novo.
+    this.purgeLocked.add(connectionId);
+    this.purgedConnections.delete(connectionId);
+
+    // 3. Parar e invalidar a sessão Baileys.
+    try {
+      layers.session = await this.stopSessionForPurge(connectionId);
+    } catch {
+      throw fail("session", "purge_session_stop_failed", "Não foi possível encerrar a sessão do WhatsApp. Nada foi apagado do Storage ou do banco.", 500);
+    }
+
+    // 4. Drenar operações pendentes de mídia desta conexão.
+    const queuedBefore = this.mediaQueue.length;
+    this.mediaQueue = this.mediaQueue.filter((item) => item.session?.connectionId !== connectionId);
+    const removedQueued = queuedBefore - this.mediaQueue.length;
+    const deadline = Date.now() + (this.config.purgeDrainTimeoutMs ?? 30_000);
+    while ((this.activeMediaByConnection.get(connectionId) ?? 0) > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const stillActive = this.activeMediaByConnection.get(connectionId) ?? 0;
+    layers.pendingOperations = { status: stillActive === 0 ? "ok" : "failed", mediaQueueRemoved: removedQueued, activeMediaDownloads: stillActive };
+    if (stillActive > 0) {
+      throw fail("pendingOperations", "purge_media_drain_timeout", "Downloads de mídia desta conexão ainda estão em andamento. Tente novamente em instantes.", 503);
+    }
+
+    // 5. Journals (WAL de ingestão) e receipts de envio pertencentes à conexão.
+    const owns = (record) => record?.payload?.connectionId === connectionId || record?.connectionId === connectionId;
+    try {
+      const removed = await this.journal.prune(owns);
+      const temporary = await this.journal.pruneTemporary(owns);
+      const remaining = await this.journal.countMatching(owns);
+      layers.ingestionJournal = {
+        status: remaining.matching === 0 ? "ok" : "failed",
+        removed,
+        temporaryRemoved: temporary.removed,
+        remaining: remaining.matching,
+        unattributedFiles: temporary.unattributed + remaining.unreadable,
+      };
+      if (remaining.matching > 0) throw new Error("journal_records_remaining");
+    } catch {
+      throw fail("ingestionJournal", "purge_journal_failed", "Não foi possível remover o journal de ingestão desta conexão.", 500);
+    }
+    try {
+      const removed = await this.outboundReceipts.prune(owns);
+      const temporary = await this.outboundReceipts.pruneTemporary(owns);
+      const remaining = await this.outboundReceipts.countMatching(owns);
+      layers.outboundReceipts = {
+        status: remaining.matching === 0 ? "ok" : "failed",
+        removed,
+        temporaryRemoved: temporary.removed,
+        remaining: remaining.matching,
+        unattributedFiles: temporary.unattributed + remaining.unreadable,
+      };
+      if (remaining.matching > 0) throw new Error("receipts_remaining");
+    } catch {
+      throw fail("outboundReceipts", "purge_receipts_failed", "Não foi possível remover os receipts de envio desta conexão.", 500);
+    }
+
+    // 6. Credenciais e diretório da sessão (canônico e legado).
+    try {
+      const candidates = connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null);
+      let removedPaths = 0;
+      for (const dir of candidates) {
+        const existed = await this.pathExists(dir);
+        await this.fsOps.rm(dir, { recursive: true, force: true });
+        if (existed) removedPaths += 1;
+      }
+      const remaining = [];
+      for (const dir of candidates) if (await this.pathExists(dir)) remaining.push(dir);
+      layers.credentials = { status: remaining.length === 0 ? "ok" : "failed", removedDirectories: removedPaths, remaining: remaining.length };
+      if (remaining.length > 0) throw new Error("credentials_remaining");
+    } catch {
+      throw fail("credentials", "purge_credentials_failed", "Não foi possível apagar as credenciais da sessão desta conexão.", 500);
+    }
+
+    // 7. Storage: somente objetos do prefixo `<connectionId>/`.
+    let deletedObjects = 0;
+    try {
+      for (let round = 0; round < 1000; round += 1) {
+        const rows = await this.supabase.listConnectionMediaObjects(connectionId, 500);
+        const paths = (Array.isArray(rows) ? rows : [])
+          .map((row) => (typeof row === "string" ? row : row?.storage_path))
+          .filter((path) => typeof path === "string");
+        if (paths.length === 0) break;
+        if (paths.some((path) => !path.startsWith(`${connectionId}/`))) throw new Error("media_path_out_of_scope");
+        await this.supabase.deleteConnectionMediaObjects(connectionId, paths);
+        deletedObjects += paths.length;
+        if (round === 999) throw new Error("media_purge_round_limit");
+      }
+      const leftovers = await this.supabase.listConnectionMediaObjects(connectionId, 1);
+      const remaining = Array.isArray(leftovers) ? leftovers.length : 0;
+      layers.storage = { status: remaining === 0 ? "ok" : "failed", deletedObjects, remaining };
+      if (remaining > 0) throw new Error("storage_objects_remaining");
+    } catch {
+      layers.storage = { ...(layers.storage ?? {}), deletedObjects };
+      throw fail("storage", "purge_storage_failed", "Falha ao apagar os arquivos de mídia desta conexão no Storage. Conversas e mensagens ainda não foram apagadas; tente novamente.", 502);
+    }
+
+    // 8. Banco: RPC atômica (mensagens → conversas → pedidos de envio → conexão).
+    let database;
+    try {
+      database = await this.supabase.purgeConnectionData(connectionId, phone);
+      layers.database = {
+        status: "ok",
+        alreadyDeleted: database?.already_deleted === true,
+        deleted: database?.counts ?? null,
+        customersPreserved: database?.customers_preserved ?? null,
+      };
+    } catch (error) {
+      const code = typeof error?.code === "string" ? error.code : "purge_rpc_failed";
+      layers.database = { status: "failed", reason: code };
+      if (code === "primary_connection_protected") {
+        throw fail("database", "primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
+      }
+      const blocked = code === "purge_blocked";
+      throw fail(
+        "database",
+        blocked ? "purge_blocked" : "purge_database_failed",
+        blocked
+          ? "Há registros que não podem ser atribuídos com segurança a esta conexão. A exclusão foi bloqueada."
+          : "Falha ao apagar conversas e mensagens no banco de dados. Nenhum dado relacional foi removido; tente novamente.",
+        blocked ? 409 : 502,
+        error?.report ? { report: error.report } : {},
+      );
+    }
+
+    // 9. Verificação final de todas as camadas.
+    try {
+      const after = await this.supabase.getConnectionPurgeState(connectionId);
+      const r = after?.report ?? {};
+      const dbClean = after?.exists === false && Number(r.conversations ?? 0) === 0 && Number(r.messages ?? 0) === 0
+        && Number(r.storage_objects ?? 0) === 0 && Number(r.origin_outside_connection_messages ?? 0) === 0;
+      const journalLeft = (await this.journal.countMatching(owns)).matching;
+      const receiptsLeft = (await this.outboundReceipts.countMatching(owns)).matching;
+      const dirsLeft = [];
+      for (const dir of connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null)) {
+        if (await this.pathExists(dir)) dirsLeft.push(dir);
+      }
+      const queued = this.mediaQueue.some((item) => item.session?.connectionId === connectionId);
+      layers.verification = {
+        status: dbClean && journalLeft === 0 && receiptsLeft === 0 && dirsLeft.length === 0 && !queued ? "ok" : "failed",
+        database: dbClean,
+        storageObjects: Number(r.storage_objects ?? 0),
+        journalRecords: journalLeft,
+        outboundReceipts: receiptsLeft,
+        sessionDirectories: dirsLeft.length,
+        mediaQueued: queued,
+      };
+      if (layers.verification.status !== "ok") throw new Error("verification_failed");
+    } catch {
+      throw fail("verification", "purge_verification_failed", "A verificação final encontrou dados remanescentes desta conexão. A exclusão não foi concluída.", 500);
+    }
+
+    // 10. Estado em memória.
+    this.sessions.delete(connectionId);
+    for (const key of [...this.customerProfileCache.keys()]) {
+      if (String(key).startsWith(`${connectionId}:`)) this.customerProfileCache.delete(key);
+    }
+    this.purgeLocked.delete(connectionId);
+    this.purgedConnections.add(connectionId);
+    layers.memory = { status: "ok" };
+
+    return {
+      ok: true,
+      complete: true,
+      connectionId,
+      alreadyDeleted: layers.validation.alreadyDeletedInDatabase === true || layers.database.alreadyDeleted === true,
+      layers,
+    };
+  }
+
+  async pathExists(path) {
+    try {
+      await this.fsOps.stat(path);
+      return true;
+    } catch (error) {
+      if (error?.code === "ENOENT") return false;
+      throw error;
+    }
+  }
+
+  /** Encerra o socket, impede reconexão/pareamento e esquece credenciais em memória. */
+  async stopSessionForPurge(connectionId) {
+    const session = this.sessions.get(connectionId);
+    if (!session) return { status: "ok", wasActive: false };
+    const wasActive = Boolean(session.socket || session.connecting || session.connectPromise || session.authState);
+    session.stopping = true;
+    session.disabled = true;
+    session.invalidateConfiguredIdentity();
+    session.clearReconnectTimer();
+    session.clearPairingCode();
+    const endSocket = () => {
+      const socket = session.socket;
+      session.socket = null;
+      session.socketPairingReady = false;
+      try {
+        socket?.end(new Error("WhatsApp connection permanently deleted"));
+      } catch {
+        // Already closed.
+      }
+    };
+    endSocket();
+    if (session.connectPromise) {
+      try {
+        await promiseWithTimeout(session.connectPromise.catch(() => null), this.config.purgeSessionStopTimeoutMs ?? 15_000);
+      } catch {
+        throw new Error("session_connect_still_running");
+      }
+      endSocket();
+    }
+    session.authState = null;
+    session.saveCreds = null;
+    session.registered = false;
+    session.pairingInFlight.clear();
+    session.groupMetadataCache.clear();
+    session.recentHistoryRequests.clear();
+    session.recentHistorySeeded.clear();
+    this.sessions.delete(connectionId);
+    if (session.socket || session.connecting) throw new Error("session_still_active");
+    return { status: "ok", wasActive };
   }
 
   async status(connectionId) {

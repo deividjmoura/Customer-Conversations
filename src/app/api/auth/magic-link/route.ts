@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
-import { safeRedirectPath } from "@/lib/auth/safe-redirect";
+import {
+  resolveTrustedAuthOrigin,
+  safeRedirectPath,
+} from "@/lib/auth/safe-redirect";
 import {
   formatAuthError,
   isUserNotRegisteredOtpError,
@@ -12,10 +16,7 @@ import {
   normalizeInviteToken,
   sanitizeOptionalLabel,
 } from "@/lib/auth/email-validation";
-import {
-  extractClientRateLimitKey,
-  magicLinkRateLimiter,
-} from "@/lib/auth/rate-limit";
+import { consumeMagicLinkRateLimit } from "@/lib/auth/rate-limit";
 import { LEGAL_DOCUMENT_VERSIONS } from "@/lib/legal/supplier";
 
 export const dynamic = "force-dynamic";
@@ -33,19 +34,8 @@ interface MagicLinkRequestBody {
   acceptedPrivacy?: unknown;
 }
 
-function resolveCanonicalOrigin(request: NextRequest): string {
-  const configuredSite = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (configuredSite) {
-    try {
-      const parsed = new URL(configuredSite);
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-        return parsed.origin;
-      }
-    } catch {
-      // Fallback seguro para a origem da requisição atual.
-    }
-  }
-  return new URL(request.url).origin;
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 export async function POST(request: NextRequest) {
@@ -59,6 +49,17 @@ export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       { error: "Supabase não configurado neste ambiente." },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const canonicalOrigin = resolveTrustedAuthOrigin(request.url);
+  if (!canonicalOrigin) {
+    return NextResponse.json(
+      {
+        error:
+          "URL pública de autenticação (NEXT_PUBLIC_SITE_URL com HTTPS) não configurada.",
+      },
       { status: 503, headers: NO_STORE_HEADERS },
     );
   }
@@ -114,9 +115,38 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const clientIp = extractClientRateLimitKey(request.headers);
-  const rateCheck = magicLinkRateLimiter.consume(email, clientIp);
-  if (!rateCheck.allowed) {
+  const supabase = await createClient();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: "Supabase não configurado neste ambiente." },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  // Rate limit compartilhado e persistente no PostgreSQL usando chaves HMAC-SHA256.
+  const rateCheck = await consumeMagicLinkRateLimit(
+    supabase,
+    email,
+    request.headers,
+  );
+  if (rateCheck.status === "unavailable") {
+    return NextResponse.json(
+      {
+        error:
+          "Controle de segurança temporariamente indisponível. Aguarde alguns instantes e tente novamente.",
+        code: "rate_limit_unavailable",
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      },
+      {
+        status: 503,
+        headers: {
+          ...NO_STORE_HEADERS,
+          "retry-after": String(rateCheck.retryAfterSeconds),
+        },
+      },
+    );
+  }
+  if (rateCheck.status === "limited") {
     return NextResponse.json(
       {
         error: `Aguarde ${rateCheck.retryAfterSeconds}s antes de solicitar um novo e-mail de acesso.`,
@@ -132,15 +162,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createClient();
-  if (!supabase) {
-    return NextResponse.json(
-      { error: "Supabase não configurado neste ambiente." },
-      { status: 503, headers: NO_STORE_HEADERS },
-    );
-  }
-
-  const canonicalOrigin = resolveCanonicalOrigin(request);
   const safeNext = safeRedirectPath(
     typeof body.next === "string" ? body.next : null,
     canonicalOrigin,
@@ -160,14 +181,15 @@ export async function POST(request: NextRequest) {
       ? null
       : sanitizeOptionalLabel(body.organizationName, 120);
 
+    // Nunca armazena token de convite em texto aberto nem aceita organization_id/role do cliente.
     const metadata: Record<string, string> = {
       legal_terms_version: LEGAL_DOCUMENT_VERSIONS.termsOfUse,
       legal_privacy_version: LEGAL_DOCUMENT_VERSIONS.privacyPolicy,
       legal_accepted_at: new Date().toISOString(),
+      invite_token_hash: inviteToken ? sha256Hex(inviteToken) : "",
     };
     if (fullName) metadata.full_name = fullName;
     if (organizationName) metadata.organization_name = organizationName;
-    if (inviteToken) metadata.invite_token = inviteToken;
 
     const { error } = await supabase.auth.signInWithOtp({
       email,
@@ -187,7 +209,13 @@ export async function POST(request: NextRequest) {
             ? formatted
             : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
         },
-        { status: isRateLimited ? 429 : 502, headers: NO_STORE_HEADERS },
+        {
+          status: isRateLimited ? 429 : 502,
+          headers: {
+            ...NO_STORE_HEADERS,
+            ...(isRateLimited ? { "retry-after": "60" } : {}),
+          },
+        },
       );
     }
   } else {
@@ -196,7 +224,9 @@ export async function POST(request: NextRequest) {
       options: {
         shouldCreateUser: false,
         emailRedirectTo: callbackUrl.toString(),
-        ...(inviteToken ? { data: { invite_token: inviteToken } } : {}),
+        ...(inviteToken
+          ? { data: { invite_token_hash: sha256Hex(inviteToken) } }
+          : {}),
       },
     });
 
@@ -211,7 +241,13 @@ export async function POST(request: NextRequest) {
             ? formatted
             : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
         },
-        { status: isRateLimited ? 429 : 502, headers: NO_STORE_HEADERS },
+        {
+          status: isRateLimited ? 429 : 502,
+          headers: {
+            ...NO_STORE_HEADERS,
+            ...(isRateLimited ? { "retry-after": "60" } : {}),
+          },
+        },
       );
     }
   }
@@ -219,7 +255,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
-      cooldownSeconds: rateCheck.retryAfterSeconds,
+      cooldownSeconds: rateCheck.cooldownSeconds,
     },
     { status: 200, headers: NO_STORE_HEADERS },
   );

@@ -24,8 +24,8 @@ Este checklist consolida o que **já foi implementado e verificado em código** 
 - [x] Primeiro usuário confirmado recebe `role = 'admin'` e `organizations.owner_user_id`.
 - [x] Provisionamento transacional idempotente sem duplicação de conta/organização e imune a `organization_id` enviado pelo navegador.
 - [x] Convites escopados por organização com hash `SHA-256`, coluna `token_hash` oculta de clientes e validação simultânea do e-mail confirmado.
-- [x] Mensagens neutras contra enumeração pública de contas, validação de *open redirect* (`safeRedirectPath`) e *rate limit* de envio/reenvio.
-- [x] Testes automatizados em PostgreSQL 16 (`supabase/rls-audit/`) cobrindo dois tenants, convites, aceites legais e bloqueio cross-tenant.
+- [x] Mensagens neutras contra enumeração pública de contas, validação de *open redirect* e origem canônica (`safeRedirectPath` / `resolveTrustedAuthOrigin`), encerramento automático da sessão em falhas de provisionamento e *rate limit* compartilhado e persistente no PostgreSQL (`private.auth_rate_limits` com chaves `HMAC-SHA256`, sem e-mail/IP em texto aberto).
+- [x] Testes automatizados em PostgreSQL 16 (`supabase/rls-audit/`, migrations `0001` a `0040`) cobrindo dois tenants, concorrência de *rate limit*, convites (expirados, revogados e reutilizados), aceites legais, bloqueio de elevação de privilégios e bloqueio cross-tenant.
 
 ---
 

@@ -10,7 +10,7 @@
 // - impedir duas inicializações/pareamentos simultâneos da mesma conexão;
 // - expor rotas por conexão sem quebrar as rotas legadas de conexão única.
 
-export const CONNECTION_ACTIONS = ["pairing", "status", "reconnect", "disconnect", "reset", "send", "send-media", "delete-registration"];
+export const CONNECTION_ACTIONS = ["pairing", "status", "reconnect", "disconnect", "reset", "send", "send-media", "delete-registration", "purge"];
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -71,6 +71,23 @@ export function resolveAuthDir(baseDir, connectionId, legacyConnectionId = null,
     return legacySibling;
   }
   return canonical;
+}
+
+/**
+ * Todos os diretórios de sessão que podem pertencer a uma conexão ADICIONAL:
+ * o canônico (`<base>/connections/<id>`) e o irmão legado
+ * (`<base>.connections/<id>`). Usado pela exclusão definitiva, que precisa
+ * apagar ambos independentemente de qual está em uso. Nunca devolve a raiz
+ * do volume: a conexão principal é recusada aqui.
+ */
+export function connectionAuthDirCandidates(baseDir, connectionId, legacyConnectionId = null) {
+  if (!isConnectionId(connectionId)) throw new Error("invalid_connection_id");
+  const base = String(baseDir || "").replace(/\/+$/, "");
+  if (!base) throw new Error("invalid_auth_dir");
+  if (legacyConnectionId && connectionId === legacyConnectionId) {
+    throw new Error("primary_connection_protected");
+  }
+  return [`${base}/connections/${connectionId}`, `${base}.connections/${connectionId}`];
 }
 
 /**
@@ -214,7 +231,8 @@ export class PairingError extends Error {
 
 export function pairingErrorPayload(error) {
   if (error instanceof PairingError) {
-    return { status: error.status, payload: { error: error.message, code: error.code } };
+    const details = error.details && typeof error.details === "object" ? error.details : null;
+    return { status: error.status, payload: { error: error.message, code: error.code, ...(details ?? {}) } };
   }
   return {
     status: 500,

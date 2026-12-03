@@ -8,24 +8,31 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ### Added
 - Fluxo de cadastro (`/cadastro`) e login (`/login`) exclusivamente por e-mail via link mágico no Supabase Auth, com estados de envio, reenvio com contagem regressiva, link expirado e alternância clara entre criar conta e entrar.
-- Migration `0039_email_auth_provisioning_and_consents.sql` com provisionamento transacional pós-confirmação de e-mail (`provision_authenticated_account`), rastreamento de proprietário inicial (`organizations.owner_user_id`), convites por organização (`organization_invitations`) e trilha auditável de aceites legais (`legal_acceptances`).
+- Migration `0040_email_auth_provisioning_and_consents.sql` com provisionamento transacional pós-confirmação de e-mail (`provision_authenticated_account`), rastreamento de proprietário inicial (`organizations.owner_user_id`), convites por organização (`organization_invitations`), trilha auditável de aceites legais (`legal_acceptances`) e rate limit persistente e compartilhado no PostgreSQL (`private.auth_rate_limits` + `consume_auth_rate_limit`).
 - Templates transacionais responsivos em HTML e texto puro (`supabase/templates/magic-link.{html,txt}` e `supabase/templates/confirm-signup.{html,txt}`) com identidade visual do produto, rodapé institucional do fornecedor e guia técnico de SMTP (`docs/auth-email-and-smtp.md`).
 - Rotas públicas estáveis para documentos jurídicos e institucionais (`/privacidade`, `/termos`, `/uso-aceitavel`, `/seguranca`, `/dpa`, `/retencao-e-exclusao`, `/consentimento-whatsapp`, `/resposta-a-incidentes` e `/contato`) e rodapé acessível em `/login`, `/cadastro` e `/bem-vindo`.
 - Guia de contribuição, manutenção de changelog e processo formal de release em `CONTRIBUTING.md`, além da suíte PostgreSQL 16 `supabase/rls-audit/auth-provisioning-audit.mjs`.
+- Exclusão definitiva de conexão WhatsApp em *Gerenciar conexões* ("Excluir permanentemente"): preflight com contagens e bloqueios explicados, confirmação pelo telefone completo e ciência explícita, resultado por camada e retomada segura de falhas parciais.
+- Migration `0039_whatsapp_connection_purge.sql` com marca de exclusão, auditoria sem dados pessoais, preflight somente leitura (admin) e RPCs `service_role` de solicitação, estado, listagem de mídia, purga atômica e registro da conexão principal; serviço Baileys ganha `POST /connections/:id/purge`.
+- Cliente administrativo Supabase exclusivo do servidor (`src/lib/supabase/admin.ts`), usado somente pela rota de exclusão definitiva depois de todas as validações.
+- Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
 ### Changed
-- Revisão integral dos documentos de `docs/legal/` (`v0.2-draft`) com identificação empresarial oficial do fornecedor (`69.987.201 DEIVID DE JESUS DE MOURA`, CNPJ `69.987.201/0001-20`), distinção entre Fornecedor (Operador/Controlador independente da conta) e Empresa Cliente (Controladora do tenant), inventário real de cookies/armazenamento local e transparência sobre o conector não oficial Baileys.
+- Revisão integral dos documentos de `docs/legal/` (`v0.2-draft`) com identificação empresarial oficial do fornecedor (`69.987.201 DEIVID DE JESUS DE MOURA`, CNPJ `69.987.201/0001-20`), distinção entre Fornecedor (Operador/Controlador independente da conta) e Empresa Cliente (Controladora do tenant), inventário real de cookies/armazenamento local, purga definitiva de conexões e transparência sobre o conector não oficial Baileys.
 - Modal administrativo de conexão WhatsApp e rota `POST /api/whatsapp/pairing` passam a exigir confirmação explícita de titularidade/autorização do número e ciência sobre a integração Baileys antes da geração do código de pareamento.
-- Callback `GET /auth/callback` valida códigos de erro e expiração de link mágico, suporta troca PKCE e verificação `token_hash`, confirma o provisionamento no servidor e preserva redirecionamentos seguros da mesma origem.
+- Callback `GET /auth/callback` valida códigos de erro e expiração de link mágico, suporta troca PKCE e verificação `token_hash`, encerra a sessão em falhas de provisionamento/convite (sem falso login bem-sucedido) e preserva redirecionamentos seguros da mesma origem canônica.
+- A rota de exclusão definitiva confere organização, papel admin e telefone sob RLS e só então chama a RPC de solicitação pelo cliente administrativo, enviando o admin da sessão e a principal da configuração do servidor; o serviço Baileys registra a principal no banco no boot e antes de cada purga.
+- Conexão com exclusão pendente fica travada: some da restauração no boot, recusa reconexão/reset/pareamento/envio e mostra a etiqueta "Exclusão pendente"; `send_outbound_message`/`send_outbound_target` e `list_baileys_connections` recriadas com esse filtro.
 
 ### Removed
 - Autenticação por senha (`signInWithPassword` e campo de senha na tela de login) substituída integralmente pelo acesso sem senha por e-mail.
 
 ### Security
 - Nenhuma organização ou perfil é criado no banco antes do preenchimento de `email_confirmed_at` no Supabase Auth, eliminando criação de tenants órfãos por endereços não verificados.
-- Endpoint `POST /api/auth/magic-link` aplica validação `Same-Origin`, limite de frequência por e-mail e por IP (`429 Retry-After`) e respostas uniformes que impedem enumeração pública de usuários cadastrados.
-- Convites de equipe armazenam apenas hash `SHA-256` (`token_hash` sem permissão `SELECT` para `authenticated`/`anon`), exigem correspondência exata com o e-mail confirmado e impedem associação duplicada entre organizações.
+- Endpoint `POST /api/auth/magic-link` aplica validação `Same-Origin`, origem canônica confiável, rate limit compartilhado e atômico no PostgreSQL com identificadores protegidos `HMAC-SHA256` (nunca e-mail ou IP em texto aberto), extração endurecida de IP sem confiar em cabeçalhos forjáveis e falha fechada (`503`) em indisponibilidade do limitador.
+- Convites de equipe armazenam apenas hash `SHA-256` (`token_hash` sem permissão `SELECT` para `authenticated`/`anon`), exigem correspondência exata com o e-mail confirmado, bloqueiam reutilização/revogação/expiração e impedem associação cruzada entre organizações ou elevação de privilégios (`profiles_immutable_identity`).
 - Simples visualização das páginas jurídicas não gera aceite; os registros em `legal_acceptances` são imutáveis para clientes e exigem manifestação explícita no cadastro ou no pareamento administrativo.
+- `request_whatsapp_connection_purge` é executável somente por `service_role`, com o solicitante revalidado no banco (admin da mesma organização), conexão principal protegida em tabela privada sem grants e exclusão definitiva restrita ao ID de conexão.
 
 ## [0.1.0] - 2026-12-03
 
@@ -39,7 +46,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ### Changed
 - Sincronização em tempo real e polling deduplicados por identificadores reais de mensagem, reutilizando cache de identidade por conexão/sessão no serviço WhatsApp.
-- Modo de demonstração isolado com dados fictícios locais quando variáveis públicas do Supabase não estão presentes, sem enfraquecer validações UUID das rotas reais.
+- Modo de demonstração isolado com dados fictícios locais quando variáveis públicas do Supabase não estão presentes, sem enfraquecer validações UUID das APIs reais.
 
 ### Fixed
 - Navegação mobile no quadro de atendimento (retorno e acesso a configurações) e preservação do histórico visível da conversa quando o teclado virtual é aberto no celular (`a9a8a7b`, PR #106).

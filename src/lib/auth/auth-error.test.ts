@@ -48,6 +48,8 @@ describe("formatAuthError", () => {
       "mesmo navegador",
     );
     expect(describeCallbackErrorCode("invalid_invitation")?.tone).toBe("danger");
+    expect(describeCallbackErrorCode("already_in_organization")?.tone).toBe("danger");
+    expect(describeCallbackErrorCode("provisioning_failed")?.tone).toBe("danger");
     expect(describeCallbackErrorCode("unknown_code")).toBeNull();
   });
 

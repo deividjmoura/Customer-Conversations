@@ -1,7 +1,10 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { safeRedirectPath } from "@/lib/auth/safe-redirect";
+import {
+  resolveTrustedAuthOrigin,
+  safeRedirectPath,
+} from "@/lib/auth/safe-redirect";
 import { normalizeInviteToken } from "@/lib/auth/email-validation";
 import type { CallbackErrorCode } from "@/lib/auth/auth-error";
 
@@ -53,8 +56,30 @@ function classifyExchangeError(rawMessage: string): CallbackErrorCode {
   return "auth_failed";
 }
 
+function isValidProvisionResult(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const record = data as Record<string, unknown>;
+  return (
+    record.provisioned === true &&
+    typeof record.organization_id === "string" &&
+    record.organization_id.trim().length > 0 &&
+    (record.role === "admin" || record.role === "member")
+  );
+}
+
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = new URL(request.url);
+  const origin = resolveTrustedAuthOrigin(request.url);
+  if (!origin) {
+    return NextResponse.json(
+      {
+        error:
+          "URL pública de autenticação (NEXT_PUBLIC_SITE_URL com HTTPS) não configurada.",
+      },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
+
+  const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const rawType = searchParams.get("type");
@@ -106,17 +131,17 @@ export async function GET(request: NextRequest) {
     return buildErrorRedirect(origin, "auth_failed", next, inviteToken);
   }
 
-  // Valida identidade autenticada no servidor e garante o provisionamento
-  // pós-confirmação (ou associação ao convite) de forma transacional e idempotente.
+  // Confirma identidade e confirmação de e-mail no servidor antes de permitir sessão ativa.
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (!user || !user.email_confirmed_at) {
+    await supabase.auth.signOut();
     return buildErrorRedirect(origin, "auth_failed", next, inviteToken);
   }
 
-  const { error: provisionError } = await supabase.rpc(
+  const { data: provisionData, error: provisionError } = await supabase.rpc(
     "provision_authenticated_account",
     {
       p_full_name: null,
@@ -125,18 +150,26 @@ export async function GET(request: NextRequest) {
     },
   );
 
-  if (provisionError) {
-    const msg = (provisionError.message ?? "").toLowerCase();
+  // Qualquer falha ou resposta incompleta no provisionamento NUNCA é tratada
+  // como login bem-sucedido: a sessão é encerrada imediatamente.
+  if (provisionError || !isValidProvisionResult(provisionData)) {
+    const msg = (provisionError?.message ?? "").toLowerCase();
+    await supabase.auth.signOut();
+
     if (msg.includes("invalid_or_expired_invitation")) {
-      await supabase.auth.signOut();
       return buildErrorRedirect(origin, "invalid_invitation", next, null);
     }
+    if (msg.includes("user_already_in_organization")) {
+      return buildErrorRedirect(origin, "already_in_organization", next, null);
+    }
     if (msg.includes("email_not_confirmed")) {
-      await supabase.auth.signOut();
       return buildErrorRedirect(origin, "auth_failed", next, inviteToken);
     }
-    // `user_already_in_organization`: preserva a sessão na organização original do usuário
-    // sem criar vínculo duplicado.
+
+    console.error("Account provisioning failed during auth callback.", {
+      code: provisionError?.code ?? "invalid_provision_payload",
+    });
+    return buildErrorRedirect(origin, "provisioning_failed", next, null);
   }
 
   const response = NextResponse.redirect(new URL(next, origin));

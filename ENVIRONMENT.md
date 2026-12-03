@@ -60,9 +60,20 @@ demonstração. Para o modo real, veja a tabela abaixo.
 
 - **Onde:** frontend e servidor.
 - **O que é:** URL pública da aplicação, usada em redirecionamentos de
-  autenticação (OAuth callback).
+  autenticação (callback PKCE `/auth/callback`).
 - **Ex. local:** `http://localhost:3000`
 - **Ex. produção (Railway):** `https://<dominio-do-servico>.up.railway.app`
+
+### `AUTH_RATE_LIMIT_SECRET` *(opcional, somente servidor)*
+
+- **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`). Nunca use prefixo `NEXT_PUBLIC_`.
+- **O que é:** chave secreta dedicada para gerar digests `HMAC-SHA256` de e-mail e IP antes de consultar o rate limiter persistente no PostgreSQL (`public.consume_auth_rate_limit` / `private.auth_rate_limits`), evitando armazenar e-mails ou IPs em texto puro.
+- **Padrão:** se omitida, o servidor deriva uma chave isolada por domínio a partir do segredo disponível no runtime.
+
+### `AUTH_TRUSTED_PROXY` *(opcional, somente servidor)*
+
+- **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`).
+- **O que é:** define se cabeçalhos de proxy reverso (`cf-connecting-ip`, `fly-client-ip` ou o último salto adicionado ao `x-forwarded-for`) são aceitos para limitar tentativas por IP. No Railway (`RAILWAY_ENVIRONMENT` / `RAILWAY_SERVICE_ID`), a detecção é automática; fora dele, cabeçalhos falsificáveis pelo cliente são ignorados por padrão a menos que `AUTH_TRUSTED_PROXY=1` seja configurado explicitamente atrás de proxy confiável.
 
 ---
 

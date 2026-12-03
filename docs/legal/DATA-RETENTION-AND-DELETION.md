@@ -15,9 +15,9 @@ Os dados pessoais e operacionais são mantidos apenas pelo tempo necessário par
 
 ---
 
-## 2. Diferença entre arquivar, desconectar, redefinir sessão e excluir
+## 2. Diferença entre arquivar, desconectar, redefinir sessão, remover cadastro e excluir permanentemente
 
-Para evitar perda acidental de histórico comercial ou falsa expectativa de apagamento imediato, a Plataforma separa quatro ações distintas:
+Para evitar perda acidental de histórico comercial ou falsa expectativa de apagamento imediato, a Plataforma separa cinco ações distintas:
 
 1. **Arquivar conversa (`archived_at`):**  
    Apenas retira a conversa da caixa de entrada principal e a move para a visão de Arquivadas da mesma conexão WhatsApp. **Nenhuma mensagem, mídia ou nota é apagada**, e a conversa pode ser restaurada a qualquer momento.
@@ -25,8 +25,10 @@ Para evitar perda acidental de histórico comercial ou falsa expectativa de apag
    Encerra a conexão ativa e desativa a reconexão automática (`auto_connect = false`, status `disconnected`), impedindo novas coletas ou envios. **Preserva integralmente** conversas, mensagens, contatos, mídias e notas já sincronizados na organização.
 3. **Redefinir credenciais de pareamento (`reset`):**  
    Limpa apenas as chaves criptográficas da sessão Baileys no serviço conector para permitir um novo pareamento do mesmo número, **sem apagar** o histórico de conversas armazenado no banco.
-4. **Excluir conexão WhatsApp (`delete` administrativo confirmado):**  
-   Ação destrutiva protegida para administradores da organização que remove a conexão selecionada e os respectivos dados vinculados conforme a rotina segura de exclusão implementada no backend e no banco, além de acionar a limpeza da sessão correspondente no serviço conector.
+4. **Remover cadastro de conexão (`delete` administrativo):**  
+   Remove o vínculo operacional da conexão sem apagar automaticamente clientes compartilhados da organização.
+5. **Excluir conexão WhatsApp permanentemente (`purge` — migration `0039_whatsapp_connection_purge.sql`):**  
+   Fluxo administrativo irreversível em duas etapas com *preflight* obrigatório, digitação do número completo e ciência explícita. Bloqueia a conexão principal protegida e recusa a purga quando existe histórico legado sem `origin_connection_id` comprovado ou mídia compartilhada; quando elegível, encerra a sessão Baileys, remove credenciais/journals/receipts locais, apaga os objetos do bucket privado `whatsapp-media` sob `<connection_id>/` e remove atomicamente mensagens, conversas, filas outbound e o registro da conexão (preservando clientes, notas e vendedores da organização, além de trilha mínima sem dados pessoais em `whatsapp_connection_purges` e vínculo nulo `ON DELETE SET NULL` em `legal_acceptances`).
 
 ---
 
@@ -41,7 +43,8 @@ Os prazos numéricos definitivos abaixo não foram arbitrados por suposição e 
 | **Conversas, mensagens, contatos e notas (`conversations`, `messages`, `customers`, `customer_notes`)** | Operação de atendimento controlada pela Empresa Cliente | Mantidos sob controle da organização até exclusão da conexão/conta | `[CONFIRMAR COM O TITULAR]` (definir janela pós-encerramento contratual) |
 | **Mídias privadas (`whatsapp-media` no Supabase Storage)** | Exibição e envio de imagens, áudios, vídeos e documentos no atendimento | Armazenadas em bucket privado (`public = false`); rotina `list_orphaned_whatsapp_media` apoia higienização de órfãos | `[CONFIRMAR COM O TITULAR]` |
 | **Logs de acesso administrativo (`admin_conversation_access`)** | Segurança, rastreabilidade interna e prevenção a abuso | Vinculados à organização com `on delete cascade` ao remover organização | `[CONFIRMAR COM O TITULAR]` |
-| **Registros de aceite jurídico (`legal_acceptances`)** | Comprovação de aceite de Termos, Privacidade e Consentimento WhatsApp | Registro imutável com versão e carimbo UTC | Guarda pelo prazo prescricional legal aplicável (`[CONFIRMAR COM O TITULAR]`) |
+| **Registros de aceite jurídico (`legal_acceptances`)** | Comprovação de aceite de Termos, Privacidade e Consentimento WhatsApp | Registro imutável com versão e carimbo UTC (`whatsapp_connection_id` passa a `NULL` caso a conexão seja purgada) | Guarda pelo prazo prescricional legal aplicável (`[CONFIRMAR COM O TITULAR]`) |
+| **Contadores de proteção de acesso (`private.auth_rate_limits`)** | Prevenção contra abuso e enumeração no envio de links mágicos | Armazena apenas chaves protegidas `HMAC-SHA256` (nunca e-mail ou IP em texto aberto) com janela de **15 minutos** e limpeza automática de registros expirados | Expiração técnica em **15 minutos** |
 | **Cópias de segurança (backups de infraestrutura)** | Recuperação de desastres no provedor de banco/volume | Gerenciados conforme plano ativo no Supabase e na Railway | `[CONFIRMAR COM O TITULAR]` *(verificar ciclo real do plano contratado)* |
 
 ---

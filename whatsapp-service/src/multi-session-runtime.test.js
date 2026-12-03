@@ -2597,3 +2597,27 @@ test("marca rejeição permanente do Storage como skipped e mantém o journal sa
     await runtime.shutdown();
   }
 });
+
+test("boot registra a conexão principal como protegida contra exclusão definitiva", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  const protectedIds = [];
+  supabase.protectPrimaryConnection = async (id) => {
+    protectedIds.push(id);
+    return { connection_id: id, protected: true };
+  };
+  await runtime.init();
+  assert.deepEqual(protectedIds, [LEGACY_ID]);
+});
+
+test("falha ao registrar a principal no boot não derruba o serviço", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  supabase.protectPrimaryConnection = async () => { throw new Error("Supabase RPC failed (503)"); };
+  await runtime.init();
+  assert.equal(await runtime.ensurePrimaryProtected(), false);
+});

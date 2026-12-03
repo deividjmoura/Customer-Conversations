@@ -10,8 +10,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const data = await getDashboardData({ connectionId: params.connection, phoneScope: phoneScopeFromParams(params), archived: params.archived === "1" });
 
   if (!data) {
-    // Sem usuário autenticado (modo Supabase) -> tela de login.
-    redirect("/login");
+    // Sem sessão válida ou sem organização provisionada -> tela de login sem loop.
+    redirect("/login?auth_error=provisioning_failed");
   }
 
   // No chat opens by default. A notification may explicitly request a chat,

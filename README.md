@@ -131,7 +131,9 @@ Estrutura em `supabase/migrations/`:
 | `0029` | Sincronização de nomes dos contatos WhatsApp. |
 | `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
 | `0031`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
-| `0039_email_auth_provisioning_and_consents.sql` | Provisionamento de organização pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256` por tenant e trilha imutável de aceites legais (`legal_acceptances`). |
+| `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
+| `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
+| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256`, trilha `legal_acceptances` e rate limit atômico em PostgreSQL (`private.auth_rate_limits`). |
 
 Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
 

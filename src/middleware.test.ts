@@ -54,6 +54,11 @@ describe("middleware", () => {
     const signupRes = await middleware(new NextRequest("https://app.example.com/cadastro"));
     expect(signupRes.headers.get("location")).toBe("https://app.example.com/dashboard");
 
+    const authErrorRes = await middleware(
+      new NextRequest("https://app.example.com/login?auth_error=provisioning_failed"),
+    );
+    expect(authErrorRes.headers.get("location")).toBeNull();
+
     const privacyRes = await middleware(new NextRequest("https://app.example.com/privacidade"));
     expect(privacyRes.headers.get("location")).toBeNull();
   });

@@ -43,7 +43,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && (pathname === "/login" || pathname === "/cadastro")) {
+  if (
+    user &&
+    (pathname === "/login" || pathname === "/cadastro") &&
+    !request.nextUrl.searchParams.has("auth_error")
+  ) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     url.search = "";

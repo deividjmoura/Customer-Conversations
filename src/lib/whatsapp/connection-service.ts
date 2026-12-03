@@ -7,7 +7,15 @@
 
 export type ServiceActionResult =
   | { ok: true; status: number; data: Record<string, unknown> }
-  | { ok: false; status: number; error: string; code: string; unreachable: boolean };
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      code: string;
+      unreachable: boolean;
+      /** Corpo JSON do serviço (ex.: relatório por camada da exclusão definitiva). */
+      data?: Record<string, unknown>;
+    };
 
 export function getServiceConfig() {
   return {
@@ -212,6 +220,12 @@ export function describeServiceFailure(status: number, data: Record<string, unkn
       return message || "O telefone digitado não corresponde ao cadastro.";
     case "connection_not_found":
       return message || "Conexão não encontrada.";
+    case "connection_deleting":
+      return message || "Esta conexão está em exclusão definitiva e não aceita novas operações.";
+    case "purge_blocked":
+      return message || "Há registros que não podem ser atribuídos com segurança a esta conexão. A exclusão foi bloqueada.";
+    case "purge_in_progress":
+      return message || "A exclusão desta conexão já está em andamento.";
     case "connection_not_managed":
       return (
         message ||
@@ -239,7 +253,7 @@ export type ServiceActionOptions = {
  */
 export async function callConnectionService(
   connectionId: string,
-  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration",
+  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration" | "purge",
   { body, timeoutMs = 30_000, allowLegacyFallback = false }: ServiceActionOptions = {},
 ): Promise<ServiceActionResult> {
   const { url, token, defaultConnectionId } = getServiceConfig();
@@ -286,6 +300,7 @@ export async function callConnectionService(
       error: describeServiceFailure(response.status, data),
       code: typeof data.code === "string" ? data.code : "service_error",
       unreachable: false,
+      data,
     };
   };
 

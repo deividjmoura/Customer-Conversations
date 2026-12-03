@@ -299,30 +299,182 @@ describe("0033 — encaminhamento de mensagens com escopo de tenant (#61)", () =
   });
 });
 
-describe("0039 — provisionamento pós-confirmação de e-mail, convites e aceites legais", () => {
-  const sql0039 = readMigration("0039_email_auth_provisioning_and_consents.sql");
+describe("0039 — exclusão definitiva de conexão com escopo por ID", () => {
+  const sql0039 = readMigration("0039_whatsapp_connection_purge.sql");
+  const reportBody = functionBody(sql0039, "create or replace function private.whatsapp_connection_purge_report(");
+  const requestBody = functionBody(sql0039, "create or replace function public.request_whatsapp_connection_purge(");
+  const purgeBody = functionBody(sql0039, "create or replace function public.purge_whatsapp_connection_data(");
+  const mediaBody = functionBody(sql0039, "create or replace function public.list_whatsapp_connection_media_objects(");
+  const sendBody = functionBody(sql0039, "create or replace function public.send_outbound_message(");
+  const targetBody = functionBody(sql0039, "create or replace function public.send_outbound_target(");
+  const listBody = functionBody(sql0039, listSignature);
+
+  it("solicitação é service_role only: authenticated/anon não executam e a assinatura antiga é removida", () => {
+    expect(sql0039).toContain("drop function if exists public.request_whatsapp_connection_purge(uuid, text);");
+    expect(sql0039).toContain(
+      "revoke all on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) from public, anon, authenticated;",
+    );
+    expect(sql0039).toContain(
+      "grant execute on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) to service_role;",
+    );
+    expect(sql0039).not.toMatch(/grant execute on function public\.request_whatsapp_connection_purge\([^)]*\) to [^;]*authenticated/);
+    expect(requestBody).toContain("current_setting('role', true), '') <> 'service_role'");
+    expect(requestBody).not.toContain("auth.uid()");
+  });
+
+  it("banco revalida solicitante admin da mesma organização e telefone exato", () => {
+    expect(requestBody).toContain("from public.profiles p where p.id = p_requested_by");
+    expect(requestBody).toContain("v_role is distinct from 'admin'");
+    expect(requestBody).toContain("wc.organization_id = v_org");
+    expect(requestBody).toContain("for update");
+    expect(requestBody).toContain("phone_confirmation_mismatch");
+  });
+
+  it("principal protegida no banco: falha fechada, registro privado e trigger em qualquer caminho", () => {
+    const triggerBody = functionBody(sql0039, "create or replace function private.guard_whatsapp_connection_deletion_state(");
+    expect(requestBody).toContain("raise exception 'primary_connection_unconfigured'");
+    expect(requestBody).toContain("p_connection_id = p_primary_connection_id");
+    expect(requestBody).toContain("raise exception 'primary_connection_protected'");
+    expect(purgeBody).toContain("raise exception 'primary_connection_protected'");
+    expect(triggerBody).toContain("private.whatsapp_purge_protected_connections");
+    expect(triggerBody).toContain("raise exception 'primary_connection_protected'");
+    expect(sql0039).toContain(
+      "revoke all on table private.whatsapp_purge_protected_connections from public, anon, authenticated, service_role;",
+    );
+    expect(sql0039).toContain(
+      "grant execute on function public.protect_whatsapp_primary_connection(uuid) to service_role;",
+    );
+    expect(sql0039).not.toMatch(/protect_whatsapp_primary_connection\(uuid\) to [^;]*authenticated/);
+  });
+
+  it("liberações internas usam autorização transacional privada, nunca GUC forjável", () => {
+    expect(sql0039).not.toMatch(/set_config\(\s*'app\.whatsapp_purge/);
+    expect(sql0039).not.toMatch(/current_setting\(\s*'app\.whatsapp_purge/);
+    expect(sql0039).toContain("a.txid = txid_current()");
+    expect(sql0039).toContain(
+      "revoke all on table private.whatsapp_purge_authorizations from public, anon, authenticated, service_role;",
+    );
+  });
+
+  it("histórico sem origem atribuível bloqueia sem inferência", () => {
+    expect(reportBody).toContain("m.origin_connection_id is null");
+    expect(reportBody).toContain("'unattributed_history'");
+    expect(reportBody).toContain("'origin_outside_connection'");
+    expect(reportBody).toContain("'cross_tenant_conversations'");
+    expect(reportBody).toContain("'shared_media_reference'");
+    expect(requestBody).toContain("raise exception 'purge_blocked'");
+    expect(purgeBody).toContain("raise exception 'purge_blocked'");
+  });
+
+  it("apaga somente por connection_id, nunca por telefone de cliente, e preserva clientes", () => {
+    expect(purgeBody).toContain("c.whatsapp_connection_id = v_row.id");
+    expect(purgeBody).not.toMatch(/customer_phone|customers\b.*phone_number/i);
+    expect(purgeBody).not.toMatch(/delete\s+from\s+public\.customers/i);
+    expect(purgeBody).not.toMatch(/delete\s+from\s+public\.customer_notes/i);
+    expect(purgeBody).not.toMatch(/delete\s+from\s+public\.sellers/i);
+  });
+
+  it("purga é service_role, exige marca prévia, Storage vazio e verifica na mesma transação", () => {
+    expect(purgeBody).toContain("current_setting('role', true), '') <> 'service_role'");
+    expect(purgeBody).toContain("connection_not_deleting");
+    expect(purgeBody).toContain("storage_not_empty");
+    expect(purgeBody).toContain("purge_verification_failed");
+    expect(purgeBody).toContain("'already_deleted', true");
+    expect(sql0039).toContain(
+      "grant execute on function public.purge_whatsapp_connection_data(uuid, text) to service_role;",
+    );
+    expect(sql0039).not.toContain(
+      "grant execute on function public.purge_whatsapp_connection_data(uuid, text) to authenticated",
+    );
+  });
+
+  it("listagem de mídia fica restrita ao prefixo <uuid>/ da conexão em exclusão", () => {
+    expect(mediaBody).toContain("o.bucket_id = 'whatsapp-media'");
+    expect(mediaBody).toContain("p_connection_id::text || '/'");
+    expect(mediaBody).toContain("connection_not_deleting");
+  });
+
+  it("marca de exclusão bloqueia reativação, ingestão e envios", () => {
+    expect(sql0039).toContain("raise exception 'connection_deleting' using errcode = '55000'");
+    expect(sql0039).toContain("raise exception 'purge_request_required' using errcode = '42501'");
+    for (const trigger of [
+      "conversations_connection_not_deleting",
+      "messages_connection_not_deleting",
+      "outbound_text_requests_connection_not_deleting",
+      "outbound_media_requests_connection_not_deleting",
+    ]) {
+      expect(sql0039).toContain(`create trigger ${trigger}`);
+    }
+    expect(sendBody).toContain("raise exception 'connection_deleting'");
+    expect(targetBody).toContain("raise exception 'connection_deleting'");
+  });
+
+  it("recria as RPCs de envio sem perder a autorização de tenant e admin", () => {
+    for (const body of [sendBody, targetBody]) {
+      expect(body).toContain("if auth.uid() is null then");
+      expect(body).toContain("private.current_org_id()");
+      expect(body).toContain("'admin'");
+      expect(body).toContain("raise exception 'conversation_not_found' using errcode = '22023'");
+    }
+  });
+
+  it("restauração no boot ignora conexões com exclusão pendente e mantém o contrato", () => {
+    expect(listBody).toContain("wc.deletion_requested_at is null");
+    expect(listBody).toContain("s.active = true");
+    expect(listBody).toContain("connection_id uuid");
+    expect(listBody).toContain("account_type text");
+    expect(listBody).toContain("current_setting('role', true), '') <> 'service_role'");
+  });
+
+  it("auditoria da purga não guarda telefone nem conteúdo e é visível só ao admin da org", () => {
+    const table = sql0039.slice(
+      sql0039.indexOf("create table if not exists public.whatsapp_connection_purges"),
+      sql0039.indexOf("alter table public.whatsapp_connection_purges enable row level security"),
+    );
+    expect(table).not.toMatch(/phone|content|media_storage_path/i);
+    expect(table).not.toMatch(/references\s+public\.whatsapp_connections/i);
+    expect(sql0039).toContain("organization_id = private.current_org_id()");
+  });
+});
+
+describe("0040 — provisionamento pós-confirmação de e-mail, convites, aceites legais e rate limit atômico", () => {
+  const sql0040 = readMigration("0040_email_auth_provisioning_and_consents.sql");
   const provisionBody = functionBody(
-    sql0039,
+    sql0040,
     "create or replace function private.provision_confirmed_user(",
+  );
+  const rateLimitBody = functionBody(
+    sql0040,
+    "create or replace function public.consume_auth_rate_limit(",
   );
 
   it("bloqueia criação de organização/perfil antes de email_confirmed_at e registra owner_user_id + admin", () => {
-    expect(sql0039).toContain("add column if not exists owner_user_id uuid references auth.users");
+    expect(sql0040).toContain("add column if not exists owner_user_id uuid references auth.users");
     expect(provisionBody).toContain("email_confirmed_at");
     expect(provisionBody).toContain("'email_not_confirmed'");
     expect(provisionBody).toContain("insert into public.organizations (name, slug, owner_user_id)");
     expect(provisionBody).toContain("'admin'");
-    expect(sql0039).toContain("after insert or update of email_confirmed_at on auth.users");
+    expect(sql0040).toContain("after insert or update of email_confirmed_at on auth.users");
   });
 
-  it("oculta token_hash de clientes e isola convites e aceites legais por RLS", () => {
-    expect(sql0039).toContain("alter table public.organization_invitations enable row level security;");
-    expect(sql0039).toContain("revoke all on table public.organization_invitations from public, anon, authenticated;");
-    expect(sql0039).not.toMatch(/grant\s+select\s*\([^)]*token_hash/i);
-    expect(sql0039).toContain("alter table public.legal_acceptances enable row level security;");
-    expect(sql0039).toContain("revoke all on table public.legal_acceptances from public, anon, authenticated;");
-    expect(sql0039).toContain("grant execute on function public.provision_authenticated_account(text, text, text) to authenticated;");
-    expect(sql0039).toContain("grant execute on function public.record_legal_acceptance(text, text, text, uuid, jsonb) to authenticated;");
+  it("protege imutabilidade de role/organization_id em profiles, oculta token_hash e isola por RLS", () => {
+    expect(sql0040).toContain("create trigger profiles_immutable_identity");
+    expect(sql0040).toContain("alter table public.organization_invitations enable row level security;");
+    expect(sql0040).toContain("revoke all on table public.organization_invitations from public, anon, authenticated;");
+    expect(sql0040).not.toMatch(/grant\s+select\s*\([^)]*token_hash/i);
+    expect(sql0040).toContain("alter table public.legal_acceptances enable row level security;");
+    expect(sql0040).toContain("revoke all on table public.legal_acceptances from public, anon, authenticated;");
+    expect(sql0040).toContain("grant execute on function public.provision_authenticated_account(text, text, text) to authenticated;");
+    expect(sql0040).toContain("grant execute on function public.record_legal_acceptance(text, text, text, uuid, jsonb) to authenticated;");
+  });
+
+  it("implementa rate limit persistente em private.auth_rate_limits sem e-mail/IP em texto aberto e com advisory lock", () => {
+    expect(sql0040).toContain("create table if not exists private.auth_rate_limits");
+    expect(sql0040).toContain("check (bucket_key ~ '^(email|ip|ip_unverified):[0-9a-f]{64}$')");
+    expect(sql0040).toContain("revoke all on table private.auth_rate_limits from public, anon, authenticated, service_role;");
+    expect(rateLimitBody).toContain("pg_advisory_xact_lock");
+    expect(rateLimitBody).toContain("'email_cooldown'");
+    expect(rateLimitBody).toContain("'email_window'");
+    expect(rateLimitBody).toContain("'ip_window'");
   });
 });
-

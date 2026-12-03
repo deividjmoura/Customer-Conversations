@@ -487,3 +487,47 @@ test("roteia /connections/:id/send-media e repassa metadados de encaminhamento e
   }
 });
 
+
+test("purge: exige token, confirmação explícita e telefone; repassa relatório de falha parcial", async () => {
+  const runtime = createFakeRuntime();
+  const purgeCalls = [];
+  runtime.purgeConnection = async (connectionId, expectedPhone) => {
+    purgeCalls.push({ connectionId, expectedPhone });
+    if (expectedPhone === "+5547000000000") {
+      const error = new PairingError("purge_storage_failed", "Falha no Storage.", 502);
+      error.details = { complete: false, retryable: true, failedLayer: "storage", layers: { storage: { status: "failed" } } };
+      throw error;
+    }
+    return { ok: true, complete: true, connectionId, layers: {} };
+  };
+  const server = await startServer(runtime);
+  try {
+    const path = `/connections/${SECOND_ID}/purge`;
+    assert.equal((await call(server, path, { headers: {}, body: { expectedPhone: "+5547992209877", confirm: true } })).status, 401);
+
+    const noConfirm = await call(server, path, { body: { expectedPhone: "+5547992209877" } });
+    assert.equal(noConfirm.status, 400);
+    assert.equal(noConfirm.payload.code, "purge_confirmation_required");
+
+    const noPhone = await call(server, path, { body: { confirm: true } });
+    assert.equal(noPhone.status, 400);
+    assert.equal(purgeCalls.length, 0, "nada chega ao runtime sem dupla confirmação");
+
+    const wrongMethod = await call(server, path, { method: "DELETE", body: { expectedPhone: "+5547992209877", confirm: true } });
+    assert.equal(wrongMethod.status, 405);
+
+    const ok = await call(server, path, { body: { expectedPhone: "+5547992209877", confirm: true } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.payload.complete, true);
+    assert.deepEqual(purgeCalls[0], { connectionId: SECOND_ID, expectedPhone: "+5547992209877" });
+
+    const partial = await call(server, path, { body: { expectedPhone: "+5547000000000", confirm: true } });
+    assert.equal(partial.status, 502);
+    assert.equal(partial.payload.code, "purge_storage_failed");
+    assert.equal(partial.payload.complete, false);
+    assert.equal(partial.payload.failedLayer, "storage");
+    assert.equal(partial.payload.retryable, true);
+  } finally {
+    server.close();
+  }
+});

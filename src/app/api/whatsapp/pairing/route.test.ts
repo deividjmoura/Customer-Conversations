@@ -234,6 +234,18 @@ describe("POST /api/whatsapp/pairing", () => {
     expect((await response.json()).error).toContain("outro número");
   });
 
+  it("bloqueia pareamento e registro de aceite em conexão com exclusão definitiva em andamento (connection_deleting)", async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: "connection_deleting" },
+    });
+    const response = await POST(
+      request({ phone: "5547992209877", connectionId: SECOND_ID }),
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("exclusão definitiva");
+  });
+
   it("rejeita telefone internacional inválido antes de registrar", async () => {
     // Número com + e menos de 10 dígitos: rejeitado pelo contrato E.164.
     const response = await POST(request({ phone: "+123456789" }));

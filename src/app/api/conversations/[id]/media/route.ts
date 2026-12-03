@@ -188,6 +188,12 @@ export async function POST(
         { status: 422 },
       );
     }
+    if (message.includes("connection_deleting")) {
+      return NextResponse.json(
+        { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
   if (!sendScope || typeof sendScope.connection_id !== "string" || typeof sendScope.phone !== "string") {

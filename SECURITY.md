@@ -18,7 +18,8 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
 ## Fronteiras de segurança
 
 - Supabase Auth identifica o usuário exclusivamente por e-mail confirmado via link mágico (PKCE em `/auth/callback`), sem senhas.
-- Nenhum tenant ou perfil é criado antes de `email_confirmed_at`; após a confirmação, cada novo cadastro recebe uma organização própria (`owner_user_id` + papel `admin`) de forma idempotente ou ingressa via convite autenticado (`organization_invitations` com `token_hash` em `SHA-256`, coluna nunca exposta ao cliente).
+- Solicitações em `POST /api/auth/magic-link` passam por rate limit persistente e atômico no PostgreSQL (`private.auth_rate_limits` via `public.consume_auth_rate_limit`), usando chaves `HMAC-SHA256` de e-mail/IP sem armazenar identificadores em texto puro e sem confiar cegamente em cabeçalhos de IP falsificáveis.
+- Nenhum tenant ou perfil é criado antes de `email_confirmed_at`; após a confirmação, cada novo cadastro recebe uma organização própria (`owner_user_id` + papel `admin`) de forma idempotente ou ingressa via convite autenticado (`organization_invitations` com `token_hash` em `SHA-256`, coluna nunca exposta ao cliente). Um trigger em `public.profiles` impede reatribuição de `id`, `organization_id` ou `role` fora da RPC interna de provisionamento, e falhas de provisionamento no `/auth/callback` encerram a sessão imediatamente (fail-closed).
 - Aceites explícitos de Termos de Uso, Política de Privacidade e Consentimento de Conexão WhatsApp são gravados em `public.legal_acceptances` (sem permissão de escrita direta para o navegador).
 - RLS filtra registros pela organização retornada pelo helper
   `private.current_org_id()`.

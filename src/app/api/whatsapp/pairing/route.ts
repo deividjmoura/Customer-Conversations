@@ -118,6 +118,16 @@ export async function POST(request: NextRequest) {
     },
   });
   if (consentError) {
+    if ((consentError.message ?? "").includes("connection_deleting")) {
+      return NextResponse.json(
+        {
+          error:
+            "Esta conexão está em exclusão definitiva pendente e não pode receber novo pareamento.",
+          code: "connection_deleting",
+        },
+        { status: 409 },
+      );
+    }
     console.error("WhatsApp connection consent recording failed.", {
       code: (consentError.message ?? "").slice(0, 80),
     });
@@ -223,6 +233,16 @@ function registrationError(message: string) {
   if (message.includes("connection_id_conflict")) {
     return NextResponse.json(
       { error: "A conexão selecionada pertence a outro número. Selecione a conexão correta ou remova o número do formulário." },
+      { status: 409 },
+    );
+  }
+  if (message.includes("connection_deleting")) {
+    return NextResponse.json(
+      {
+        error:
+          "Esta conexão está em exclusão definitiva pendente e não pode receber novo pareamento.",
+        code: "connection_deleting",
+      },
       { status: 409 },
     );
   }
