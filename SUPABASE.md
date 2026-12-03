@@ -210,3 +210,17 @@ Antes de iniciar o serviço, confirme que o conjunto de migrations exigido pelo 
 6. Verifique os eventos em `admin_conversation_access`.
 
 O código de integração WhatsApp está implementado no serviço Baileys: ingestão de mensagens, histórico disponível, envio explícito de texto por administrador e processamento de mídia compatível. A ativação operacional depende de migrations confirmadas, variáveis privadas, volume persistente e pareamento real; isso não é comprovado por testes automatizados.
+
+
+## Grupos e listas de transmissão do WhatsApp (migration 0031)
+
+A migration 0031_whatsapp_group_broadcast_chats.sql separa a identidade da conversa (chat_jid, chat_type, chat_name) do cadastro de clientes individuais. Conversas group e broadcast não criam clientes nem telefones artificiais. O remetente do grupo é guardado por mensagem (sender_jid, sender_name).
+
+- Aplique a migration 0031 no Supabase de produção antes de publicar o serviço Baileys que chama ingest_baileys_message_v3.
+- A migration mantém a view conversation_summaries com security_invoker = true, o isolamento existente por organização e RPCs de ingestão/mídia restritas a service_role.
+- O runtime classifica @g.us como grupo, JIDs @broadcast como transmissão e ignora status@broadcast.
+- O envio pelo painel continua limitado a conversas individuais; grupos/transmissões ficam em modo somente leitura até existir fluxo de envio seguro para esses destinos.
+- O pipeline de anexos identifica a conversa por JID ao associar mídia, evitando colisões de IDs entre chats.
+- A migration backfill apenas a identidade das conversas individuais existentes; não apaga mensagens, clientes, conexões ou sessões WhatsApp.
+
+Não use supabase db push sem reconciliar o histórico remoto de migrations. Siga o procedimento manual de aplicação já adotado no projeto e confirme a versão 0031 em supabase_migrations.schema_migrations após a execução.

@@ -1573,7 +1573,7 @@ export class MultiSessionRuntime {
         if (event) {
           events.push(event);
           if (["image", "audio", "video"].includes(event.message_type)) {
-            mediaCandidates.set(event.external_message_id, {
+            mediaCandidates.set(`${event.chat_jid}:${event.external_message_id}`, {
               message,
               metadata: {
                 mimeType: event.media_mime_type,
@@ -1601,7 +1601,7 @@ export class MultiSessionRuntime {
       if (outcome.status === "fulfilled") {
         this.metrics.ingestionSucceeded += 1;
         const event = events[index];
-        const media = mediaCandidates.get(event.external_message_id);
+        const media = mediaCandidates.get(`${event.chat_jid}:${event.external_message_id}`);
         if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
         if (event.direction === "inbound") {
           // Foto/nome nunca podem bloquear a persistência da mensagem.

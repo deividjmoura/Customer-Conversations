@@ -53,6 +53,8 @@ create trigger conversations_populate_chat_identity
   before insert or update of customer_id on public.conversations
   for each row execute function private.populate_conversation_chat_identity();
 
+revoke all on function private.populate_conversation_chat_identity() from public, anon, authenticated;
+
 
 do $$
 begin
