@@ -3,6 +3,7 @@
 **Branch:** `arena/6f149502-customer-conversations` (base `main` @ `6394bbf`, PR #89)
 **Data:** 2026-12-03
 **Escopo:** `src/components/**`, `src/app/**` (exceto `src/app/api/**`) e seus testes + este documento. Nada de `whatsapp-service/**`, `src/app/api/**`, `supabase/**`, `src/lib/**`, `src/middleware.ts`, dependências ou CI.
+**Integração durante a auditoria:** o `main` avançou para `52ccb51` (encaminhamento multi-destinatário, issue #90) no meio do trabalho; o merge foi resolvido preservando **as duas frentes** — cabeçalho compacto do chat e rodapé multi-destinatário do lado do `main`, fallback de nome vazio e correções de acessibilidade do lado da Frente B. Suíte integrada: 59 arquivos / 412 testes.
 **Coordenação:** escopo reservado no Issue #81 (comentário `7367771860`) **antes** de qualquer edição; conclusões publicadas no mesmo issue.
 **Método de verificação:** leitura linha a linha + testes `jsdom`/SSR (Vitest) + build de produção. **Não há navegador real nesta sandbox** (nenhum binário Chromium/Firefox/Playwright instalado) — portanto nenhuma validação por screenshot foi feita; onde este documento diz "jsdom" ou "SSR/estático", é exatamente isso, e as validações visuais (clipamentos, larguras, animações) são inferências de código a serem confirmadas em revisão com navegador.
 
@@ -74,7 +75,7 @@ Cobertura de acessibilidade: opções da listbox de `/` também selecionam por *
 |---|---|---|
 | `npm run lint` | ESLint (correctness-only) | ✅ 0 erros |
 | `npm run typecheck` (`tsc --noEmit`) | Semântica TS | ✅ 0 erros |
-| `npm test` (Vitest) | **jsdom + SSR + estáticos** | ✅ **59 arquivos / 410 testes** (baseline era 50/371; +9 arquivos, +39 testes, 0 falhas) |
+| `npm test` (Vitest) | **jsdom + SSR + estáticos** | ✅ **59 arquivos / 412 testes** (baseline era 50/371; +9 arquivos desta frente + testes do multi-destinatário `52ccb51` integrados, 0 falhas) |
 | `npm run build` | `next build` produção | ✅ todas as rotas compiladas (login 2.87 kB, /dashboard 57.4 kB) |
 | Navegador real / screenshots | **Não disponível nesta sandbox** | ⚠️ Nenhum binário Chromium/Firefox/Playwright no ambiente. Clipamentos de popover, larguras em 360px, gradientes e animações foram corrigidos por código e travados por classes/estrutura em jsdom — **devem ser confirmados visualmente** na revisão do PR. |
 | Envio real de WhatsApp / pareamento / SQL / produção | **Não executado** | Nenhuma chamada real; nenhum dado de cliente acessado; nenhuma migration tocada. |
