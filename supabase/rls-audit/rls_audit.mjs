@@ -337,6 +337,73 @@ async function main() {
     await ac.end();
   }
 
+  // ===== Ingestão de grupos: tenant, participante, idempotência e status =====
+  c = await serviceClient();
+  {
+    const args = [
+      F.connA,
+      "audit-group-message-1",
+      "inbound",
+      "text",
+      "Mensagem de grupo",
+      null,
+      null,
+      "Ana",
+      new Date().toISOString(),
+      null,
+      null,
+      null,
+      "live",
+      "120363012345678901@g.us",
+      "group",
+      "Grupo A",
+      "554791111111@s.whatsapp.net",
+    ];
+    const inserted = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      args,
+    );
+    const first = inserted.rows[0].result;
+    check("service_role: ingere grupo sem criar customer/telefone", first?.conversation_id && first?.message_id);
+    const conversation = await c.query(
+      "select organization_id, customer_id, chat_type, chat_jid, chat_name from public.conversations where id = $1",
+      [first.conversation_id],
+    );
+    check(
+      "grupo fica associado à organização e JID corretos sem customer_id",
+      conversation.rowCount === 1
+        && conversation.rows[0].organization_id === F.orgA
+        && conversation.rows[0].customer_id === null
+        && conversation.rows[0].chat_type === "group"
+        && conversation.rows[0].chat_jid === "120363012345678901@g.us"
+        && conversation.rows[0].chat_name === "Grupo A",
+    );
+    const message = await c.query(
+      "select sender_jid, sender_name from public.messages where id = $1",
+      [first.message_id],
+    );
+    check(
+      "mensagem de grupo preserva participante remetente",
+      message.rowCount === 1
+        && message.rows[0].sender_jid === "554791111111@s.whatsapp.net"
+        && message.rows[0].sender_name === "Ana",
+    );
+    const duplicate = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      args,
+    );
+    check("ingestão de grupo é idempotente", duplicate.rows[0].result?.deduplicated === true);
+    await expectError(
+      c.query(
+        "select public.ingest_baileys_message_v3($1,'audit-status-1','inbound','text','status',null,null,null,now(),null,null,null,'live','status@broadcast','broadcast','Status',null)",
+        [F.connA],
+      ),
+      "status@broadcast é rejeitado como conversa",
+      "22023",
+    );
+  }
+  await c.end();
+
   // ===== A2: RPC de envio com escopo (send_outbound_message) =====
   c = await authedClient(F.uidA);
   {
