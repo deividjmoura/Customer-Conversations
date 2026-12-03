@@ -55,7 +55,12 @@ export class IngestionJournal {
         if (value?.type === "BufferBase64" && typeof value.data === "string") return Buffer.from(value.data, "base64");
         return value?.type === "Buffer" && Array.isArray(value.data) ? Buffer.from(value.data) : value;
       });
-    } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      this.healthy = false;
+      this.unreadable += 1;
+      throw error;
+    }
   }
   async write(id, record) {
     const iv = randomBytes(12);
@@ -138,7 +143,7 @@ export class IngestionJournal {
       await this.locked(id, async () => {
         let record;
         try { record = await this.read(id); } catch {
-          this.unreadable += 1; this.healthy = false;
+          this.healthy = false;
           this.onFailure({}, Object.assign(new Error("journal_unreadable"), { code: "journal_unreadable" }));
           return; // Preserve corrupt/encryption-key-mismatched records for investigation.
         }

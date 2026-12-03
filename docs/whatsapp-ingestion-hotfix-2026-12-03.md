@@ -27,7 +27,7 @@ Isso NÃO prova que todos os 24 erros observados em produção tinham a mesma or
 - Lint: passou (regras de correção, não uma auditoria estática completa).
 - TypeScript: passou.
 - Frontend/API: 369 testes / 50 arquivos passaram.
-- Serviço: 195 testes passaram; sockets sintéticos, nenhum envio WhatsApp real.
+- Serviço: 196 testes passaram; sockets sintéticos, nenhum envio WhatsApp real.
 - PostgreSQL 16: 71 RLS/tenancy/mídia/forwarding + 18 grupos/broadcast/mídia + 22 contrato de ingestão = 111 assertions passaram.
 - Reaplicação ordenada de 0031/0032/0033 seguida de 0034 duas vezes: passou, seguida das mesmas 111 assertions. Reaplicar somente 0031 após 0032 rebaixa attach_v2 e falha o teste de documentos (não é ordem válida); reexecutar em ordem resolve. Teste separado sem 0032/0033: 18+22 assertions passaram, além do teste de texto UUID que proíbe chamar claims de 0033.
 - Next.js production build: passou, sem segredos/serviços de produção.
@@ -104,3 +104,7 @@ Inventário por ancestralidade, atualizado após fetch explícito de todas as he
 5. Histórico além das páginas disponibilizadas por WhatsApp e claims interrompidas antes de confirmação exigem análise humana; não há garantia de restauração total retroativa.
 
 A revisão realizada cobre as superfícies alteradas e as suítes de segurança/tenancy existentes; não equivale a certificação de segurança irrestrita de todo o projeto.
+
+### Revisão adicional de preflight
+
+Detectado e corrigido após o checkpoint d9f8793: uma falha comprovadamente anterior a `socket.sendMessage` (por exemplo, claim de forwarding de 0033 inexistente) não deve conservar o recibo local como envio ambíguo. O runtime agora observa o limite exato da invocação e só remove a claim local quando esse limite não foi alcançado. Após invocação, qualquer erro continua bloqueando reenvio. Regressão sintética passou; serviço agora **196 testes**. Leitura direta de recibo corrompido também degrada a saúde, não apenas o replay da fila. Consultar CI do HEAD final para esta revisão.

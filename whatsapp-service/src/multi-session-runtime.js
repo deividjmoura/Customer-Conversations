@@ -1,6 +1,6 @@
 import { IngestionJournal, journalId } from "./ingestion-journal.js";
 import { persistenceDiagnostic } from "./ingestion-diagnostics.js";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
@@ -1209,7 +1209,7 @@ export class WhatsAppSession {
    * evento com requestId e a RPC deduplica por (conversation_id,
    * external_message_id).
    */
-  async sendText(phone, text, options = {}, onDelivered) {
+  async sendText(phone, text, options = {}, onDelivered, onSendInvoked) {
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
@@ -1303,6 +1303,7 @@ export class WhatsAppSession {
 
     let result;
     try {
+      onSendInvoked?.();
       result = await promiseWithTimeout(
         this.socket.sendMessage(jid, messagePayload),
         30_000,
@@ -1755,11 +1756,23 @@ export class MultiSessionRuntime {
       // Ordinary text works against 0031. Forwarding retains the 0033
       // authorization/DB claim in addition to the local durable receipt.
       const sendOptions = options.isForwarded === true ? options : { ...options, requestId: undefined };
-      const outcome = await session.sendText(normalizedPhone, message, sendOptions, async (event) => {
+      let outcome;
+      let invoked = false;
+      try {
+        outcome = await session.sendText(normalizedPhone, message, sendOptions, async (event) => {
         receipt = { ...receipt, state: "delivered", event: { ...event, is_forwarded: options.isForwarded === true || event.is_forwarded },
           completion: options.isForwarded === true ? { textRequestId: options.requestId, forwardedFromMessageId: options.forwardedFromMessageId ?? null } : null };
         await receipts.write(id, receipt);
-      });
+        }, () => { invoked = true; });
+      } catch (error) {
+        if (!invoked) {
+          // Preflight failed (e.g. 0033 missing) BEFORE socket.sendMessage.
+          // It is safe to release only this local claim and retry later.
+          await unlink(receipts.path(id));
+          await receipts.syncDirectory();
+        }
+        throw error;
+      }
       await receipts.write(id, { ...receipt, state: "persisted" });
       return { connectionId, ...outcome };
     });

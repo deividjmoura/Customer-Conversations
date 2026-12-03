@@ -2256,3 +2256,22 @@ test("mídia já entregue com DB indisponível recupera bytes/claim no restart s
     assert.equal(supabase.mediaUploads.length, 1);
   } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
 });
+
+test("preflight de encaminhamento falho antes de sendMessage não prende UUID como envio ambíguo", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  session.socket = socket;
+  socket.user = { id: "synthetic-owner" };
+  const claim = supabase.claimOutboundTextRequest;
+  supabase.claimOutboundTextRequest = async () => { throw Object.assign(new Error("synthetic missing 0033"), { status: 404 }); };
+  const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f635", isForwarded: true };
+  try {
+    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic forward", options), (error) => error.code === "text_idempotency_unavailable");
+    assert.equal(socket.sentMessages, undefined);
+    supabase.claimOutboundTextRequest = claim;
+    const result = await runtime.send(SECOND_ID, "5511999999999", "synthetic forward", options);
+    assert.equal(result.messageId, "outbound-1");
+    assert.equal(socket.sentMessages.length, 1);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
