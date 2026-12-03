@@ -189,6 +189,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     if (normalized.mode !== "all" && normalized.connectionIds.length === 0) return;
     setPhoneScope(normalized);
     eventGate.update(normalized, authorizedIds);
+    eventGate.invalidate();
     setSwitching(true);
     const params = new URLSearchParams();
     params.set("mode", normalized.mode);
