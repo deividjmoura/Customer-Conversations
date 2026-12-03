@@ -121,6 +121,7 @@ export function ForwardMessageDialog({
   const [requestIds, setRequestIds] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState<Array<{ targetId: string; error: string }>>([]);
   const [succeededIds, setSucceededIds] = useState<string[]>([]);
+  const [completed, setCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,6 +132,7 @@ export function ForwardMessageDialog({
     setRequestIds({});
     setFailed([]);
     setSucceededIds([]);
+    setCompleted(false);
     setSubmitting(false);
     setError(null);
   }, [open, message?.id]);
@@ -182,7 +184,7 @@ export function ForwardMessageDialog({
       const result = await onConfirm(targetIds, requestIds);
       setSucceededIds((current) => [...new Set([...current, ...result.succeededIds])]);
       setFailed(result.failed);
-      if (result.failed.length === 0) onClose();
+      if (result.failed.length === 0) setCompleted(true);
       else setError(result.succeededIds.length + " contato(s) receberam a mensagem; " + result.failed.length + " falharam. Você pode tentar novamente somente os que falharam.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível confirmar o encaminhamento.");
@@ -209,16 +211,18 @@ export function ForwardMessageDialog({
           </Button>
           <Button
             variant="primary"
-            onClick={() => void handleConfirm(failed.length > 0)}
+            onClick={() => completed ? onClose() : void handleConfirm(failed.length > 0)}
             loading={submitting}
             disabled={(!selectedCount && !failed.length) || submitting}
           >
             {!submitting && <ForwardIcon className="h-4 w-4" />}
             {submitting
               ? "Encaminhando…"
-              : failed.length > 0
-                ? `Tentar novamente (${failed.length})`
-                : `Encaminhar para ${selectedCount} contato(s)`}
+              : completed
+                ? "Concluir"
+                : failed.length > 0
+                  ? `Tentar novamente (${failed.length})`
+                  : `Encaminhar para ${selectedCount} contato(s)`}
           </Button>
         </div>
       }
@@ -334,7 +338,14 @@ export function ForwardMessageDialog({
             </div>
           )}
           {succeededIds.length > 0 && (
-            <p className="text-caption text-success">{succeededIds.length} destinatário(s) já receberam a mensagem.</p>
+            <div className="space-y-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-caption">
+              <p className="font-semibold text-success">Enviado com sucesso</p>
+              {succeededIds.map((id) => (
+                <p key={id} className="text-success">
+                  {conversations.find((conv) => conv.id === id)?.customer_name ?? "Contato"}
+                </p>
+              ))}
+            </div>
           )}
         </div>
       )}
