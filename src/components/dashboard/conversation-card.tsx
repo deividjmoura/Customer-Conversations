@@ -8,6 +8,7 @@ import { formatRelative } from "@/lib/format";
 import { Avatar } from "@/components/ui/avatar";
 import { AudioIcon, FileIcon, ImageIcon, VideoIcon } from "@/components/ui/icons";
 import { TagChips } from "./tag-chips";
+import { conversationDisplayName } from "./display-name";
 
 interface ConversationCardProps {
   conversation: ConversationSummary;
@@ -41,10 +42,11 @@ export function ConversationCard({
     ACCOUNT_TYPE_LABELS[conversation.connection_type] + " · " +
     prettyPhone(conversation.connection_phone);
   const tail = phoneTail(conversation.connection_phone);
+  const displayName = conversationDisplayName(conversation);
 
   return (
     <article
-      aria-label={"Conversa com " + conversation.customer_name}
+      aria-label={"Conversa com " + displayName}
       className={cn(
         "group flex min-h-[76px] w-full min-w-0 items-center gap-2.5 border-b border-line px-2.5 py-2",
         "transition-colors duration-150 ease-emphasized",
@@ -54,11 +56,11 @@ export function ConversationCard({
       <button
         type="button"
         onClick={onOpenInfo}
-        aria-label={"Abrir informações de " + conversation.customer_name}
+        aria-label={"Abrir informações de " + displayName}
         className="shrink-0 rounded-full transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-offset-4"
       >
         <Avatar
-          name={conversation.customer_name}
+          name={displayName}
           src={conversation.customer_avatar}
           size="lg"
         />
@@ -73,7 +75,7 @@ export function ConversationCard({
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
           <span className="flex min-w-0 flex-col gap-0">
             <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
-              {conversation.customer_name}
+              {displayName}
               {chatType !== "direct" && (
                 <span className="ml-1.5 text-[10px] font-medium text-ink-3">
                   {chatType === "group" ? "Grupo" : "Transmissão"}

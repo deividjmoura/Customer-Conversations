@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ConversationSummary, Message } from "@/lib/types";
 import { MESSAGE_TYPE_LABELS } from "@/lib/types";
 import { prettyPhone } from "@/lib/design";
+import { conversationDisplayName } from "./display-name";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/badge";
@@ -143,7 +144,7 @@ export function ForwardMessageDialog({
       .filter((conv) => {
         if (!normalizedQuery) return true;
         const haystack = normalizeSearch(
-          `${conv.customer_name} ${conv.customer_phone} ${conv.seller_name} ${conv.connection_phone}`,
+          `${conv.customer_name} ${conv.chat_name ?? ""} ${conv.customer_phone} ${conv.seller_name} ${conv.connection_phone}`,
         );
         return haystack.includes(normalizedQuery);
       })
@@ -289,14 +290,14 @@ export function ForwardMessageDialog({
                     )}
                   >
                     <Avatar
-                      name={conv.customer_name}
+                      name={conversationDisplayName(conv)}
                       src={conv.customer_avatar}
                       size="sm"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-body font-semibold">
-                          {conv.customer_name}
+                          {conversationDisplayName(conv)}
                         </span>
                       </div>
                       <p className="truncate text-caption tabular-nums text-ink-3">

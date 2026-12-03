@@ -5,9 +5,20 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Button, IconButton } from "./button";
 import { AlertIcon, XIcon } from "./icons";
+import {
+  FOCUSABLE,
+  popOverlayLayer,
+  pushOverlayLayer,
+  type OverlayLayer,
+} from "./overlay-layers";
 
-const FOCUSABLE =
-  'a[href], video[controls], audio[controls], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/**
+ * Bloqueio de scroll compartilhado entre diálogos empilhados: o body só volta
+ * ao estado original quando o ÚLTIMO diálogo fecha (a contagem de diálogos é
+ * independente da pilha de camadas, que também contém popovers).
+ */
+let openDialogCount = 0;
+let bodyOverflowBeforeDialogs: string | null = null;
 
 function useLockedDialog(open: boolean, onClose: () => void) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -18,39 +29,30 @@ function useLockedDialog(open: boolean, onClose: () => void) {
   useEffect(() => {
     if (!open) return;
     previousFocus.current = document.activeElement as HTMLElement | null;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+
+    const layer: OverlayLayer = {
+      kind: "dialog",
+      panelRef,
+      onEscape: () => onCloseRef.current(),
+    };
+    pushOverlayLayer(layer);
+    openDialogCount += 1;
+    if (openDialogCount === 1) {
+      bodyOverflowBeforeDialogs = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
 
     const focusTarget =
       panelRef.current?.querySelector<HTMLElement>(FOCUSABLE) ?? panelRef.current;
     focusTarget?.focus({ preventScroll: true });
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onCloseRef.current();
-        return;
-      }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      const nodes = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (node) => node.offsetParent !== null,
-      );
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown, true);
-      document.body.style.overflow = originalOverflow;
+      popOverlayLayer(layer);
+      openDialogCount -= 1;
+      if (openDialogCount === 0) {
+        document.body.style.overflow = bodyOverflowBeforeDialogs ?? "";
+        bodyOverflowBeforeDialogs = null;
+      }
       previousFocus.current?.focus?.({ preventScroll: true });
     };
   }, [open]);

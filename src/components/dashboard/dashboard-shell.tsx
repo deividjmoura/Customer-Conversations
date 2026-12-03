@@ -525,7 +525,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         setInfoOpen((open) => !open);
         return;
       }
-      if (event.key === "Escape" && (infoOpen || mobileNavOpen)) {
+      if (event.key === "Escape" && !event.defaultPrevented && (infoOpen || mobileNavOpen)) {
         setInfoOpen(false);
         setMobileNavOpen(false);
       }
@@ -1377,7 +1377,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
       >
         {pairingConnected ? (
-          <div className="rounded-lg border border-line bg-success-tint p-4">
+          <div className="rounded-lg border border-line bg-ok-tint p-4">
             <div className="flex items-start gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-success">
                 <CheckIcon className="h-5 w-5" />

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { Popover } from "@/components/ui/popover";
 import { ChevronDownIcon, LayoutGridIcon, SplitIcon, XIcon } from "@/components/ui/icons";
+import { conversationDisplayName } from "./display-name";
 
 interface ConversationDockProps {
   openConversations: ConversationSummary[];
@@ -236,11 +237,11 @@ export function ConversationDock({
                 )}
               >
                 <Avatar
-                  name={conversation.customer_name}
+                  name={conversationDisplayName(conversation)}
                   src={conversation.customer_avatar}
                   size="xs"
                 />
-                <span className="max-w-[140px] truncate">{conversation.customer_name}</span>
+                <span className="max-w-[140px] truncate">{conversationDisplayName(conversation)}</span>
                 {unread > 0 && (
                   <span
                     className={cn("count-badge", pulsing && "animate-dock-ping")}
@@ -254,7 +255,7 @@ export function ConversationDock({
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label={`Fechar conversa com ${conversation.customer_name}`}
+                aria-label={`Fechar conversa com ${conversationDisplayName(conversation)}`}
                 title="Fechar conversa"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -271,80 +272,82 @@ export function ConversationDock({
           );
         })}
 
-        {/* Menu "+N" para abas excedentes */}
-        {overflowTabs.length > 0 && (
-          <div ref={overflowContainerRef} className="relative shrink-0">
-            <button
-              ref={overflowTriggerRef}
-              type="button"
-              aria-label={`Mais ${overflowTabs.length} conversas abertas`}
-              aria-haspopup="menu"
-              aria-expanded={overflowOpen}
-              onClick={() => setOverflowOpen((open) => !open)}
-              className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-aux font-semibold tabular-nums text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink",
-                overflowOpen && "bg-surface-2 text-ink",
-              )}
-            >
-              <span>+{overflowTabs.length}</span>
-              {overflowUnread > 0 && (
-                <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
-              )}
-              <ChevronDownIcon className="h-3.5 w-3.5" />
-            </button>
-
-            <Popover
-              open={overflowOpen}
-              onClose={() => setOverflowOpen(false)}
-              anchorRef={overflowContainerRef}
-              triggerRef={overflowTriggerRef}
-              align="left"
-              role="menu"
-              aria-label="Outras conversas abertas"
-              className="w-64 max-h-80 overflow-y-auto"
-            >
-              {overflowTabs.map((conversation) => (
-                <div
-                  key={conversation.id}
-                  className="flex h-9 items-center gap-2 rounded-control px-2 hover:bg-surface-2"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      onSelectConversation(conversation.id);
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-body text-ink"
-                  >
-                    <Avatar
-                      name={conversation.customer_name}
-                      src={conversation.customer_avatar}
-                      size="xs"
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {conversation.customer_name}
-                    </span>
-                    {conversation.unread_count > 0 && (
-                      <span className="count-badge">
-                        {conversation.unread_count > 99 ? "99+" : conversation.unread_count}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Fechar conversa com ${conversation.customer_name}`}
-                    onClick={() => onCloseConversation(conversation.id)}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-surface hover:text-ink"
-                  >
-                    <XIcon className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </Popover>
-          </div>
-        )}
       </div>
+
+      {/* Menu "+N" para abas excedentes */}
+      {overflowTabs.length > 0 && (
+        <div ref={overflowContainerRef} className="relative shrink-0">
+          <button
+            ref={overflowTriggerRef}
+            type="button"
+            aria-label={`Mais ${overflowTabs.length} conversas abertas`}
+            aria-haspopup="menu"
+            aria-expanded={overflowOpen}
+            onClick={() => setOverflowOpen((open) => !open)}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-aux font-semibold tabular-nums text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink",
+              overflowOpen && "bg-surface-2 text-ink",
+            )}
+          >
+            <span>+{overflowTabs.length}</span>
+            {overflowUnread > 0 && (
+              <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
+            )}
+            <ChevronDownIcon className="h-3.5 w-3.5" />
+          </button>
+
+          <Popover
+            open={overflowOpen}
+            onClose={() => setOverflowOpen(false)}
+            anchorRef={overflowContainerRef}
+            triggerRef={overflowTriggerRef}
+            align="right"
+            role="menu"
+            aria-label="Outras conversas abertas"
+            className="w-[min(16rem,calc(100vw-1.5rem))] max-h-80 overflow-y-auto"
+          >
+            {overflowTabs.map((conversation) => (
+              <div
+                key={conversation.id}
+                className="flex h-9 items-center gap-2 rounded-control px-2 hover:bg-surface-2"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    onSelectConversation(conversation.id);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-body text-ink"
+                >
+                  <Avatar
+                    name={conversationDisplayName(conversation)}
+                    src={conversation.customer_avatar}
+                    size="xs"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {conversationDisplayName(conversation)}
+                  </span>
+                  {conversation.unread_count > 0 && (
+                    <span className="count-badge">
+                      {conversation.unread_count > 99 ? "99+" : conversation.unread_count}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Fechar conversa com ${conversationDisplayName(conversation)}`}
+                  role="menuitem"
+                  onClick={() => onCloseConversation(conversation.id)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-surface hover:text-ink"
+                >
+                  <XIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </Popover>
+        </div>
+      )}
 
       {/* Modo dividido (visível >= 1100px quando há pelo menos 2 conversas abertas) */}
       {canSplit && (
