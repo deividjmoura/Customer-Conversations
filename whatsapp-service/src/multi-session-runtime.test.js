@@ -45,9 +45,6 @@ function createFakeSocket() {
     async groupMetadata(jid) {
       return { id: jid, subject: "Grupo de teste" };
     },
-    async getBroadcastListInfo(jid) {
-      return { id: jid, name: "Transmissão de teste", recipients: [] };
-    },
     async sendMessage(jid, payload) {
       socket.sentMessages = socket.sentMessages ?? [];
       socket.sentMessages.push({ jid, payload });
@@ -1602,7 +1599,7 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
   assert.equal(group.sender_name, "Ana");
   assert.equal(broadcast.chat_type, "broadcast");
   assert.equal(broadcast.chat_jid, "1234567890@broadcast");
-  assert.equal(broadcast.chat_name, "Transmissão de teste");
+  assert.equal(broadcast.chat_name, "Lista de transmissão");
   assert.equal(broadcast.customer_phone, null);
   assert.equal(await waitFor(() => supabase.mediaUploads.length === 2), true);
   assert.deepEqual(
