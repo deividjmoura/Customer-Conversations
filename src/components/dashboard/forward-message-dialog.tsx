@@ -255,6 +255,7 @@ export function ForwardMessageDialog({
           <div
             role="listbox"
             aria-label="Conversas disponíveis para encaminhamento"
+            aria-multiselectable="true"
             className="max-h-[300px] space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-1.5"
           >
             {filteredConversations.length === 0 ? (
@@ -293,9 +294,6 @@ export function ForwardMessageDialog({
                         <span className="truncate text-body font-semibold">
                           {conv.customer_name}
                         </span>
-                        {isSource && (
-                          <StatusPill tone="neutral" label="Conversa atual" />
-                        )}
                       </div>
                       <p className="truncate text-caption tabular-nums text-ink-3">
                         {conv.customer_phone ? prettyPhone(conv.customer_phone) : "Sem telefone"}
