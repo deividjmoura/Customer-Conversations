@@ -1077,7 +1077,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
   const connectionAlerts = useMemo(
     () => connections.filter((connection) => isConnectionInPhoneScope(phoneScope, connection.id, authorizedIds) && connection.connection_status === "error").length,
-    [connections, connectionId],
+    [connections, phoneScope, authorizedIds],
   );
 
   // Todas as conversas abertas vivem no dock (sem cartão flutuante de minimizada).

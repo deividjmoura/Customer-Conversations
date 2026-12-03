@@ -61,11 +61,13 @@ async function click(element: Element | null) {
 }
 async function changeConnection(value: string) {
   const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
+  if (!target.checked) {
+    await act(async () => { target.checked = true; target.dispatchEvent(new Event("change", { bubbles: true })); });
+  }
   const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
-  await act(async () => {
-    if (!target.checked) { target.checked = true; target.dispatchEvent(new Event("change", { bubbles: true })); }
-    if (current && current !== target) { current.checked = false; current.dispatchEvent(new Event("change", { bubbles: true })); }
-  });
+  if (current && current.dataset.connectionId !== value) {
+    await act(async () => { current.checked = false; current.dispatchEvent(new Event("change", { bubbles: true })); });
+  }
 }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear(); sessionStorage.clear();
@@ -365,4 +367,14 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
       expect(mocks.router.refresh).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
+  it("shows conversations from two selected phones and all authorized phones", async () => {
+    await render(fixture(), null, { mode: "multiple", connectionIds: [A, B] });
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Private B");
+    await render(fixture(), null, { mode: "all", connectionIds: [] });
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Private B");
+    expect(container.textContent).toContain("Todos os telefones");
+  });
+
 });
