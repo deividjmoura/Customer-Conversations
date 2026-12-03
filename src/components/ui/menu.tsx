@@ -1,6 +1,6 @@
 "use client";
 
-import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { IconButton } from "./button";
 import { MoreIcon } from "./icons";
@@ -20,6 +20,7 @@ interface DropdownMenuProps {
   items: MenuItem[];
   label?: string;
   align?: "left" | "right";
+  side?: "bottom" | "top" | "auto";
   trigger?: React.ReactNode;
   className?: string;
 }
@@ -29,14 +30,33 @@ export function DropdownMenu({
   items,
   label = "Mais ações",
   align = "right",
+  side = "bottom",
   trigger,
   className,
 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
+  const [autoSide, setAutoSide] = useState<"top" | "bottom">("bottom");
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Only opt-in lists use auto placement; preserve legacy menu positioning elsewhere.
+  useLayoutEffect(() => {
+    if (!open || side !== "auto" || !containerRef.current) return;
+    const trigger = containerRef.current;
+    const bounds = trigger.getBoundingClientRect();
+    const height = trigger.querySelector('[role="menu"]')?.getBoundingClientRect().height ?? 200;
+    let bottom = window.innerHeight;
+    let top = 0;
+    for (let parent = trigger.parentElement; parent; parent = parent.parentElement) {
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(parent).overflowY)) {
+        const rect = parent.getBoundingClientRect();
+        top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom);
+      }
+    }
+    setAutoSide(bottom - bounds.bottom < height + 8 && bounds.top - top > bottom - bounds.bottom ? "top" : "bottom");
+  }, [open, side, items.length]);
 
   const close = useCallback((restoreFocus = true) => {
     setOpen(false);
@@ -155,6 +175,7 @@ export function DropdownMenu({
         onClose={(restore) => close(Boolean(restore))}
         anchorRef={containerRef}
         align={align}
+        side={side === "auto" ? autoSide : side}
         role="menu"
         aria-label={label}
         className="min-w-48"

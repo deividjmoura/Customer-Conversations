@@ -37,6 +37,7 @@ export function ConnectionsPanel({
 }: ConnectionsPanelProps) {
   return (
     <Dialog
+      className="wa-workspace"
       open={open}
       onClose={onClose}
       title="Conexões WhatsApp"

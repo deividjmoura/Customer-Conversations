@@ -151,6 +151,7 @@ export function QuickReplyManager({
   return (
     <>
       <Dialog
+        className="wa-workspace"
         open={open}
         onClose={onClose}
         title="Respostas rápidas"

@@ -73,6 +73,7 @@ export function ConnectionDeleteControl({
       />
 
       <Dialog
+        className="wa-workspace"
         open={open}
         onClose={close}
         disableOverlayClose

@@ -1,6 +1,6 @@
 import { Client } from "pg";
 
-const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: "cc_audit" });
+const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: process.env.CC_AUDIT_DB ?? "cc_audit" });
 await c.connect();
 
 await c.query("delete from customer_notes");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConversationSummary, ConversationTag, Message, QuickReply } from "@/lib/types";
 import {
   MESSAGE_TYPE_LABELS,
@@ -14,15 +14,12 @@ import {
   ArrowDownIcon,
   ArrowLeftIcon,
   AudioIcon,
-  CheckCheckIcon,
-  CheckIcon,
   ChevronRightIcon,
   DownloadIcon,
   FileIcon,
   ForwardIcon,
   ImageIcon,
   MessageSquareIcon,
-  MinimizeIcon,
   PauseIcon,
   PlayIcon,
   RefreshIcon,
@@ -31,6 +28,11 @@ import {
   WifiOffIcon,
   XIcon,
 } from "@/components/ui/icons";
+import { DropdownMenu } from "@/components/ui/menu";
+import { DeliveryStatus } from "./DeliveryStatus";
+import { MessageContent } from "./MessageContent";
+import { Search, X } from "lucide-react";
+import { prettyPhone } from "@/lib/design";
 import { MessageComposer } from "./message-composer";
 import { isMessageForwardable } from "./forward-message-dialog";
 import { ConversationComposerFocus } from "./conversation-composer-focus";
@@ -121,7 +123,7 @@ function MessageText({
             {part}
           </a>
         ) : (
-          <span key={`text-${index}`}>{part}</span>
+          <span key={`text-${index}`}><MessageContent text={part} /></span>
         ),
       )}
       <span className="float-right ml-3 mt-1.5 inline-flex select-none items-center gap-1 align-bottom">
@@ -271,15 +273,19 @@ function AudioBubblePlayer({
             aria-valuemax={Math.round(safeDuration || 100)}
             aria-valuenow={Math.round(currentTime)}
             aria-label="Progresso do áudio"
+            title="Indicador ilustrativo; duração e progresso reais do áudio"
             onClick={handleSeek}
             className={cn(
-              "relative h-[3px] flex-1 cursor-pointer overflow-hidden rounded-full",
+              "relative flex h-7 flex-1 cursor-pointer items-center gap-[2px] overflow-hidden rounded-full",
               outbound ? "bg-bubble-out-line" : "bg-line",
             )}
           >
+            {Array.from({ length: 32 }, (_, index) => <span key={index} aria-hidden="true"
+              className={cn("w-[3px] shrink-0 rounded-full", index / 32 * 100 <= progress ? "bg-primary" : "bg-ink-3/40")}
+              style={{ height: `${20 + ((index * 17 + 11) % 65)}%` }} />)}
             <span
               className={cn(
-                "block h-full rounded-full",
+                "sr-only",
                 outbound ? "bg-bubble-out-ink" : "bg-primary",
               )}
               style={{ width: `${progress}%` }}
@@ -330,7 +336,7 @@ function AudioBubblePlayer({
   );
 }
 
-function AttachmentCard({ message, outbound }: { message: Message; outbound: boolean }) {
+export function AttachmentCard({ message, outbound }: { message: Message; outbound: boolean }) {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaState, setMediaState] = useState<
     "loading" | "pending" | "ready" | "failed" | "unavailable"
@@ -599,23 +605,7 @@ function MessageBubble({
       )}
     >
       <span>{formatMessageTime(message.sent_at)}</span>
-      {showStatus && (
-        <span
-          title={
-            message.status === "read"
-              ? "Lida"
-              : message.status === "failed"
-                ? "Falha no envio"
-                : "Enviada"
-          }
-        >
-          {message.status === "read" ? (
-            <CheckCheckIcon className="h-3.5 w-3.5" />
-          ) : (
-            <CheckIcon className="h-3.5 w-3.5" />
-          )}
-        </span>
-      )}
+      {showStatus && message.status && <DeliveryStatus status={message.status} />}
     </span>
   );
 
@@ -651,12 +641,14 @@ function MessageBubble({
       {outbound && forwardAction}
       <div
         className={cn(
-          "max-w-[min(68ch,78%)] rounded-bubble px-3 py-2 text-bubble leading-[22px]",
+          "relative max-w-[min(68ch,82%)] rounded-bubble px-2.5 py-1.5 text-bubble leading-[22px] shadow-sm",
+          isFirstInGroup && "wa-message-tail",
           outbound
             ? "bg-bubble-out text-bubble-out-ink"
             : "border border-line bg-bubble-in text-ink",
           isFirstInGroup && (outbound ? "rounded-tr-tail" : "rounded-tl-tail"),
         )}
+        data-direction={message.direction}
       >
         {message.is_forwarded && (
           <p
@@ -731,7 +723,7 @@ function MessageList({
           >
             {showSeparator && (
               <div className="mb-3 flex justify-center py-1">
-                <span className="inline-flex h-6 items-center rounded-full border border-line bg-surface px-3 text-caption font-medium text-ink-2">
+                <span className="inline-flex h-6 items-center rounded-md bg-surface-2 px-3 text-[11px] uppercase font-medium text-ink-2">
                   {capitalizeFirst(formatDaySeparator(message.sent_at))}
                 </span>
               </div>
@@ -796,6 +788,11 @@ export function ConversationPanel({
   onSendMedia,
   onForwardMessage,
 }: ConversationPanelProps) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const visibleMessages = useMemo(() => searchOpen && search.trim()
+    ? messages.filter((m) => `${m.content ?? ""} ${m.media_filename ?? ""}`.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR")))
+    : messages, [messages, search, searchOpen]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const firstMessageId = messages.length > 0 ? messages[0].id : null;
@@ -925,13 +922,13 @@ export function ConversationPanel({
   return (
     <section
       aria-label={`Conversa com ${conversationDisplayName(conversation)}`}
-      className="flex h-full min-h-0 flex-col bg-bg"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-bg"
     >
       {/* Cabeçalho clicável estilo WhatsApp (64px) */}
-      <header className="shrink-0 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
+      <header className="shrink-0 border-b border-line bg-surface-2 px-3 py-1.5 sm:px-4">
         <div className="flex min-h-[52px] items-center gap-2">
           <IconButton
-            label="Voltar ao quadro"
+            label="Voltar às conversas"
             onClick={onBack}
             variant="ghost"
             size="icon-md"
@@ -957,8 +954,9 @@ export function ConversationPanel({
               size="md"
             />
 
-            <span className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight text-ink">
-              {conversationDisplayName(conversation)}
+            <span className="min-w-0 flex-1">
+              <span data-contact-name className="block truncate text-[16px] font-medium text-ink">{conversationDisplayName(conversation)}</span>
+              <span className="block truncate text-xs text-ink-2">{chatType === "group" ? "Grupo do WhatsApp" : chatType === "broadcast" ? "Lista de transmissão" : prettyPhone(conversation.customer_phone)}</span>
             </span>
 
             <ChevronRightIcon
@@ -970,6 +968,7 @@ export function ConversationPanel({
           </button>
 
           <div className="flex shrink-0 items-center gap-1">
+            <IconButton label="Pesquisar na conversa" aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}><Search className="h-5 w-5" /></IconButton>
             {canSplit && onToggleSplit && (
               <IconButton
                 label={splitMode ? "Sair do modo dividido" : "Dividir visualização"}
@@ -977,33 +976,30 @@ export function ConversationPanel({
                 onClick={onToggleSplit}
                 variant={splitMode ? "tint" : "ghost"}
                 size="icon-md"
-                className="hidden min-[1100px]:inline-flex"
+                className="hidden min-[1600px]:inline-flex"
               >
                 <SplitIcon />
               </IconButton>
             )}
-            <IconButton
-              label="Recolher para o dock"
-              onClick={onMinimize}
-              variant="ghost"
-              size="icon-md"
-            >
-              <MinimizeIcon />
-            </IconButton>
-            <IconButton
-              label="Fechar conversa"
-              onClick={onClose}
-              variant="ghost"
-              size="icon-md"
-            >
-              <XIcon />
-            </IconButton>
+            <IconButton label="Ver mídia e documentos" onClick={onToggleInfo}><ImageIcon className="h-5 w-5" /></IconButton>
+            <DropdownMenu label="Menu da conversa" items={[
+              { label: "Informações do contato", onSelect: onToggleInfo },
+              { label: "Recolher para o dock", onSelect: onMinimize },
+              { label: "Fechar conversa", onSelect: onClose },
+            ]} />
           </div>
         </div>
       </header>
 
-      {/* Histórico de mensagens */}
-      <div className="relative min-h-0 flex-1">
+      {searchOpen && <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-4 py-2">
+        <label className="sr-only" htmlFor={`chat-search-${conversation.id}`}>Pesquisar no histórico carregado</label>
+        <input id={`chat-search-${conversation.id}`} type="search" autoFocus value={search} onChange={(event) => setSearch(event.target.value)}
+          placeholder="Pesquisar no histórico carregado" className="field h-9 min-w-0 flex-1" />
+        <span className="text-xs tabular-nums text-ink-3">{visibleMessages.length}</span>
+        <IconButton label="Fechar pesquisa na conversa" onClick={() => { setSearchOpen(false); setSearch(""); }}><X className="h-4 w-4" /></IconButton>
+      </div>}
+      {/* The canvas is decorative; the stream node and scroll anchors remain unchanged. */}
+      <div className="wa-chat-canvas relative min-h-0 flex-1">
         <div
           ref={scrollRef}
           role="log"
@@ -1051,8 +1047,9 @@ export function ConversationPanel({
                   </Button>
                 </div>
               )}
+              {searchOpen && visibleMessages.length === 0 && <p role="status" className="p-8 text-center text-body text-ink-2">Nenhuma mensagem encontrada no histórico carregado.</p>}
               <MessageList
-                messages={messages}
+                messages={visibleMessages}
                 centered={centered}
                 chatType={chatType}
                 onForwardMessage={onForwardMessage}

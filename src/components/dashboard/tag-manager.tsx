@@ -235,6 +235,7 @@ export function TagManager({
   return (
     <>
       <Dialog
+        className="wa-workspace"
         open={open}
         onClose={onClose}
         title="Etiquetas"

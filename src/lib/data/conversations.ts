@@ -5,6 +5,9 @@
 // exceto pelo rótulo de demonstração quando aplicável.
 // =====================================================================
 
+import { cookies } from "next/headers";
+import { inboxPreferenceKey, resolveConnectionId } from "@/lib/inbox-scope";
+import { normalizePhoneScope, isConnectionInPhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import type {
   ConversationSummary,
   ConversationTag,
@@ -23,9 +26,15 @@ const MAX_MESSAGE_PAGE_SIZE = 200;
 
 type TagLinkRow = { conversation_id: string; tag_id: string };
 
-export async function getDashboardData(): Promise<DashboardData | null> {
+export async function getDashboardData(options: { connectionId?: string; phoneScope?: PhoneScope; archived?: boolean } = {}): Promise<DashboardData | null> {
+  const requestedScope = options.phoneScope ? normalizePhoneScope(options.phoneScope) : undefined;
+  const requestedConnection = requestedScope?.mode === "single" ? requestedScope.connectionIds[0] ?? options.connectionId : options.connectionId;
   if (getDataMode() === "demo") {
-    return getDemoDashboardData();
+    const demo = getDemoDashboardData();
+    const selectedConnectionId = resolveConnectionId(demo.connections, requestedConnection);
+    const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
+    return { ...demo, phoneScope, selectedConnectionId, archived: options.archived === true,
+      conversations: demo.conversations.filter((row) => isConnectionInPhoneScope(phoneScope, row.whatsapp_connection_id, demo.connections.map((c) => c.id)) && Boolean(row.archived_at) === Boolean(options.archived)) };
   }
 
   const supabase = await createClient();
@@ -42,15 +51,29 @@ export async function getDashboardData(): Promise<DashboardData | null> {
     .eq("id", user.id)
     .single();
 
-  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult, linksResult, overview] =
-    await Promise.all([
-      supabase.from("conversation_summaries").select("*").order("last_message_at", { ascending: false }),
-      supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
-      supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
-      supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
-      supabase.from("conversation_tag_links").select("conversation_id, tag_id"),
-      getConnectionOverview({ withService: profileResult.data?.role === "admin" }),
-    ]);
+  const overview = await getConnectionOverview({ withService: profileResult.data?.role === "admin" });
+  const preferenceKey = inboxPreferenceKey(user.id);
+  const saved = (await cookies()).get(preferenceKey)?.value;
+  const selectedConnectionId = resolveConnectionId(overview.connections, requestedConnection ?? saved);
+  const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
+  const authorizedIds = overview.connections.map((connection) => connection.id);
+  const scopedIds = authorizedIds.filter((id) => isConnectionInPhoneScope(phoneScope, id, authorizedIds));
+  // Query predicates match the UI contract; RLS remains the authorization boundary.
+  let query = supabase.from("conversation_summaries").select("*");
+  if (scopedIds.length === 1) query = query.eq("whatsapp_connection_id", scopedIds[0]);
+  else if (scopedIds.length > 1) query = query.in("whatsapp_connection_id", scopedIds);
+  else query = query.eq("whatsapp_connection_id", "00000000-0000-0000-0000-000000000000");
+  query = options.archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
+  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult] = await Promise.all([
+    query.order("last_message_at", { ascending: false }),
+    supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
+    supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
+    supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
+  ]);
+  const ids = (conversationsResult.data ?? []).map((row) => row.id);
+  const linksResult = ids.length
+    ? await supabase.from("conversation_tag_links").select("conversation_id, tag_id").in("conversation_id", ids)
+    : { data: [], error: null };
 
   if (conversationsResult.error) {
     throw new Error(`Falha ao carregar conversas: ${conversationsResult.error.message}`);
@@ -79,6 +102,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
 
   return {
     mode: "supabase",
+    phoneScope, selectedConnectionId, preferenceKey, archived: options.archived === true,
     conversations,
     sellers: (sellersResult.data ?? []).map((s) => ({
       id: s.id,

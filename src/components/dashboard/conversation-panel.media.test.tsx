@@ -131,7 +131,7 @@ describe("ConversationPanel — abertura e mídia", () => {
     expect(container.textContent).toContain("preparando");
   });
 
-  it("mantém somente foto e nome no cabeçalho e abre detalhes pelo clique", async () => {
+  it("mostra identidade e número formatado sem inventar presença, e abre detalhes pelo clique", async () => {
     const onToggleInfo = vi.fn();
     await act(async () => root.render(
       <ConversationPanel
@@ -156,8 +156,9 @@ describe("ConversationPanel — abertura e mídia", () => {
     const header = container.querySelector("header");
     const detailsButton = header?.querySelector('button[aria-controls="customer-info-drawer"]') as HTMLButtonElement | null;
     expect(detailsButton).toBeTruthy();
-    expect(detailsButton?.querySelector(".text-base")?.textContent?.trim()).toBe(conversation.customer_name);
-    if (conversation.customer_phone) expect(header?.textContent).not.toContain(conversation.customer_phone);
+    expect(detailsButton?.querySelector("[data-contact-name]")?.textContent?.trim()).toBe(conversation.customer_name);
+    expect(header?.textContent).not.toContain("online");
+    expect(header?.textContent).not.toContain("digitando");
     expect(header?.textContent).not.toContain("Business");
     await act(async () => detailsButton?.click());
     expect(onToggleInfo).toHaveBeenCalledTimes(1);

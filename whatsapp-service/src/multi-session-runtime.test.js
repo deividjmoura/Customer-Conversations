@@ -228,7 +228,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
 
 async function createRuntime({
   connections = [],
-  phones = {},
+  phones = { [SECOND_ID]: SECOND_PHONE },
   config = {},
   connectionId = null,
   multiSession = true,
@@ -883,6 +883,7 @@ test("divergência de identidade grava marcador só em conexão secundária", as
 
   const foreign = { user: { id: "5547911112222@s.whatsapp.net" }, end() {} };
   const secondary = runtime.getSession(SECOND_ID);
+  secondary.socket = foreign;
   await secondary.handleOpen(foreign);
 
   assert.equal(
@@ -894,7 +895,8 @@ test("divergência de identidade grava marcador só em conexão secundária", as
   assert.equal(secondaryStatus.identityRejected, true);
 
   const legacy = runtime.getSession(LEGACY_ID);
-  await legacy.handleOpen({ user: { id: "5547911112223@s.whatsapp.net" }, end() {} });
+  legacy.socket = { user: { id: "5547911112223@s.whatsapp.net" }, end() {} };
+  await legacy.handleOpen(legacy.socket);
   const legacyMarker = await stat(join(authDir, SESSION_MARKERS.identityRejected)).catch(() => null);
   assert.equal(legacyMarker, null, "o número principal nunca deixa de ser restaurado por cadastro divergente");
 });
@@ -1199,6 +1201,7 @@ test("baixa mídia em segundo plano e a envia ao armazenamento privado", async (
     message: { imageMessage: { mimetype: "image/jpeg", fileLength: 18, fileName: "foto.jpg" } },
   };
 
+  session.socket = { user: { id: `${SECOND_PHONE}@s.whatsapp.net` } };
   await runtime.ingest(session, [message], "live");
   assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
   assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
@@ -1220,6 +1223,9 @@ test("baixa figurinha WebP recebida e a envia ao armazenamento privado", async (
     },
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   const message = {
     key: { remoteJid: "5547991234567@s.whatsapp.net", id: "STICKER-MEDIA-001", fromMe: false },
     messageTimestamp: 1796122800,
@@ -1259,6 +1265,7 @@ test("ignora mídia acima do limite sem tentar baixá-la", async () => {
     message: { imageMessage: { mimetype: "image/jpeg", fileLength: 26 * 1024 * 1024 } },
   };
 
+  session.socket = { user: { id: `${SECOND_PHONE}@s.whatsapp.net` } };
   await runtime.ingest(session, [message], "live");
   assert.equal(await waitFor(() => supabase.mediaStatuses.length === 1), true);
   assert.equal(downloadCalls, 0);
@@ -1918,6 +1925,7 @@ test("batch inteiro é durável antes da primeira RPC; falha inbound/history rec
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   session.socket = socket;
   let first = true;
   supabase.ingest = async () => {
@@ -1934,6 +1942,7 @@ test("batch inteiro é durável antes da primeira RPC; falha inbound/history rec
     assert.equal(runtime.journal.pending, 3);
     await runtime.shutdown();
     restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase: {
+      async getConfiguredPhone() { return SECOND_PHONE; },
       async ingest(id, event) {
         assert.equal(id, SECOND_ID);
         assert.equal(event.source, "history");
@@ -1953,6 +1962,7 @@ test("requestId com conteúdo real inclui inbound e mensagens de outros disposit
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   session.socket = socket;
   session.attach(socket, { creds: {} }, async () => {});
   try {
@@ -1973,6 +1983,7 @@ test("LID sem PN permanece no journal até o mapping ficar disponível", async (
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   try {
     await runtime.ingest(session, [recoveryMessage("lid-pending", { key: { id: "lid-pending", remoteJid: "123456@lid", fromMe: false } })], "live");
     assert.equal(runtime.journal.pending, 1);
@@ -2091,6 +2102,7 @@ test("reconciliação recente solicita histórico sem reenviar; resposta request
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   session.socket = socket;
   session.attach(socket, { creds: {} }, async () => {});
   const requests = [];
@@ -2468,6 +2480,46 @@ test("envio tipado para grupo e lista de transmissão dispara ao JID canônico",
   await removeRecoveryFiles(authDir);
 });
 
+test("live/history require the observed account identity, never a later socket identity", async () => {
+  const { runtime, authDir, supabase } = await createRuntime({ phones: { [SECOND_ID]: SECOND_PHONE } });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  // Even stale credentials for the expected account must not override the actual socket owner.
+  session.authState = { creds: { me: { id: `${SECOND_PHONE}@s.whatsapp.net` } } };
+  try {
+    for (const source of ["live", "history"]) {
+      await runtime.ingest(session, [recoveryMessage(`wrong-owner-${source}`)], source);
+    }
+    assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 0);
+    assert.equal(runtime.journal.pending, 2);
+    // Reconnecting the right phone cannot legitimize events observed on the wrong phone.
+    session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+    runtime.journal.now = () => Date.now() + 400_000;
+    await runtime.journal.flush();
+    assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 0);
+    assert.equal(runtime.journal.pending, 2);
+    await runtime.ingest(session, [recoveryMessage("verified-owner")], "history");
+    const saved = supabase.calls.filter((call) => call.op === "ingest");
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].connectionId, SECOND_ID);
+    assert.equal(saved[0].event.source, "history");
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("unproven old journal records stay pending rather than inheriting the reconnected phone", async () => {
+  const { runtime, authDir, supabase } = await createRuntime({ phones: { [SECOND_ID]: SECOND_PHONE } });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  try {
+    const raw = recoveryMessage("legacy-origin-unknown");
+    await runtime.journal.stage(journalId(SECOND_ID, raw.key.remoteJid, raw.key.id), { connectionId: SECOND_ID, raw, source: "history", origin: "history" });
+    await runtime.journal.flush();
+    assert.equal(runtime.journal.pending, 1);
+    assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 0);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
 
 test("marca MIME inbound não permitido como skipped sem baixar nem bloquear o journal", async () => {
   let downloadCalls = 0;
@@ -2480,6 +2532,9 @@ test("marca MIME inbound não permitido como skipped sem baixar nem bloquear o j
     },
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   const message = {
     key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HTML-001", fromMe: false },
     messageTimestamp: 1796122800,
@@ -2511,6 +2566,9 @@ test("marca rejeição permanente do Storage como skipped e mantém o journal sa
     downloadMedia: async () => Readable.from([Buffer.from("image-bytes")]),
   });
   const session = runtime.getSession(SECOND_ID);
+  // The media fixture must satisfy the same observed-owner guard as live ingestion.
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
   supabase.uploadMedia = async () => {
     throw Object.assign(new Error("media_upload_failed"), {
       code: "media_upload_failed",

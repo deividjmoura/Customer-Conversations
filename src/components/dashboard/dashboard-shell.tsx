@@ -1,14 +1,17 @@
 "use client";
 
+import { inboxUrl, resolveConnectionId } from "@/lib/inbox-scope";
+import { createPhoneEventGate, isConnectionInPhoneScope, normalizePhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
+import type { ConnectionOverview, ConversationSummary, DashboardData, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_FILTERS,
   groupIntoBoard,
+  filterConversations,
   prettyPhone,
   summarizeBoard,
   type ConversationFilters,
@@ -22,7 +25,6 @@ import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NOTIFICATIONS_STORAGE_KEY,
-  createSeenMessageTracker,
   evaluateInboundNotification,
   formatDocumentTitleWithUnread,
   formatNotificationBody,
@@ -46,8 +48,11 @@ import { TopBar } from "./top-bar";
 import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
-import { ConversationPanel } from "./conversation-panel";
-import { CustomerInfoPanel } from "./customer-info-panel";
+import { ChatHistory } from "./ChatHistory";
+import { SidebarConversations } from "./SidebarConversations";
+import { SettingsPage, type WallpaperChoice } from "./SettingsPage";
+import { EMPTY_INBOX_PRESENTATION, inboxPresentationKey, loadInboxPresentation, parseInboxPresentation, type InboxPresentation } from "@/lib/inbox-presentation";
+import { ContactInfo } from "./ContactInfo";
 import { ConnectionsPanel } from "./connections-panel";
 import { TagManager } from "./tag-manager";
 import { QuickReplyManager } from "./quick-reply-manager";
@@ -55,6 +60,8 @@ import { QuickReplyManager } from "./quick-reply-manager";
 interface DashboardShellProps {
   data: DashboardData;
   initialConversationId: string | null;
+  /** Controlled by the integrating UI; omitted = existing single-connection inbox. */
+  phoneScope?: PhoneScope;
 }
 
 interface PageState {
@@ -125,15 +132,110 @@ export function shouldAutoForceResetPairing(
   return connection.service_registered === false;
 }
 
-export function DashboardShell({ data, initialConversationId }: DashboardShellProps) {
+export function DashboardShell({ data, initialConversationId, phoneScope: controlledScope }: DashboardShellProps) {
   const router = useRouter();
 
   // Estado sincronizado com o servidor (router.refresh após escritas).
-  const [conversations, setConversations] = useState(data.conversations);
+  const connectionId = data.selectedConnectionId ?? resolveConnectionId(data.connections);
+  const initialPhoneScope = controlledScope ?? data.phoneScope ?? { mode: "single", connectionIds: connectionId ? [connectionId] : [] };
+  const [phoneScope, setPhoneScope] = useState<PhoneScope>(() => normalizePhoneScope(initialPhoneScope));
+  const authorizedIds = data.connections.map((connection) => connection.id);
+  const ownerKey = `${data.organizationId ?? "demo"}:${data.preferenceKey ?? data.userEmail ?? "anonymous"}`;
+  const gateRef = useRef<{ owner: string; gate: ReturnType<typeof createPhoneEventGate> } | null>(null);
+  if (!gateRef.current || gateRef.current.owner !== ownerKey) {
+    gateRef.current?.gate.setActive(false);
+    gateRef.current = { owner: ownerKey, gate: createPhoneEventGate({
+      scope: phoneScope, authorizedIds,
+      storage: typeof window === "undefined" ? undefined : { getItem: (key) => sessionStorage.getItem(key), setItem: (key, value) => sessionStorage.setItem(key, value) },
+      storageKey: data.preferenceKey ? `cc-phone-events-v1:${ownerKey}` : undefined,
+    }) };
+  }
+  const eventGate = gateRef.current.gate;
+  eventGate.update(phoneScope, authorizedIds); // Synchronous fence, BEFORE effects/async callbacks.
+  const scopeVersion = eventGate.token();
+  const [switching, setSwitching] = useState(false);
+  const scopeActive = useRef(true);
+  const [conversationRows, setConversations] = useState(data.conversations);
+  const conversations = useMemo(
+    () => switching ? [] : conversationRows.filter((row) => isConnectionInPhoneScope(phoneScope, row.whatsapp_connection_id, authorizedIds) && Boolean(row.archived_at) === Boolean(data.archived)),
+    // scopeVersion includes both the normalized scope and the authorized connection set.
+    [conversationRows, eventGate, scopeVersion, data.archived, switching],
+  );
+  const allowedIds = useRef(new Set(conversations.map((c) => c.id)));
+  allowedIds.current = new Set(conversations.map((c) => c.id));
+  const canAct = useCallback((id: string) => scopeActive.current && eventGate.isCurrent(scopeVersion) && allowedIds.current.has(id), [eventGate, scopeVersion]);
+  const rowConnections = useRef(new Map<string, string>());
+  rowConnections.current = new Map(conversations.map((row) => [row.id, row.whatsapp_connection_id]));
+  const conversationConnection = useCallback((id: string) => rowConnections.current.get(id) ?? "", []);
+  useEffect(() => {
+    scopeActive.current = true;
+    eventGate.setActive(true);
+    return () => { scopeActive.current = false; eventGate.setActive(false); };
+  }, [eventGate]);
+  const navigateInbox = useCallback((nextId: string, archived = false, conversationId?: string) => {
+    if (nextId === connectionId && archived === Boolean(data.archived) && !conversationId) return;
+    scopeActive.current = false;
+    eventGate.invalidate();
+    setSelectedId(null);
+    setOpenChatIds([]);
+    setMinimizedChatIds([]);
+    setSplitMode(false);
+    setInfoOpen(false);
+    setBoardOpen(false);
+    setSwitching(true);
+    if (data.preferenceKey) {
+      try {
+        document.cookie = `${data.preferenceKey}=${encodeURIComponent(nextId)}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+      } catch { /* A blocked preference cookie must not prevent scoped navigation. */ }
+    }
+    router.push(inboxUrl(nextId, conversationId, archived));
+  }, [data.preferenceKey, data.archived, connectionId, router, eventGate]);
+  const navigatePhoneScope = useCallback((nextScope: PhoneScope, archived = Boolean(data.archived), conversationId?: string) => {
+    const normalized = normalizePhoneScope(nextScope);
+    if (normalized.mode !== "all" && normalized.connectionIds.length === 0) return;
+    setPhoneScope(normalized);
+    scopeActive.current = false;
+    eventGate.update(normalized, authorizedIds);
+    eventGate.invalidate();
+    setSwitching(true);
+    const params = new URLSearchParams();
+    params.set("mode", normalized.mode);
+    if (normalized.mode !== "all") params.set("connectionIds", normalized.connectionIds.join(","));
+    if (archived) params.set("archived", "1");
+    if (conversationId) params.set("conversation", conversationId);
+    router.push("/dashboard?" + params.toString());
+  }, [data.archived, eventGate, router, authorizedIds.join(",")]);
+
   const [tags, setTags] = useState(data.tags);
   const [quickReplies, setQuickReplies] = useState(data.quickReplies);
   const [connections, setConnections] = useState(data.connections);
   const [serviceAvailable, setServiceAvailable] = useState(data.serviceAvailable);
+
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wallpaper, setWallpaper] = useState<WallpaperChoice>("doodle");
+  const [presentation, setPresentation] = useState<InboxPresentation>(EMPTY_INBOX_PRESENTATION);
+  const presentationRef = useRef(presentation);
+  presentationRef.current = presentation;
+  const presentationKey = inboxPresentationKey(data.preferenceKey, connectionId);
+  useEffect(() => {
+    setPresentation(loadInboxPresentation(presentationKey));
+    try { setWallpaper(localStorage.getItem(`${presentationKey}:wallpaper`) === "plain" ? "plain" : "doodle"); } catch { /* Optional browser preferences. */ }
+    const sync = (event: StorageEvent) => {
+      if (event.key === presentationKey) setPresentation(parseInboxPresentation(event.newValue));
+      if (event.key === `${presentationKey}:wallpaper`) setWallpaper(event.newValue === "plain" ? "plain" : "doodle");
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [presentationKey]);
+  const togglePreference = (kind: "pinned" | "muted", id: string) => {
+    if (!canAct(id)) return;
+    const current = presentationRef.current;
+    const next = { ...current, [kind]: current[kind].includes(id) ? current[kind].filter((item) => item !== id) : [...current[kind], id] };
+    presentationRef.current = next;
+    setPresentation(next);
+    try { localStorage.setItem(presentationKey, JSON.stringify(next)); } catch { /* Session-only when browser storage is blocked. */ }
+  };
 
   const [filters, setFilters] = useState<ConversationFilters>(DEFAULT_FILTERS);
   const [mobileLane, setMobileLane] = useState<LaneId>("unread");
@@ -185,10 +287,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const conversationsRef = useRef(conversations);
   const displayedChatIdsRef = useRef<string[]>([]);
   const handleSelectRef = useRef<(id: string) => void>(() => undefined);
-  const seenMessagesRef = useRef(createSeenMessageTracker(500));
-  const lastNotifiedByConvRef = useRef<Record<string, number>>({});
   const activeOsNotificationsRef = useRef<Map<string, Notification>>(new Map());
-  const prevUnreadSnapshotRef = useRef<Record<string, number> | null>(null);
 
   useEffect(() => {
     notificationPrefsRef.current = notificationPreferences;
@@ -196,9 +295,17 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   useEffect(() => {
     notificationPermRef.current = notificationPermission;
   }, [notificationPermission]);
+  conversationsRef.current = conversations;
+
   useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
+    // Existing OS alerts must not retain callbacks from a previous selection/user.
+    activeOsNotificationsRef.current.forEach((item) => item.close());
+    activeOsNotificationsRef.current.clear();
+  }, [eventGate, scopeVersion]);
+  useEffect(() => () => {
+    activeOsNotificationsRef.current.forEach((item) => item.close());
+    activeOsNotificationsRef.current.clear();
+  }, []);
 
   // Carrega preferências salvas e sincroniza entre abas + permissão nativa do navegador.
   useEffect(() => {
@@ -256,7 +363,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const markRead = useCallback(
     async (id: string) => {
-      if (data.mode !== "supabase") return;
+      if (data.mode !== "supabase" || !canAct(id)) return;
       setConversations((previous) =>
         previous.map((conversation) =>
           conversation.id === id && conversation.unread_count !== 0
@@ -265,7 +372,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         ),
       );
       try {
-        const unreadCount = await markConversationRead(id);
+        const unreadCount = await markConversationRead(id, fetch, conversationConnection(id));
         setConversations((previous) =>
           previous.map((conversation) =>
             conversation.id === id
@@ -277,7 +384,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         router.refresh();
       }
     },
-    [data.mode, router],
+    [data.mode, router, canAct, conversationConnection],
   );
 
   const messagesRef = useRef(messagesCache);
@@ -291,6 +398,15 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const fetchMessages = useCallback(
     async (id: string, options: { force?: boolean; older?: boolean } = {}) => {
+      if (!canAct(id)) return;
+      // Demo fixtures use named IDs, not production UUIDs. Keep them local and never relax API guards.
+      if (data.mode === "demo") {
+        const { getDemoMessages } = await import("@/lib/data/demo-data");
+        if (!canAct(id)) return;
+        setMessagesCache((previous) => ({ ...previous, [id]: getDemoMessages(id) }));
+        setLoadingById((previous) => ({ ...previous, [id]: false }));
+        return;
+      }
       const { force = false, older = false } = options;
       if (!older && !force && messagesRef.current[id]) return;
       if (older && !pageRef.current[id]?.hasMore) return;
@@ -307,6 +423,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
         const response = await fetch(`/api/conversations/${id}/messages?${params.toString()}`, {
           cache: "no-store",
+          headers: { "x-whatsapp-connection-id": conversationConnection(id) },
         });
         const body = (await response.json().catch(() => ({}))) as {
           messages?: Message[];
@@ -317,7 +434,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         };
         if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
 
-        const incoming = body.messages ?? [];
+        if (!canAct(id)) return;
+        const incoming = (body.messages ?? []).filter((message) => message.conversation_id === id);
         const incomingBefore = body.nextBefore ?? incoming[0]?.sent_at ?? null;
         const incomingBeforeId = body.nextBeforeId ?? incoming[0]?.id ?? null;
         setMessagesCache((previous) => ({
@@ -342,12 +460,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         setLoadingOlderById((previous) => ({ ...previous, [id]: false }));
       }
     },
-    [],
+    [canAct, conversationConnection, data.mode],
   );
 
   const refreshTimer = useRef<number | null>(null);
   const lastRefreshAt = useRef(0);
   const scheduleRefresh = useCallback(() => {
+    const token = eventGate.token();
+    if (!scopeActive.current || !eventGate.isCurrent(token)) return;
     if (refreshTimer.current !== null) return;
     // Realtime continua atualizando as bolhas imediatamente. A atualização
     // server-side do dashboard inteiro é limitada para não disparar dezenas
@@ -356,10 +476,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     const delay = Math.max(0, lastRefreshAt.current + minimumIntervalMs - Date.now());
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = null;
+      if (!scopeActive.current || !eventGate.isCurrent(token)) return;
       lastRefreshAt.current = Date.now();
       router.refresh();
     }, delay);
-  }, [router]);
+  }, [router, eventGate]);
 
   useEffect(
     () => () => {
@@ -374,9 +495,38 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     void markRead(initialConversationId);
   }, [initialConversationId, fetchMessages, markRead]);
 
+  // One in-flight metadata lookup per conversation/generation, shared by refresh + alert.
+  // No resolved metadata cache that could survive a user/scope change.
+  const originLookups = useMemo(() => new Map<string, Promise<ConversationSummary | null>>(), [eventGate, scopeVersion]);
+  const resolveEventOrigin = useCallback((message: { conversation_id: string }): Promise<ConversationSummary | null> => {
+    const known = conversationsRef.current.find((item) => item.id === message.conversation_id);
+    if (known) return Promise.resolve(known);
+    const pending = originLookups.get(message.conversation_id);
+    if (pending) return pending;
+    const lookup = (async () => {
+      try {
+        const response = await fetch(`/api/conversations/${encodeURIComponent(message.conversation_id)}/scope`, { cache: "no-store" });
+        if (!response.ok) return null;
+        return await response.json() as ConversationSummary;
+      } catch { return null; }
+    })().finally(() => originLookups.delete(message.conversation_id));
+    originLookups.set(message.conversation_id, lookup);
+    return lookup;
+  }, [originLookups]);
+
   const notifyInboundMessage = useCallback(
-    (message: Pick<Message, "id" | "conversation_id" | "direction" | "source" | "content" | "message_type" | "sender_name">) => {
-      if (!seenMessagesRef.current.markIfNew(message.id)) return;
+    async (message: Pick<Message, "id" | "conversation_id" | "direction" | "source" | "content" | "message_type" | "sender_name" | "origin_connection_id">) => {
+      const token = eventGate.token();
+      if (!scopeActive.current || !eventGate.isCurrent(scopeVersion) || message.direction !== "inbound" || message.source === "history") return;
+      // Claim BEFORE async origin lookup: global and per-chat channels can deliver together.
+      // Excluded/unknown events are consumed too; changing the selection never replays alerts.
+      if (!eventGate.claim(message.id, message.conversation_id)) return;
+      const origin = await resolveEventOrigin(message);
+      if (!scopeActive.current || !eventGate.allows(message, origin, token)) return;
+      const notificationOrigin = origin!;
+      const originPreferences = notificationOrigin.whatsapp_connection_id === connectionId
+        ? presentationRef.current : loadInboxPresentation(inboxPresentationKey(data.preferenceKey, notificationOrigin.whatsapp_connection_id));
+      if (originPreferences.muted.includes(message.conversation_id)) return;
 
       const isOutOfScreen =
         typeof document !== "undefined" &&
@@ -392,14 +542,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       if (!decision.shouldPlaySound && !decision.shouldShowDesktop) return;
 
-      lastNotifiedByConvRef.current[message.conversation_id] = Date.now();
-
       if (decision.shouldPlaySound) {
         playNotificationChime();
       }
 
       if (decision.shouldShowDesktop) {
-        const conv = conversationsRef.current.find((item) => item.id === message.conversation_id);
+        const conv = notificationOrigin;
         const title =
           conv?.customer_name ||
           message.sender_name ||
@@ -411,11 +559,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         });
 
         const osNotification = showDesktopNotification({
-          title,
+          title: `${title} · ${notificationOrigin.seller_name || "WhatsApp"} · ${prettyPhone(typeof notificationOrigin.connection_phone === "string" ? notificationOrigin.connection_phone : "")}`,
           body,
           tag: `cc-conv-${message.conversation_id}`,
           onClick: () => {
-            handleSelectRef.current(message.conversation_id);
+            if (!scopeActive.current || !eventGate.allows(message, notificationOrigin, token)) return;
+            if (Boolean(notificationOrigin.archived_at) !== Boolean(data.archived)) {
+              navigatePhoneScope(phoneScope, Boolean(notificationOrigin.archived_at), message.conversation_id);
+            } else handleSelectRef.current(message.conversation_id);
           },
         });
         if (osNotification) {
@@ -423,7 +574,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
       }
     },
-    [],
+    [connectionId, data.archived, data.preferenceKey, phoneScope, navigatePhoneScope, eventGate, scopeVersion, resolveEventOrigin],
   );
 
   // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
@@ -433,10 +584,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     if (!supabase) return;
     const activeIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
     const cleanups = activeIds.map((id) => {
+      let listening = true;
+      const accepts = (message: Message) => listening && canAct(id) && eventGate.allows(message,
+        { id, whatsapp_connection_id: conversationConnection(id) }, scopeVersion);
       const unsubscribe = subscribeConversationRealtime(
         supabase,
         id,
         (message) => {
+          if (!accepts(message)) return;
           setMessagesCache((previous) => ({
             ...previous,
             [id]: mergeConversationMessages(previous[id] ?? [], [message]),
@@ -445,13 +600,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             notifyInboundMessage(message);
             const isHidden =
               typeof document !== "undefined" && document.visibilityState === "hidden";
-            if (!isHidden) {
+            if (!isHidden && displayedChatIdsRef.current.includes(id)) {
               void markRead(id);
             }
           }
           scheduleRefresh();
         },
         (updatedMessage) => {
+          if (!accepts(updatedMessage)) return;
           setMessagesCache((previous) => ({
             ...previous,
             [id]: mergeConversationMessages(previous[id] ?? [], [updatedMessage]),
@@ -460,12 +616,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       );
       const timer = window.setInterval(() => void fetchMessages(id, { force: true }), 20_000);
       return () => {
+        listening = false;
         unsubscribe();
         window.clearInterval(timer);
       };
     });
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead, notifyInboundMessage]);
+  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead, notifyInboundMessage, canAct, eventGate, scopeVersion, conversationConnection]);
 
   // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas) + captura global de novas mensagens.
   useEffect(() => {
@@ -473,27 +630,27 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     const supabase = createClient();
     if (!supabase) return;
 
+    let listening = true;
+    const token = eventGate.token();
+    const isCurrent = () => listening && scopeActive.current && eventGate.isCurrent(token);
     const channel = supabase
       .channel("dashboard:conversations")
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => {
-        scheduleRefresh();
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, (payload) => {
+        if (!isCurrent()) return;
+        const row = (payload.eventType === "DELETE" ? payload.old : payload.new) as { id?: string; whatsapp_connection_id?: string };
+        if (row?.id && eventGate.allows({ conversation_id: row.id }, row as { id: string; whatsapp_connection_id: string }, token)) scheduleRefresh();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
-        if (payload.eventType === "INSERT" && payload.new) {
-          const incoming = payload.new as Partial<Message>;
-          if (incoming.id && incoming.conversation_id && incoming.direction === "inbound") {
-            notifyInboundMessage({
-              id: incoming.id,
-              conversation_id: incoming.conversation_id,
-              direction: incoming.direction,
-              source: incoming.source ?? null,
-              content: incoming.content ?? null,
-              message_type: incoming.message_type ?? "text",
-              sender_name: incoming.sender_name ?? null,
-            });
-          }
+        if (!isCurrent()) return;
+        const incoming = (payload.eventType === "DELETE" ? payload.old : payload.new) as Message;
+        if (!incoming?.conversation_id) return;
+        if (payload.eventType === "INSERT" && incoming.id && incoming.direction === "inbound") {
+          void notifyInboundMessage(incoming);
         }
-        scheduleRefresh();
+        // Resolve unknown/new conversations as well; never refresh A because B changed.
+        void resolveEventOrigin(incoming).then((origin) => {
+          if (isCurrent() && eventGate.allows(incoming, origin, token)) scheduleRefresh();
+        });
       })
       .subscribe();
 
@@ -506,11 +663,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
     const fallbackTimer = window.setInterval(() => scheduleRefresh(), 20_000);
     return () => {
+      listening = false;
       void supabase.removeChannel(channel);
       void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, scheduleRefresh, router, notifyInboundMessage]);
+  }, [data.mode, scheduleRefresh, router, notifyInboundMessage, eventGate, scopeVersion, resolveEventOrigin]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
@@ -543,11 +701,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const handleSelect = useCallback(
     (id: string) => {
+      if (!canAct(id)) return;
       const existingNotification = activeOsNotificationsRef.current.get(id);
       if (existingNotification) {
         existingNotification.close();
         activeOsNotificationsRef.current.delete(id);
       }
+      setBoardOpen(false);
       setSelectedId(id);
       setOpenChatIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
@@ -555,7 +715,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       void fetchMessages(id);
       void markRead(id);
     },
-    [fetchMessages, markRead],
+    [fetchMessages, markRead, canAct],
   );
 
   useEffect(() => {
@@ -564,12 +724,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const restoreChat = useCallback(
     (id: string) => {
+      if (!canAct(id)) return;
+      setBoardOpen(false);
       setSelectedId(id);
       setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
       void fetchMessages(id);
       void markRead(id);
     },
-    [fetchMessages, markRead],
+    [fetchMessages, markRead, canAct],
   );
 
   const closeChat = useCallback(
@@ -605,6 +767,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   const pendingTextRequests = useRef(new Map<string, { text: string; requestId: string }>());
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
+      if (!canAct(conversationId)) throw new Error("Conversa fora da conexão selecionada.");
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
       const fingerprint = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
       const storageKey = `wa-text-request:${conversationId}:${fingerprint}`;
@@ -618,9 +781,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         try { sessionStorage.setItem(storageKey, pending.requestId); } catch { /* In-memory retry remains safe. */ }
         pendingTextRequests.current.set(conversationId, pending);
       }
+      if (!canAct(conversationId)) throw new Error("A conexão selecionada mudou.");
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(conversationId) },
         body: JSON.stringify({ text, requestId: pending.requestId }),
         cache: "no-store",
       });
@@ -640,7 +804,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       void fetchMessages(conversationId, { force: true });
       scheduleRefresh();
     },
-    [fetchMessages, scheduleRefresh],
+    [fetchMessages, scheduleRefresh, canAct, conversationConnection],
   );
 
   const handleSendMedia = useCallback(
@@ -652,6 +816,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       requestId: string,
       onProgress: (progress: number) => void,
     ): Promise<string | null> => {
+      if (!canAct(conversationId)) throw new Error("Conversa fora da conexão selecionada.");
       const formData = new FormData();
       formData.set("file", file);
       formData.set("caption", caption);
@@ -664,6 +829,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `/api/conversations/${conversationId}/media`);
+        xhr.setRequestHeader("x-whatsapp-connection-id", conversationConnection(conversationId));
         xhr.timeout = 95_000;
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable && event.total > 0) {
@@ -701,7 +867,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       return null;
     },
-    [fetchMessages, router],
+    [fetchMessages, router, canAct, conversationConnection],
   );
 
   const [forwardingState, setForwardingState] = useState<{
@@ -711,13 +877,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const handleForwardMessage = useCallback(
     async (targetConversationIds: string[], requestIds: Record<string, string>) => {
-      if (!forwardingState) return { succeededIds: [], failed: targetConversationIds.map((targetId) => ({ targetId, error: "A conversa de origem não está mais disponível." })) };
+      if (!forwardingState || !canAct(forwardingState.conversationId)) return { succeededIds: [], failed: targetConversationIds.map((targetId) => ({ targetId, error: "A conversa de origem não está mais disponível." })) };
       const succeededIds: string[] = [];
       const failed: Array<{ targetId: string; error: string }> = [];
 
       for (const targetConversationId of targetConversationIds) {
         const requestId = requestIds[targetConversationId];
-        if (!requestId) {
+        if (!requestId || !canAct(targetConversationId)) {
           failed.push({ targetId: targetConversationId, error: "Identificador da tentativa não encontrado. Remova e selecione o contato novamente." });
           continue;
         }
@@ -726,7 +892,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
             `/api/conversations/${forwardingState.conversationId}/messages/${forwardingState.message.id}/forward`,
             {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(forwardingState.conversationId) },
               body: JSON.stringify({ targetConversationId, requestId }),
               cache: "no-store",
             },
@@ -760,17 +926,21 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       return { succeededIds, failed };
     },
-    [conversations, fetchMessages, forwardingState, router],
+    [conversations, fetchMessages, forwardingState, router, canAct, conversationConnection],
   );
 
   const handleLogout = useCallback(async () => {
+    scopeActive.current = false;
+    eventGate.setActive(false);
+    activeOsNotificationsRef.current.forEach((item) => item.close());
+    activeOsNotificationsRef.current.clear();
     if (isSupabaseConfigured()) {
       const supabase = createClient();
       if (supabase) await supabase.auth.signOut();
     }
     router.push("/login");
     router.refresh();
-  }, [router]);
+  }, [router, eventGate]);
 
   const refreshConnectionsLive = useCallback(async () => {
     if (data.mode !== "supabase" || !data.isAdmin) return null;
@@ -863,7 +1033,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       const response = await fetch("/api/whatsapp/pairing", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-whatsapp-connection-id": connectionId ?? "" },
         body: JSON.stringify({
           phone,
           accountType,
@@ -910,18 +1080,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     }
   };
 
+  const handleInboxSearch = useCallback((search: string) => setFilters((previous) => ({ ...previous, search })), []);
+  const filteredConversations = useMemo(() => filterConversations(conversations, filters), [conversations, filters]);
   const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
   const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
-  const connectionPhones = useMemo(
-    () =>
-      Array.from(new Set(conversations.map((conversation) => conversation.connection_phone)))
-        .filter((item) => Boolean(item))
-        .sort(),
-    [conversations],
-  );
   const connectionAlerts = useMemo(
-    () => connections.filter((connection) => connection.connection_status === "error").length,
-    [connections],
+    () => connections.filter((connection) => isConnectionInPhoneScope(phoneScope, connection.id, authorizedIds) && connection.connection_status === "error").length,
+    [connections, phoneScope, authorizedIds],
   );
 
   // Todas as conversas abertas vivem no dock (sem cartão flutuante de minimizada).
@@ -957,8 +1122,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   }, [selectedId, splitMode, secondarySplitId, openChatIds]);
 
   useEffect(() => {
-    displayedChatIdsRef.current = displayedChatIds;
-  }, [displayedChatIds]);
+    // CSS hides the secondary pane below 1600px; hidden panes must not count as read/visible.
+    const media = window.matchMedia("(min-width: 1600px)");
+    const syncVisible = () => { displayedChatIdsRef.current = media.matches ? displayedChatIds : selectedId ? [selectedId] : []; };
+    syncVisible();
+    media.addEventListener("change", syncVisible);
+    return () => media.removeEventListener("change", syncVisible);
+  }, [displayedChatIds, selectedId]);
 
   // Ao voltar para a aba/janela, fecha notificações da conversa em foco e marca como lida.
   useEffect(() => {
@@ -982,30 +1152,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     };
   }, [selectedId, markRead]);
 
-  // Fallback por delta de unread_count (caso o WebSocket reconecte e a atualização venha via polling).
-  useEffect(() => {
-    const prevSnapshot = prevUnreadSnapshotRef.current;
-    const nextSnapshot: Record<string, number> = {};
-    for (const conv of conversations) {
-      nextSnapshot[conv.id] = conv.unread_count;
-      if (prevSnapshot !== null) {
-        const prevCount = prevSnapshot[conv.id] ?? 0;
-        const recentRealtime = Date.now() - (lastNotifiedByConvRef.current[conv.id] ?? 0) < 4000;
-        if (conv.unread_count > prevCount && !recentRealtime) {
-          notifyInboundMessage({
-            id: `poll-${conv.id}-${conv.last_message_at ?? conv.unread_count}`,
-            conversation_id: conv.id,
-            direction: "inbound",
-            source: "live",
-            content: conv.last_message_content,
-            message_type: conv.last_message_type ?? "text",
-            sender_name: conv.customer_name,
-          });
-        }
-      }
-    }
-    prevUnreadSnapshotRef.current = nextSnapshot;
-  }, [conversations, notifyInboundMessage]);
+  // Polling refreshes data only. Unread deltas have neither reliable message ID nor
+  // source; fabricating live events here duplicates replay/history notifications.
 
   // Contador "(N) Customer Conversations" no título da aba do navegador (estilo WhatsApp Web).
   useEffect(() => {
@@ -1050,6 +1198,10 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   const sidebarProps = {
     mode: data.mode,
+    boardActive: boardOpen && selectedId === null,
+    onOpenBoard: () => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
+    onOpenInbox: () => { setBoardOpen(false); setSelectedId(null); setInfoOpen(false); setMobileNavOpen(false); },
+    onOpenSettings: () => { setSettingsOpen(true); setMobileNavOpen(false); },
     isAdmin: data.isAdmin,
     userEmail: data.userEmail,
     onOpenConnections: () => setConnectionsOpen(true),
@@ -1083,12 +1235,49 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     });
   }, [selectedId, openChatIds]);
 
+  const handleArchive = async (id: string) => {
+    if (!canAct(id)) return;
+    try {
+      if (data.mode === "supabase") {
+        const response = await fetch(`/api/conversations/${id}/archive`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(id) },
+          body: JSON.stringify({ archived: !data.archived }),
+        });
+        if (!response.ok) throw new Error("Não foi possível atualizar o arquivamento.");
+      }
+      closeChat(id);
+      setConversations((rows) => rows.filter((c) => c.id !== id));
+      router.refresh();
+    } catch {
+      setToast({ id: `archive-${id}`, tone: "danger", message: "Não foi possível atualizar o arquivamento. Tente novamente." });
+    }
+  };
+
+  const handleMarkUnread = async (id: string) => {
+    if (!canAct(id)) return;
+    try {
+      if (data.mode === "supabase") {
+        const response = await fetch(`/api/conversations/${id}/status`, {
+          method: "PATCH", headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(id) },
+          body: JSON.stringify({ markUnread: true }),
+        });
+        if (!response.ok) throw new Error("workflow_update_failed");
+      }
+      if (!canAct(id)) return;
+      closeChat(id);
+      setConversations((rows) => rows.map((c) => c.id === id ? { ...c, unread_count: Math.max(c.unread_count, 1) } : c));
+      router.refresh();
+    } catch { setToast({ id: `unread-${id}`, tone: "danger", message: "Não foi possível marcar como não lida." }); }
+  };
+  const openContactInfo = (id: string) => { if (canAct(id)) { handleSelect(id); setInfoOpen(true); } };
+
   const showInfoPanel = Boolean(selectedConversation && infoOpen);
-  // Desktop >= 1200px fora do modo dividido: painel de 360px empurra o conteúdo sem overlay.
+  // Desktop >= 1440px fora do modo dividido: painel de 360px empurra o conteúdo sem overlay.
   const desktopPushPanel = !splitMode;
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-bg">
+    <div data-wallpaper={wallpaper} className="wa-workspace flex h-[100dvh] min-w-0 overflow-hidden bg-bg">
       {/* Sidebar de atalhos congelada (desktop) */}
       <AppSidebar {...sidebarProps} variant="rail" className="hidden lg:flex" />
 
@@ -1113,11 +1302,18 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          showSearch={boardOpen}
+          onOpenSettings={() => setSettingsOpen(true)}
           summary={summary}
           filters={filters}
           onFiltersChange={setFilters}
           sellers={data.sellers}
-          connectionPhones={connectionPhones}
+          connections={connections}
+          connectionId={connectionId}
+          phoneScope={phoneScope}
+          onPhoneScopeChange={(next) => navigatePhoneScope(next)}
+          archived={Boolean(data.archived)}
+          onArchivedChange={(archived) => navigatePhoneScope(phoneScope, archived)}
           tags={tags}
           mode={data.mode}
           notificationPreferences={notificationPreferences}
@@ -1129,13 +1325,16 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           onClearFilters={() => setFilters(DEFAULT_FILTERS)}
         />
 
+        {switching ? <p role="status" className="p-6 text-body text-ink-2">Carregando caixa de entrada…</p> : <>
         <ConversationDock
+          boardActive={boardOpen && selectedId === null}
           openConversations={openConversations}
           activeId={selectedId}
           secondarySplitId={secondarySplitId}
           splitMode={splitMode}
           canSplit={openChatIds.length >= 2}
           onSelectBoard={() => {
+            setBoardOpen(true);
             setSelectedId(null);
             setInfoOpen(false);
           }}
@@ -1148,7 +1347,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         />
 
         <main className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
-          {selectedId === null ? (
+          {selectedId === null && boardOpen ? (
             <div
               id="workspace-panel-board"
               role="tabpanel"
@@ -1161,6 +1360,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 selectedId={selectedId}
                 onSelect={handleSelect}
                 onOpenContactInfo={(id) => {
+                  if (!canAct(id)) return;
+                  setBoardOpen(false);
                   setSelectedId(id);
                   setOpenChatIds((previous) =>
                     previous.includes(id) ? previous : [...previous, id],
@@ -1170,20 +1371,27 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                   setInfoOpen(true);
                   void fetchMessages(id);
                 }}
+                onArchive={(id) => void handleArchive(id)}
                 mobileLane={mobileLane}
                 onMobileLaneChange={setMobileLane}
               />
             </div>
           ) : (
-            <div
+            <>
+            <SidebarConversations key={presentationKey} conversations={filteredConversations} tags={tags} selectedId={selectedId}
+              search={filters.search} onSearchChange={handleInboxSearch}
+              onSelect={handleSelect} onOpenInfo={openContactInfo} onArchive={(id) => void handleArchive(id)} onMarkUnread={(id) => void handleMarkUnread(id)}
+              presentation={presentation} onTogglePreference={togglePreference} hiddenOnMobile={selectedId !== null}
+              onOpenBoard={() => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); }} />
+            {selectedId === null ? <ChatHistory empty /> : <div
               className={cn(
                 "grid min-h-0 min-w-0 flex-1",
                 desktopPushPanel &&
-                  "xl:transition-[grid-template-columns] xl:duration-[320ms] xl:ease-emphasized",
+                  "min-[1440px]:transition-[grid-template-columns] min-[1440px]:duration-[320ms] min-[1440px]:ease-emphasized",
                 desktopPushPanel
                   ? showInfoPanel
-                    ? "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px]"
-                    : "grid-cols-1 xl:grid-cols-[minmax(0,1fr)_0px]"
+                    ? "grid-cols-1 min-[1440px]:grid-cols-[minmax(0,1fr)_360px]"
+                    : "grid-cols-1 min-[1440px]:grid-cols-[minmax(0,1fr)_0px]"
                   : "grid-cols-1",
               )}
             >
@@ -1207,12 +1415,12 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                       }}
                       className={cn(
                         "flex min-h-0 min-w-0 flex-1 flex-col",
-                        displayedChatIds.length === 2 && "min-[1100px]:min-w-[440px]",
-                        isSplitSecondary && "hidden min-[1100px]:flex",
-                        colIndex > 0 && "min-[1100px]:border-l min-[1100px]:border-line",
+                        displayedChatIds.length === 2 && "min-[1600px]:min-w-[440px]",
+                        isSplitSecondary && "hidden min-[1600px]:flex",
+                        colIndex > 0 && "min-[1600px]:border-l min-[1600px]:border-line",
                       )}
                     >
-                      <ConversationPanel
+                      <ChatHistory
                         active={isActive}
                         conversation={conversation}
                         messages={chatMessages}
@@ -1262,19 +1470,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                 })}
               </div>
 
-              {/* Coluna fixa que empurra o conteúdo no desktop >= 1200px (sem overlay) */}
+              {/* Coluna fixa que empurra o conteúdo no desktop >= 1440px (sem overlay) */}
               {desktopPushPanel && (
                 <div
                   id="customer-info-panel-desktop"
                   aria-hidden={!showInfoPanel}
                   className={cn(
-                    "hidden min-h-0 overflow-hidden bg-surface xl:block",
+                    "hidden min-h-0 overflow-hidden bg-surface min-[1440px]:block",
                     showInfoPanel ? "w-[360px] border-l border-line" : "w-0 border-l-0",
                   )}
                 >
                   {showInfoPanel && selectedConversation && (
                     <div className="h-full w-[360px]">
-                      <CustomerInfoPanel
+                      <ContactInfo
                         conversation={selectedConversation}
                         messages={selectedId ? messagesCache[selectedId] ?? [] : []}
                         mode={data.mode}
@@ -1287,13 +1495,15 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                   )}
                 </div>
               )}
-            </div>
+            </div>}
+            </>
           )}
         </main>
+        </>}
       </div>
 
-      {/* Painel do contato como gaveta (768-1199px ou modo dividido) e folha inferior (< 768px) */}
-      {showInfoPanel && selectedConversation && (
+      {/* Painel do contato como gaveta (768-1439px ou modo dividido) e folha inferior (< 768px) */}
+      {!switching && showInfoPanel && selectedConversation && (
         <div
           id="customer-info-drawer"
           role="dialog"
@@ -1301,7 +1511,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           aria-label="Informações do cliente"
           className={cn(
             "fixed inset-0 z-40",
-            desktopPushPanel && "xl:hidden",
+            desktopPushPanel && "min-[1440px]:hidden",
           )}
         >
           <div
@@ -1319,7 +1529,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
               <span className="h-1 w-9 rounded-full bg-line-strong" />
             </div>
             <div className="min-h-0 flex-1">
-              <CustomerInfoPanel
+              <ContactInfo
                 conversation={selectedConversation}
                 messages={selectedId ? messagesCache[selectedId] ?? [] : []}
                 mode={data.mode}
@@ -1332,6 +1542,13 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           </div>
         </div>
       )}
+
+      <SettingsPage open={settingsOpen} onClose={() => setSettingsOpen(false)} userEmail={data.userEmail} isAdmin={data.isAdmin} mode={data.mode}
+        connections={connections} serviceAvailable={serviceAvailable} quickReplyCount={quickReplies.length}
+        onOpenConnections={() => setConnectionsOpen(true)} onOpenPairing={() => openPairing()} onOpenQuickReplies={() => setQuickRepliesOpen(true)}
+        preferences={notificationPreferences} onPreferencesChange={handleNotificationPreferencesChange} permission={notificationPermission}
+        onRequestPermission={handleRequestNotificationPermission} onTestNotification={handleTestNotification}
+        wallpaper={wallpaper} onWallpaperChange={(next) => { setWallpaper(next); try { localStorage.setItem(`${presentationKey}:wallpaper`, next); } catch { /* Optional preference. */ } }} />
 
       <ConnectionsPanel
         open={connectionsOpen}
@@ -1369,6 +1586,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       />
 
       <Dialog
+        className="wa-workspace"
         open={pairingOpen}
         onClose={() => setPairingOpen(false)}
         title="Conectar WhatsApp"
@@ -1569,7 +1787,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       </Dialog>
 
       <ForwardMessageDialog
-        open={Boolean(forwardingState)}
+        open={!switching && Boolean(forwardingState)}
         message={forwardingState?.message ?? null}
         sourceConversationId={forwardingState?.conversationId ?? null}
         conversations={conversations}

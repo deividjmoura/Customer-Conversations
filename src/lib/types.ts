@@ -1,3 +1,5 @@
+import type { PhoneScope } from "./phone-scope";
+
 // Tipos de domínio — espelham as tabelas do Supabase.
 
 export type WhatsAppAccountType = "personal" | "business";
@@ -64,6 +66,7 @@ export interface Message {
   organization_id: string;
   conversation_id: string;
   external_message_id: string | null;
+  origin_connection_id?: string | null;
   direction: MessageDirection;
   message_type: MessageType;
   content: string | null;
@@ -91,6 +94,8 @@ export interface Message {
  * a última mensagem, evitando N+1 no carregamento da lista.
  */
 export interface ConversationSummary {
+  whatsapp_connection_id: string;
+  archived_at?: string | null;
   id: string;
   organization_id: string;
   status: ConversationStatus;
@@ -112,6 +117,9 @@ export interface ConversationSummary {
   message_count: number;
   last_message_content: string | null;
   last_message_type: MessageType | null;
+  /** Optional only when explicitly provided by the data source; never inferred from connection state. */
+  last_message_direction?: MessageDirection;
+  last_message_status?: MessageStatus | null;
   /** IDs das etiquetas vinculadas (preenchido pelo provedor de dados). */
   tag_ids?: string[];
 }
@@ -152,6 +160,10 @@ export interface ConnectionOverview {
 }
 
 export interface DashboardData {
+  phoneScope?: PhoneScope;
+  selectedConnectionId?: string | null;
+  preferenceKey?: string;
+  archived?: boolean;
   mode: "supabase" | "demo";
   conversations: ConversationSummary[];
   sellers: Pick<Seller, "id" | "name" | "avatar_url">[];

@@ -61,6 +61,12 @@ function logPairingStageFailure(logger, connectionId, stage, error) {
 }
 
 const VERSION_FETCH_TIMEOUT_MS = 10_000;
+// Bound out-of-band registration changes as well as explicitly invalidated lifecycle changes.
+export const CONFIGURED_IDENTITY_TTL_MS = 60_000;
+
+function identityUnavailable(reason = "identity_lookup_failed", cause) {
+  return Object.assign(new Error("identity_unavailable"), { code: "identity_unavailable", reason, cause });
+}
 
 function isVersionTuple(value) {
   return (
@@ -240,6 +246,8 @@ export class WhatsAppSession {
     this.fsOps = fsOps;
     this.makeSocket = makeSocket;
 
+    this.configuredIdentity = null;
+    this.configuredIdentityGeneration = 0;
     this.socket = null;
     this.authState = null;
     this.saveCreds = null;
@@ -268,6 +276,24 @@ export class WhatsAppSession {
     this.historyMessages = 0;
     this.liveMessages = 0;
     this.ignoredHistoryEvents = 0;
+  }
+
+  invalidateConfiguredIdentity() {
+    this.configuredIdentityGeneration += 1;
+    this.configuredIdentity = null;
+  }
+
+  // Centralize invalidation so every replacement/close/reset (including direct assignments)
+  // fences old lookups. Ordinary creds.update mutates the same auth state and does not refetch.
+  get socket() { return this._socket; }
+  set socket(value) {
+    if (this._socket !== value) this.invalidateConfiguredIdentity();
+    this._socket = value;
+  }
+  get authState() { return this._authState; }
+  set authState(value) {
+    if (this._authState !== value) this.invalidateConfiguredIdentity();
+    this._authState = value;
   }
 
   authFile(name) {
@@ -402,6 +428,7 @@ export class WhatsAppSession {
   async startSocket() {
     if (this.connecting || this.stopping) return null;
     this.connecting = true;
+    this.invalidateConfiguredIdentity();
     try {
       this.clearReconnectTimer();
       const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
@@ -601,10 +628,14 @@ export class WhatsAppSession {
   }
 
   async handleOpen(socket) {
+    if (socket !== this.socket) return;
+    const generation = this.configuredIdentityGeneration;
+    const isCurrent = () => socket === this.socket && generation === this.configuredIdentityGeneration && !this.stopping;
+    const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
     clearTimeout(this.codeTimer);
     try {
       const configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
-      const authenticatedJids = [socket.user?.id, socket.user?.lid].filter(Boolean);
+      if (!isCurrent()) return;
       const decision = buildIdentityDecision({ jids: authenticatedJids, configuredPhone });
       if (!decision.verified) {
         this.identityRejected = decision.reason === "identity_mismatch";
@@ -619,12 +650,14 @@ export class WhatsAppSession {
           if (!this.legacy) {
             await this.writeMarker(SESSION_MARKERS.identityRejected);
           }
+          if (!isCurrent()) return;
           await this.setStatus("error");
         } else {
           this.logger.error("WhatsApp identity unavailable; connection will retry.", {
             connectionId: this.connectionId,
           });
         }
+        if (!isCurrent()) return;
         try {
           socket.end(new Error("WhatsApp identity verification failed"));
         } catch {
@@ -636,11 +669,13 @@ export class WhatsAppSession {
         this.identityRejected = false;
         await this.removeMarker(SESSION_MARKERS.identityRejected);
       }
+      if (!isCurrent()) return;
       this.loggedOut = false;
       this.reconnectAttempts = 0;
       this.lastConnectedAt = new Date().toISOString();
       this.runtime.metrics.lastConnectedAt = this.lastConnectedAt;
       await this.removeMarker(SESSION_MARKERS.loggedOut);
+      if (!isCurrent()) return;
       this.recentHistorySeeded = new Set();
       this.recentHistoryRequests.clear();
       this.logger.info("WhatsApp session connected and identity verified.", {
@@ -648,6 +683,9 @@ export class WhatsAppSession {
       });
       await this.setStatus("connected");
     } catch {
+      if (!isCurrent()) return;
+      // Unavailable is retryable, never persist an identity-mismatch marker on RPC failure.
+      this.identityRejected = false;
       this.logger.error("Could not verify WhatsApp connection identity.", {
         connectionId: this.connectionId,
       });
@@ -791,6 +829,7 @@ export class WhatsAppSession {
     if (!allowRegistered && (this.registered || this.authState?.creds?.registered === true)) {
       return false;
     }
+    this.invalidateConfiguredIdentity();
     const previousSocket = this.socket;
     this.socket = null;
     this.socketPairingReady = false;
@@ -821,6 +860,7 @@ export class WhatsAppSession {
     if (this.authResetInProgress || this.stopping || this.disabled) return false;
     if (this.registered || this.authState?.creds?.registered === true) return false;
     this.authResetInProgress = true;
+    this.invalidateConfiguredIdentity();
     const previousSocket = this.socket;
     this.socket = null;
     this.socketPairingReady = false;
@@ -869,6 +909,8 @@ export class WhatsAppSession {
   }
 
   async performPairing(phone, { forceReset = false } = {}) {
+    // Pairing may follow registration edits: always validate against a fresh DB identity.
+    this.invalidateConfiguredIdentity();
     // Valida a identidade da conexão antes de qualquer limpeza de credenciais.
     // Um telefone incorreto ou falha no lookup nunca pode apagar uma sessão existente.
     let configuredPhone;
@@ -876,7 +918,8 @@ export class WhatsAppSession {
       configuredPhone = await this.runtime.getConfiguredPhone(this.connectionId);
     } catch (error) {
       if (error instanceof PairingError) throw error;
-      logPairingStageFailure(this.logger, this.connectionId, "get_configured_phone", error);
+      logPairingStageFailure(this.logger, this.connectionId, "get_configured_phone",
+        error?.code === "identity_unavailable" && error.cause ? error.cause : error);
       throw new PairingError(
         "identity_lookup_failed",
         "Não foi possível confirmar o número cadastrado para esta conexão.",
@@ -1074,6 +1117,7 @@ export class WhatsAppSession {
   }
 
   async disconnect() {
+    this.invalidateConfiguredIdentity();
     this.disabled = true;
     this.loggedOut = false;
     this.identityRejected = false;
@@ -1106,6 +1150,7 @@ export class WhatsAppSession {
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
+    this.invalidateConfiguredIdentity();
     this.disabled = false;
     this.loggedOut = false;
     this.identityRejected = false;
@@ -1156,6 +1201,7 @@ export class WhatsAppSession {
       );
     }
 
+    this.invalidateConfiguredIdentity();
     const previous = this.socket;
     const previousAuthState = this.authState;
     this.authResetInProgress = true;
@@ -1607,6 +1653,7 @@ export class WhatsAppSession {
 
   async shutdown() {
     this.stopping = true;
+    this.invalidateConfiguredIdentity();
     this.clearReconnectTimer();
     clearTimeout(this.codeTimer);
     this.clearPairingCode();
@@ -1633,8 +1680,10 @@ export class MultiSessionRuntime {
     fsOps = defaultFsOps,
     resolveVersion = null,
     downloadMedia = downloadMediaMessage,
+    identityNow = Date.now,
   }) {
     this.config = config;
+    this.identityNow = identityNow;
     this.supabase = supabase;
     this.logger = logger;
     this.makeSocket = makeSocket;
@@ -2142,11 +2191,55 @@ export class MultiSessionRuntime {
     return this.listStatus();
   }
 
-  async getConfiguredPhone(connectionId) {
+  invalidateConfiguredIdentity(connectionId) {
+    // Local registration/reconfiguration hooks can explicitly fence the current generation.
+    this.getSession(connectionId).invalidateConfiguredIdentity();
+  }
+
+  getConfiguredIdentity(connectionId) {
+    const session = this.getSession(connectionId);
+    const cached = session.configuredIdentity;
+    if (cached?.isCurrent()) return cached;
+    if (this.stopping || session.stopping) throw identityUnavailable("identity_scope_changed");
     if (!this.supabase?.getConfiguredPhone) {
       throw new PairingError("supabase_unavailable", "Serviço sem acesso ao Supabase.", 503);
     }
-    return this.supabase.getConfiguredPhone(connectionId);
+    const generation = session.configuredIdentityGeneration;
+    const socket = session.socket;
+    const authState = session.authState;
+    const entry = {
+      expiresAt: null, // Pending RPCs are also shared; the adapter already bounds network timeouts.
+      isCurrent: () => this.sessions.get(connectionId) === session
+        && session.configuredIdentity === entry && session.configuredIdentityGeneration === generation
+        && session.socket === socket && session.authState === authState && !session.stopping && !this.stopping
+        && (entry.expiresAt === null || this.identityNow() < entry.expiresAt),
+      assertCurrent: () => {
+        if (!entry.isCurrent()) throw identityUnavailable("identity_scope_changed");
+      },
+    };
+    session.configuredIdentity = entry;
+    // Defer the RPC until the entry is published, so synchronous throws/re-entrant callers
+    // cannot create parallel lookups. No stale callback ever installs a cache value.
+    entry.promise = Promise.resolve().then(() => {
+      entry.assertCurrent();
+      return this.supabase.getConfiguredPhone(connectionId);
+    }).then((phone) => {
+      entry.assertCurrent();
+      if (typeof phone !== "string" || !/^\+?[\d\s().-]+$/.test(phone.trim())
+        || !/^\d{10,15}$/.test(phone.replace(/\D/g, ""))) throw identityUnavailable("identity_missing");
+      entry.expiresAt = this.identityNow() + CONFIGURED_IDENTITY_TTL_MS;
+      return phone;
+    }).catch((cause) => {
+      // A failure/timeout is never positive or stale fallback cache. An old failure must
+      // also not clear a NEW generation's pending/verified identity.
+      if (session.configuredIdentity === entry) session.configuredIdentity = null;
+      throw cause?.code === "identity_unavailable" ? cause : identityUnavailable("identity_lookup_failed", cause);
+    });
+    return entry;
+  }
+
+  getConfiguredPhone(connectionId) {
+    return this.getConfiguredIdentity(connectionId).promise;
   }
 
   async syncContacts(session, contacts) {
@@ -2211,7 +2304,23 @@ export class MultiSessionRuntime {
   async processJournalRecord(payload) {
     const session = this.getSession(payload.connectionId);
     let event = payload.event;
+    let identity;
     if (payload.raw) {
+      // Socket-open verification is asynchronous; ingestion may arrive first.
+      // Bind replay to the authenticated owner observed when the batch arrived,
+      // never to a different socket/account that happens to exist on retry.
+      const ownerJids = payload.ownerJids;
+      if (!Array.isArray(ownerJids) || !ownerJids.some((jid) => typeof jid === "string"
+        && /^\d+(?::\d+)?@(s\.whatsapp\.net|c\.us)$/i.test(jid.trim()))) {
+        throw Object.assign(new Error("ingestion_origin_unverified"), { code: "ingestion_origin_unverified" });
+      }
+      identity = this.getConfiguredIdentity(payload.connectionId);
+      const configuredPhone = await identity.promise;
+      identity.assertCurrent();
+      const decision = buildIdentityDecision({ jids: ownerJids, configuredPhone });
+      if (!decision.verified) {
+        throw Object.assign(new Error("ingestion_origin_unverified"), { code: "ingestion_origin_unverified", reason: decision.reason });
+      }
       let candidate = payload.raw;
       const key = candidate.key;
       if (key.remoteJid?.endsWith("@lid") && !key.remoteJidAlt?.endsWith("@s.whatsapp.net")) {
@@ -2237,6 +2346,9 @@ export class MultiSessionRuntime {
         if (name) event.chat_name = name;
       }
     }
+    // A replacement/reconfiguration during async PN/group enrichment invalidates this
+    // attempt too. Retry keeps using the journal's ORIGINAL ownerJids, never socket.user.
+    identity?.assertCurrent();
     const result = await this.supabase.ingest(payload.connectionId, event);
     const media = payload.media ?? (payload.raw && ["image", "audio", "video", "document"].includes(event.message_type) ? {
       message: payload.raw,
@@ -2338,6 +2450,8 @@ export class MultiSessionRuntime {
   async ingest(session, messages, source) {
     if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
     const staged = [];
+    const owner = session.socket?.user ?? session.authState?.creds?.me;
+    const ownerJids = [owner?.id, owner?.lid].filter(Boolean);
     // Journal the ENTIRE batch before any RPC, LID lookup or media download.
     // Raw payloads are encrypted; replay can resolve PN mappings learned later.
     for (const message of messages) {
@@ -2350,7 +2464,8 @@ export class MultiSessionRuntime {
       const id = journalId(session.connectionId, key.remoteJid, key.id);
       try {
         await this.journal.stage(id, { connectionId: session.connectionId, raw: message,
-          event: normalizeBaileysMessage(message), source, origin: source });
+          event: normalizeBaileysMessage(message), source, origin: source,
+          ownerJids });
         staged.push(id);
       } catch {
         this.journal.healthy = false;
@@ -2579,6 +2694,7 @@ export class MultiSessionRuntime {
     }
     // Fecha a janela para um novo pareamento enquanto o estado é verificado e a RPC executa.
     session.stopping = true;
+    session.invalidateConfiguredIdentity();
     try {
       let hasCredentials = false;
       try {

@@ -196,6 +196,7 @@ export function ForwardMessageDialog({
 
   return (
     <Dialog
+      className="wa-workspace"
       open={open && Boolean(message)}
       onClose={() => {
         if (!submitting) onClose();

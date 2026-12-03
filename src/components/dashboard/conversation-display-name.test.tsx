@@ -18,6 +18,7 @@ const BASE = {
   seller_id: "seller-1",
   seller_name: "Ana",
   seller_avatar: null,
+  whatsapp_connection_id: "22222222-2222-4222-8222-222222222222",
   connection_phone: "5547996160000",
   connection_type: "business" as const,
   connection_status: "connected" as const,

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "./next.config.mjs";
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("Content Security Policy", () => {
   it("allows only the configured Supabase Realtime WebSocket origin", async () => {
@@ -30,4 +32,23 @@ describe("Content Security Policy", () => {
 
     expect(mediaSrc).toBe("media-src 'self' blob: https:");
   });
+  it("never weakens clickjacking or script evaluation policy in production, even with preview flag", async () => {
+    vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("ARENA_PREVIEW", "1");
+    const groups = await nextConfig.headers();
+    const headers = groups.flatMap((group) => group.headers);
+    const csp = headers.find((header) => header.key === "Content-Security-Policy")?.value;
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toContain("unsafe-eval");
+    expect(headers).toContainEqual({ key: "X-Frame-Options", value: "DENY" });
+  });
+  it("allows webpack evaluation only in development and makes Arena embedding opt-in", async () => {
+    vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("ARENA_PREVIEW", "1");
+    const headers = (await nextConfig.headers()).flatMap((group) => group.headers);
+    expect(headers.find((header) => header.key === "Content-Security-Policy")?.value).toContain("'unsafe-eval'");
+    expect(headers.some((header) => header.key === "X-Frame-Options")).toBe(false);
+    vi.stubEnv("ARENA_PREVIEW", "0");
+    const ordinary = (await nextConfig.headers()).flatMap((group) => group.headers);
+    expect(ordinary.find((header) => header.key === "Content-Security-Policy")?.value).toContain("frame-ancestors 'none'");
+  });
+
 });

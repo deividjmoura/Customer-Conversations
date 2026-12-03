@@ -26,6 +26,7 @@ interface CustomerInfoPanelProps {
   onTagsChanged: (conversationId: string, tagIds: string[]) => void;
   onConversationChanged?: () => void;
   onClose?: () => void;
+  resourcesSlot?: React.ReactNode;
 }
 
 function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -44,7 +45,7 @@ export function CustomerInfoPanel({
   tags,
   onTagsChanged,
   onConversationChanged = () => undefined,
-  onClose,
+  onClose, resourcesSlot,
 }: CustomerInfoPanelProps) {
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
@@ -249,7 +250,9 @@ export function CustomerInfoPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {/* 1. Identidade */}
-        <div className="flex flex-col items-center px-5 pb-5 pt-6 text-center">
+        <details open className="group/identity px-5 pb-5 pt-4 text-center">
+          <summary className="cursor-pointer rounded-md py-2 text-left text-body font-medium text-ink-2 hover:bg-surface-2">Dados do contato</summary>
+          <div className="flex flex-col items-center pt-3">
           <Avatar
             name={conversationDisplayName(conversation)}
             src={conversation.customer_avatar}
@@ -294,8 +297,10 @@ export function CustomerInfoPanel({
               </span>
             )}
           </div>
-        </div>
+          </div>
+        </details>
 
+        {resourcesSlot}
         {/* 2. Status + 3. Etiquetas + 4. Notas internas */}
         <CustomerCrmSection
           conversation={conversation}
@@ -310,6 +315,7 @@ export function CustomerInfoPanel({
             Conexão e histórico
           </h3>
           <dl className="divide-y divide-line">
+            <InfoRow label="Vendedor responsável">{conversation.seller_name}</InfoRow>
             <InfoRow label="Conta">
               <span className="whitespace-nowrap tabular-nums">
                 {ACCOUNT_TYPE_LABELS[conversation.connection_type]} ·{" "}

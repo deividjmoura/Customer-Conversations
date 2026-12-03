@@ -7,7 +7,7 @@ import { persistenceDiagnostic } from "../../whatsapp-service/src/ingestion-diag
 
 const F = JSON.parse(process.env.FIXTURE || "null");
 assert(F?.connA && F?.connB);
-const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: "cc_audit" });
+const c = new Client({ host: "127.0.0.1", port: 55432, user: "user", database: process.env.CC_AUDIT_DB ?? "cc_audit" });
 const originalFetch = globalThis.fetch;
 let passed = 0;
 const checks = [];

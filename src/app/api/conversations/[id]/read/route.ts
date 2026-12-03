@@ -1,3 +1,4 @@
+import { guardConversationScope } from "@/lib/whatsapp/conversation-scope-guard";
 import { NextResponse, type NextRequest } from "next/server";
 import { requireMemberRequest } from "@/lib/whatsapp/admin-guard";
 
@@ -18,6 +19,9 @@ export async function POST(
 
   const { id } = await params;
   if (!id) return NextResponse.json({ error: "ID inválido." }, { status: 400 });
+
+  const scopeError = await guardConversationScope(request, supabase, id);
+  if (scopeError) return scopeError;
 
   const { data, error } = await supabase.rpc("mark_conversation_read", {
     p_conversation_id: id,

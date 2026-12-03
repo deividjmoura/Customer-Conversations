@@ -1,7 +1,9 @@
 "use client";
 
+import { Archive, Settings } from "lucide-react";
 import { useRef, useState } from "react";
-import type { ConversationTag } from "@/lib/types";
+import type { ConversationTag, ConnectionOverview } from "@/lib/types";
+import type { PhoneScope } from "@/lib/phone-scope";
 import type { BoardSummary, DateWindow } from "@/lib/design";
 import { countActiveFilters, prettyPhone, type ConversationFilters } from "@/lib/design";
 import { cn } from "@/lib/utils";
@@ -23,13 +25,21 @@ import {
 import { NotificationCenter } from "./notification-center";
 import { TagChip } from "./tag-chips";
 
+// Seletor por escopo de conexões: um telefone, vários ou todos.
 interface TopBarProps {
   summary: BoardSummary;
+  showSearch?: boolean;
+  onOpenSettings?: () => void;
   filters: ConversationFilters;
   onFiltersChange: (next: ConversationFilters) => void;
   sellers: { id: string; name: string }[];
-  /** Telefones das conexões com conversas (filtro multi-conta da produção). */
-  connectionPhones: string[];
+  /** Registered connections, including accounts with no conversations. */
+  connections: ConnectionOverview[];
+  connectionId: string | null;
+  phoneScope: PhoneScope;
+  onPhoneScopeChange: (scope: PhoneScope) => void;
+  archived: boolean;
+  onArchivedChange: (archived: boolean) => void;
   tags: ConversationTag[];
   mode?: "supabase" | "demo";
   notificationPreferences: NotificationPreferences;
@@ -57,10 +67,16 @@ const DATE_LABELS: Record<DateWindow, string> = {
 
 export function TopBar({
   summary,
+  showSearch = true, onOpenSettings,
   filters,
   onFiltersChange,
   sellers,
-  connectionPhones,
+  connections,
+  connectionId,
+  phoneScope,
+  onPhoneScopeChange,
+  archived,
+  onArchivedChange,
   tags,
   mode,
   notificationPreferences,
@@ -80,14 +96,9 @@ export function TopBar({
   // Funcionalidade de produção preservada: opções de vendedores mantidas no modelo.
   void sellers;
 
-  const connectionOptions = [
-    { value: "all", label: "Todos os telefones" },
-    ...connectionPhones.map((phone) => ({ value: phone, label: prettyPhone(phone) })),
-  ];
-
   return (
     <header className="relative z-30 shrink-0 border-b border-line bg-surface">
-      <div className="flex h-14 items-center gap-2 px-3 md:h-16 md:gap-3 md:px-6">
+      <div className="flex h-14 min-w-0 items-center gap-1 px-2 md:gap-2 md:px-4">
         <IconButton
           label="Abrir menu"
           onClick={onOpenMobileNav}
@@ -97,44 +108,50 @@ export function TopBar({
           <MenuIcon className="h-5 w-5" />
         </IconButton>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h1 className="truncate font-display text-xl font-semibold tracking-tight text-ink md:text-page-title">
-              Atendimento
-            </h1>
-            <div className="hidden items-center gap-2.5 text-aux sm:inline-flex">
-              <span className="tabular-nums text-ink-2">
-                {summary.total} {summary.total === 1 ? "conversa" : "conversas"}
-              </span>
-              {summary.unreadMessages > 0 && (
-                <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-primary">
-                  {summary.unreadMessages} não lidas
-                </span>
-              )}
-              {mode === "demo" && (
-                <span className="inline-flex h-6 items-center rounded-full border border-warn-border bg-warn-tint px-2.5 text-caption font-medium text-warn">
-                  Demonstração
-                </span>
-              )}
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <h1 className="sr-only xl:not-sr-only xl:text-base xl:font-medium xl:text-ink">Atendimento</h1>
+          <details className="relative min-w-0 flex-1 sm:max-w-[300px]">
+            <summary aria-label="Filtrar por telefones WhatsApp" className="flex h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-surface-2">
+              <span className="min-w-0 truncate">{phoneScope.mode === "all" ? "Todos os telefones" : phoneScope.connectionIds.length > 1 ? phoneScope.connectionIds.length + " telefones selecionados" : connections.find((item) => item.id === (phoneScope.connectionIds[0] ?? connectionId))?.phone_number ? prettyPhone(connections.find((item) => item.id === (phoneScope.connectionIds[0] ?? connectionId))!.phone_number) : "Selecione telefones"}</span>
+              <span aria-hidden="true" className="text-ink-3">▾</span>
+            </summary>
+            <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-[min(88vw,320px)] overflow-y-auto rounded-lg border border-line bg-surface p-2 shadow-e3">
+              <button type="button" onClick={() => onPhoneScopeChange({ mode: "all", connectionIds: [] })} className={cn("w-full rounded-md px-3 py-2 text-left text-sm hover:bg-surface-2", phoneScope.mode === "all" && "bg-primary-tint text-primary")}>Todos os telefones</button>
+              <div className="my-1 border-t border-line" />
+              {connections.map((connection, index) => {
+                const checked = phoneScope.mode !== "all" && phoneScope.connectionIds.includes(connection.id);
+                return <label key={connection.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-surface-2">
+                  <input type="checkbox" data-connection-id={connection.id} checked={checked} onChange={(event) => {
+                    const next = event.target.checked ? [...(phoneScope.mode === "all" ? [] : phoneScope.connectionIds), connection.id] : phoneScope.connectionIds.filter((id) => id !== connection.id);
+                    if (next.length) onPhoneScopeChange({ mode: next.length === 1 ? "single" : "multiple", connectionIds: next });
+                  }} />
+                  <span className="min-w-0 flex-1 truncate">{connection.seller_name || "WhatsApp " + (index + 1)} · {prettyPhone(connection.phone_number)}</span>
+                  <span className={cn("h-2 w-2 rounded-full", connection.connection_status === "connected" ? "bg-success" : "bg-ink-3")} />
+                </label>;
+              })}
             </div>
+          </details>
+          <div className="hidden min-w-0 text-xs text-ink-2 lg:block">
+            <span className="whitespace-nowrap tabular-nums">{summary.total} {summary.total === 1 ? "conversa" : "conversas"}</span>
+            {summary.unreadMessages > 0 && <span className="ml-2 whitespace-nowrap font-medium text-primary">{summary.unreadMessages} não lidas</span>}
           </div>
-          <p className="truncate text-caption text-ink-2 sm:hidden">
-            {summary.unreadMessages > 0
-              ? `${summary.unreadMessages} não lidas · ${summary.total} conversas`
-              : `${summary.total} conversas`}
-          </p>
+          {mode === "demo" && <span className="hidden text-xs text-ink-3 sm:inline">Demonstração</span>}
         </div>
+        <button type="button" title={archived ? "Voltar à caixa de entrada" : "Arquivadas"} aria-label={archived ? "Voltar à caixa de entrada" : "Arquivadas"} aria-pressed={archived} onClick={() => onArchivedChange(!archived)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-surface-2">
+          <Archive className="h-[18px] w-[18px]" />
+        </button>
 
+        <p className="sr-only lg:hidden">{summary.total} conversas · {summary.unreadMessages} não lidas</p>
         {/* Busca (desktop: largura 320px) */}
-        <SearchInput
+        {showSearch && <SearchInput
           value={filters.search}
           onChange={(search) => onFiltersChange({ ...filters, search })}
           placeholder="Buscar conversas"
           label="Buscar conversas"
-          className="hidden w-64 md:block xl:w-80"
-        />
+          className="hidden w-48 xl:block"
+        />}
 
-        <IconButton
+        {showSearch && <IconButton
           label="Buscar conversas"
           onClick={() => setSearchOpen((open) => !open)}
           size="icon"
@@ -142,7 +159,7 @@ export function TopBar({
           variant={searchOpen ? "tint" : "ghost"}
         >
           <SearchIcon className="h-5 w-5" />
-        </IconButton>
+        </IconButton>}
 
         {/* Notificações estilo WhatsApp Web (ativar / desativar) */}
         <NotificationCenter
@@ -154,7 +171,8 @@ export function TopBar({
         />
 
         {/* Alternador de tema (Sistema / Claro / Escuro) */}
-        <ThemeToggle />
+        <div className="hidden md:block"><ThemeToggle /></div>
+        {onOpenSettings && <IconButton label="Configurações" className="hidden lg:inline-flex" onClick={onOpenSettings}><Settings className="h-5 w-5" /></IconButton>}
 
         {/* Filtros */}
         <div className="relative" ref={filterContainerRef}>
@@ -202,19 +220,6 @@ export function TopBar({
             </div>
 
             <div className="mt-4 space-y-4">
-              <div className="space-y-1.5">
-                <p className="text-body font-semibold text-ink">Número WhatsApp</p>
-                <Select
-                  label="Filtrar por número de conexão"
-                  value={filters.connectionPhone}
-                  onChange={(event) =>
-                    onFiltersChange({ ...filters, connectionPhone: event.target.value })
-                  }
-                  options={connectionOptions}
-                  className="w-full"
-                />
-              </div>
-
               <div className="space-y-1.5">
                 <p className="text-body font-semibold text-ink">Última atividade</p>
                 <Select
@@ -300,16 +305,6 @@ export function TopBar({
               onClick={() => onFiltersChange({ ...filters, search: "" })}
             >
               “{filters.search.trim()}”
-              <XIcon className="h-3 w-3" />
-            </button>
-          )}
-          {filters.connectionPhone !== "all" && (
-            <button
-              type="button"
-              className="chip"
-              onClick={() => onFiltersChange({ ...filters, connectionPhone: "all" })}
-            >
-              WhatsApp {prettyPhone(filters.connectionPhone)}
               <XIcon className="h-3 w-3" />
             </button>
           )}

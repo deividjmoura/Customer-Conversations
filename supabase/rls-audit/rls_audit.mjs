@@ -3,7 +3,7 @@ import { Client } from "pg";
 const HOST = "127.0.0.1";
 const PORT = 55432;
 const USER = "user";
-const DB = "cc_audit";
+const DB = process.env.CC_AUDIT_DB ?? "cc_audit";
 
 const F = JSON.parse(process.env.FIXTURE);
 

@@ -43,14 +43,14 @@ describe("DashboardShell", () => {
     expect(html).not.toContain("Copiar telefone");
   });
 
-  it("exibe todas as colunas do quadro quando a aba Quadro está ativa", () => {
+  it("abre a caixa de conversas por padrão e mantém o quadro acessível", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
-    for (const lane of ["Não lidas", "Em aberto", "Pendentes", "Concluídas"]) {
-      expect(html).toContain(lane);
-    }
-
-    // Os cartões mantêm o atalho de informações e o nome do contato,
-    // sem repetir o telefone abaixo da prévia da última mensagem.
+    expect(html).toContain('aria-label="Caixa de conversas"');
+    expect(html).toContain('aria-label="Área de conversa"');
+    expect(html).toContain("Abrir quadro de atendimento");
+    expect(html).toContain("Tudo");
+    expect(html).toContain("Não lidas");
+    expect(html).toContain("Grupos");
     const first = data.conversations[0];
     expect(html).toContain("Abrir informações de " + first.customer_name);
     expect(html).toContain(first.customer_name);

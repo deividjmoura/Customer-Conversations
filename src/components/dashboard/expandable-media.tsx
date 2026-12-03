@@ -84,7 +84,7 @@ export function ExpandableMedia({
         onClose={close}
         title={filename || (kind === "image" ? "Imagem ampliada" : "Vídeo ampliado")}
         size="xl"
-        className="sm:max-w-[min(1200px,96vw)]"
+        className="wa-workspace sm:max-w-[min(1200px,96vw)]"
       >
         {expanded && (kind === "image" ? (
           <Image

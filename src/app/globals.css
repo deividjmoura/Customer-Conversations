@@ -607,3 +607,128 @@ html[data-theme="dark"] {
     );
   }
 }
+
+/* WhatsApp workspace contract. Deliberately scoped: marketing/auth retain their design.
+   Fixed wa-* colors describe the requested dark palette; semantic aliases adapt to light/system. */
+:root {
+  --wa-dark-bg: #111b21;
+  --wa-panel-bg: #222e35;
+  --wa-chat-bg: #0b141a;
+  --wa-hover-bg: #2a3942;
+  --wa-active-bg: #374248;
+  --wa-border: #222d34;
+  --wa-separator: #2a3942;
+  --wa-emerald: #00a884;
+  --wa-emerald-hover: #005c4b;
+  --wa-bubble-out: #005c4b;
+  --wa-bubble-in: #202c33;
+  --wa-dark-surface: #202c33;
+  --wa-text-primary: #e9edef;
+  --wa-text-secondary: #8696a0;
+  --wa-check-read: #53bdeb;
+  --wa-light-chat: #efeae2;
+  --wa-light-out: #d9fdd3;
+  --wa-light-secondary: #667781;
+  --wa-light-line: #e9edef;
+}
+
+.wa-workspace {
+  --wa-current-bg: #f0f2f5;
+  --wa-current-surface: #ffffff;
+  --wa-current-panel: #f0f2f5;
+  --wa-current-hover: #f5f6f6;
+  --wa-current-active: #e9edef;
+  --wa-current-chat: var(--wa-light-chat);
+  --wa-current-line: var(--wa-light-line);
+  --wa-current-ink: 17 27 33;
+  --wa-current-muted: var(--wa-light-secondary);
+  --wa-current-out: var(--wa-light-out);
+  --wa-current-in: #ffffff;
+  --wa-current-out-meta: #667781;
+  --wa-wallpaper-image: url("/wallpapers/conversations-light.png");
+  --bg: var(--wa-current-bg);
+  --surface: var(--wa-current-surface);
+  --surface-2: var(--wa-current-panel);
+  --line: var(--wa-current-line);
+  --line-strong: var(--wa-current-active);
+  --ink-rgb: var(--wa-current-ink);
+  --ink-2: var(--wa-current-muted);
+  --ink-3: var(--wa-current-muted);
+  --primary: var(--wa-emerald);
+  --primary-hover: var(--wa-emerald-hover);
+  --primary-press: var(--wa-emerald-hover);
+  --primary-tint: var(--wa-current-active);
+  --bubble-out: var(--wa-current-out);
+  --bubble-in: var(--wa-current-in);
+  --bubble-out-ink: rgb(var(--wa-current-ink));
+  --bubble-out-meta: var(--wa-current-out-meta);
+  --message-radius: 7.5px;
+  font-family: "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: rgb(var(--wa-current-ink));
+}
+
+html[data-theme="dark"] .wa-workspace {
+  --wa-current-bg: var(--wa-dark-bg);
+  --wa-current-surface: var(--wa-dark-bg);
+  --wa-current-panel: var(--wa-panel-bg);
+  --wa-current-hover: var(--wa-hover-bg);
+  --wa-current-active: var(--wa-active-bg);
+  --wa-current-chat: var(--wa-chat-bg);
+  --wa-current-line: var(--wa-border);
+  --wa-current-ink: 233 237 239;
+  --wa-current-muted: var(--wa-text-secondary);
+  --wa-current-out: var(--wa-bubble-out);
+  --wa-current-in: var(--wa-bubble-in);
+  --wa-current-out-meta: #ffffff99;
+  --wa-wallpaper-image: url("/wallpapers/conversations-dark.png");
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .wa-workspace {
+    --wa-current-bg: var(--wa-dark-bg);
+    --wa-current-surface: var(--wa-dark-bg);
+    --wa-current-panel: var(--wa-panel-bg);
+    --wa-current-hover: var(--wa-hover-bg);
+    --wa-current-active: var(--wa-active-bg);
+    --wa-current-chat: var(--wa-chat-bg);
+    --wa-current-line: var(--wa-border);
+    --wa-current-ink: 233 237 239;
+    --wa-current-muted: var(--wa-text-secondary);
+    --wa-current-out: var(--wa-bubble-out);
+    --wa-current-in: var(--wa-bubble-in);
+    --wa-current-out-meta: #ffffff99;
+    --wa-wallpaper-image: url("/wallpapers/conversations-dark.png");
+  }
+}
+.wa-workspace .font-display { font-family: inherit; }
+.wa-workspace .count-badge { background: var(--wa-emerald); color: #ffffff; }
+.wa-chat-canvas { background-color: var(--wa-current-chat); isolation: isolate; }
+.wa-chat-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--wa-wallpaper-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  opacity: var(--wa-wallpaper-opacity, 1);
+}
+.wa-workspace[data-wallpaper="plain"] { --wa-wallpaper-opacity: 0; }
+.wa-message-tail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 12px;
+  background: inherit;
+}
+.wa-message-tail[data-direction="inbound"]::before { left: -7px; clip-path: polygon(0 0,100% 0,100% 100%); }
+.wa-message-tail[data-direction="outbound"]::before { right: -7px; clip-path: polygon(0 0,100% 0,0 100%); }
+/* Reserve room for the permanent rail + 320px inbox + 360px context drawer.
+   Below 1440px context is an overlay, rather than crushing the arena at 1280px. */
+.wa-inbox-column { width: 320px; flex: 0 0 320px; }
+@media (max-width: 767px) { .wa-inbox-column { width: 100%; flex: 1 1 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .wa-workspace *, .wa-workspace *::before { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

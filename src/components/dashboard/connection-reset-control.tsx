@@ -59,6 +59,7 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
         {connection.service_connected === true ? "Desconecte para redefinir" : "Redefinir sessão"}
       </Button>
       <Dialog
+        className="wa-workspace"
         open={open}
         onClose={close}
         title="Redefinir sessão WhatsApp"
