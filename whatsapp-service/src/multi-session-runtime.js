@@ -2299,7 +2299,7 @@ export class MultiSessionRuntime {
 
   async recoverDeliveredOutboundReceipts() {
     await this.outboundReceipts.init();
-    const files = (await readdir(this.outboundReceipts.directory)).filter((name) => /^[a-f0-9]{64}\\.wal$/.test(name));
+    const files = (await readdir(this.outboundReceipts.directory)).filter((name) => /^[a-f0-9]{64}\.wal$/.test(name));
     let recovered = 0;
     for (const file of files) {
       const receiptId = file.slice(0, -4);
