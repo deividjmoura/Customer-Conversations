@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Bell, LockKeyhole, MessageSquare, Plug, UserRound } from "lucide-react";
-import type { ConnectionOverview } from "@/lib/types";
+import type { ConnectionOverview, ConversationTag } from "@/lib/types";
 import { CONNECTION_STATUS_LABELS } from "@/lib/types";
 import type { BrowserNotificationPermission, NotificationPreferences } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
@@ -17,7 +17,7 @@ export type WallpaperChoice = "doodle" | "plain";
 export interface SettingsPageProps {
   open: boolean; onClose: () => void;
   userEmail: string | null; isAdmin: boolean; mode: "supabase" | "demo";
-  connections: ConnectionOverview[]; serviceAvailable: boolean;
+  connections: ConnectionOverview[]; tags: ConversationTag[]; serviceAvailable: boolean;
   quickReplyCount: number;
   onOpenConnections: () => void; onOpenPairing: () => void; onOpenQuickReplies: () => void;
   preferences: NotificationPreferences; onPreferencesChange: (value: NotificationPreferences) => void;
@@ -72,7 +72,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <ul className="max-h-44 divide-y divide-line overflow-y-auto rounded-md border border-line">{props.connections.map((connection) => <li key={connection.id} className="flex min-w-0 items-center justify-between gap-2 px-3 py-3 text-body"><span className="truncate text-ink">{connection.seller_name || connection.phone_number}</span><span className="shrink-0 text-xs text-ink-2">{CONNECTION_STATUS_LABELS[connection.connection_status]}</span></li>)}</ul>
           {props.mode === "supabase" && props.isAdmin && <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => launch(props.onOpenConnections)}>Gerenciar sessões</Button><Button size="sm" onClick={() => launch(props.onOpenPairing)}>Conectar WhatsApp</Button></div>}
           <p className="text-xs leading-5 text-ink-3">Os números marcados determinam quais conversas e notificações aparecem nesta caixa. A seleção é individual desta sessão.</p>
-          <div className="space-y-3 border-t border-line pt-4"><h4 className="text-sm font-semibold text-ink">Filtros da caixa de entrada</h4><label className="block space-y-1.5 text-sm text-ink-2"><span>Última atividade</span><select className="h-10 w-full rounded-md border border-line bg-surface px-3 text-ink" value={props.filters.date} onChange={(event) => props.onFiltersChange({...props.filters,date:event.target.value as DateWindow})}><option value="all">Qualquer data</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="month">Últimos 30 dias</option></select></label><Button variant="ghost" size="sm" onClick={props.onClearFilters}>Limpar filtros</Button></div>
+          <div className="space-y-3 border-t border-line pt-4"><h4 className="text-sm font-semibold text-ink">Filtros da caixa de entrada</h4><label className="block space-y-1.5 text-sm text-ink-2"><span>Última atividade</span><select className="h-10 w-full rounded-md border border-line bg-surface px-3 text-ink" value={props.filters.date} onChange={(event) => props.onFiltersChange({...props.filters,date:event.target.value as DateWindow})}><option value="all">Qualquer data</option><option value="today">Hoje</option><option value="week">Últimos 7 dias</option><option value="month">Últimos 30 dias</option></select></label><label className="block space-y-1.5 text-sm text-ink-2"><span>Etiqueta</span><select className="h-10 w-full rounded-md border border-line bg-surface px-3 text-ink" value={props.filters.tagId ?? ""} onChange={(event) => props.onFiltersChange({...props.filters,tagId:event.target.value || null})}><option value="">Todas as etiquetas</option>{props.tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</select></label><Button variant="ghost" size="sm" onClick={props.onClearFilters}>Limpar filtros</Button></div>
         </>}
         {tab === "replies" && <>
           <h3 className="text-lg font-medium text-ink">Respostas rápidas</h3>
