@@ -176,6 +176,12 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     if (nextId === connectionId && archived === Boolean(data.archived) && !conversationId) return;
     scopeActive.current = false;
     eventGate.invalidate();
+    setSelectedId(null);
+    setOpenChatIds([]);
+    setMinimizedChatIds([]);
+    setSplitMode(false);
+    setInfoOpen(false);
+    setBoardOpen(false);
     setSwitching(true);
     if (data.preferenceKey) {
       try {
