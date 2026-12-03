@@ -42,6 +42,9 @@ function createFakeSocket() {
       socket.pairingRequests.push(phone);
       return "ABCD-1234";
     },
+    async groupMetadata(jid) {
+      return { id: jid, subject: "Grupo de teste" };
+    },
     async sendMessage(jid, payload) {
       socket.sentMessages = socket.sentMessages ?? [];
       socket.sentMessages.push({ jid, payload });
@@ -1507,5 +1510,79 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   assert.equal(runtime.metrics.contactsReceived, 7);
   assert.equal(runtime.metrics.contactNamesUpdated, 5);
   assert.equal(runtime.metrics.contactSyncFailed, 0);
+  await runtime.shutdown();
+});
+
+
+test("ingere mensagens de grupos e listas de transmissão sem criar clientes fictícios", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: \`\${MAIN_PHONE}@s.whatsapp.net\` };
+  await socket.emit("connection.update", { connection: "open" });
+  await waitFor(() =>
+    supabase.calls.some((call) => call.op === "status" && call.status === "connected"),
+  );
+
+  await socket.emit("messages.upsert", {
+    type: "notify",
+    messages: [
+      {
+        key: {
+          id: "group-message-1",
+          remoteJid: "120363012345678901@g.us",
+          participant: "5547991112222@s.whatsapp.net",
+          fromMe: false,
+        },
+        pushName: "Ana",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { conversation: "Mensagem no grupo" },
+      },
+      {
+        key: {
+          id: "broadcast-message-1",
+          remoteJid: "1234567890@broadcast",
+          fromMe: false,
+        },
+        pushName: "Bruno",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { conversation: "Mensagem da transmissão" },
+      },
+      {
+        key: {
+          id: "status-message-1",
+          remoteJid: "status@broadcast",
+          fromMe: false,
+        },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { conversation: "Status não é conversa" },
+      },
+    ],
+  });
+
+  assert.equal(await waitFor(() => supabase.calls.filter((call) => call.op === "ingest").length === 2), true);
+  const ingested = supabase.calls.filter((call) => call.op === "ingest").map((call) => call.event);
+  const group = ingested.find((event) => event.external_message_id === "group-message-1");
+  const broadcast = ingested.find((event) => event.external_message_id === "broadcast-message-1");
+  assert.equal(group.chat_type, "group");
+  assert.equal(group.chat_jid, "120363012345678901@g.us");
+  assert.equal(group.chat_name, "Grupo de teste");
+  assert.equal(group.customer_phone, null);
+  assert.equal(group.sender_jid, "5547991112222@s.whatsapp.net");
+  assert.equal(group.sender_name, "Ana");
+  assert.equal(broadcast.chat_type, "broadcast");
+  assert.equal(broadcast.chat_jid, "1234567890@broadcast");
+  assert.equal(broadcast.customer_phone, null);
+  assert.equal(
+    ingested.some((event) => event.external_message_id === "status-message-1"),
+    false,
+    "status@broadcast nunca pode virar conversa",
+  );
   await runtime.shutdown();
 });
