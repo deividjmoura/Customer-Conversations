@@ -14,7 +14,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage, isRecoverableMessage } from "./normalize.js";
-import { validateOutboundMedia } from "./media-validation.js";
+import { ALLOWED_MEDIA_TYPES, validateOutboundMedia } from "./media-validation.js";
 import { transcodeWebmToOgg } from "./audio-transcode.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
@@ -2482,6 +2482,21 @@ export class MultiSessionRuntime {
       return;
     }
 
+    const mimeType = String(metadata.mimeType ?? "").split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_MEDIA_TYPES[mimeType]) {
+      this.metrics.mediaDownloadSkipped += 1;
+      await markStatus("skipped");
+      const unsupported = Object.assign(new Error("unsupported_media_type"), {
+        code: "unsupported_media_type",
+        reason: "unsupported_media_type",
+      });
+      this.logger.warn(
+        persistenceDiagnostic(session.connectionId, event, unsupported, event.source ?? "history"),
+        "WhatsApp media skipped: unsupported MIME type.",
+      );
+      return;
+    }
+
     let mediaStage = "download";
     try {
       const stream = await this.downloadMedia(
@@ -2516,11 +2531,15 @@ export class MultiSessionRuntime {
       this.metrics.mediaDownloaded += 1;
     } catch (error) {
       const tooLarge = error?.code === "media_too_large";
-      if (tooLarge) this.metrics.mediaDownloadSkipped += 1;
+      const permanentStorageRejection = mediaStage === "upload"
+        && error?.code === "media_upload_failed"
+        && [400, 413, 415, 422].includes(error?.status);
+      const skipped = tooLarge || permanentStorageRejection;
+      if (skipped) this.metrics.mediaDownloadSkipped += 1;
       else this.metrics.mediaDownloadFailed += 1;
-      await markStatus(tooLarge ? "skipped" : "failed");
+      await markStatus(skipped ? "skipped" : "failed");
 
-      const durableError = !tooLarge && mediaStage === "download"
+      const durableError = !skipped && mediaStage === "download"
         ? Object.assign(new Error("media_download_failed"), {
             code: "media_download_failed",
             reason: "media_download_failed",
@@ -2530,13 +2549,16 @@ export class MultiSessionRuntime {
       this.logger.warn({
         ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
         ...mediaFailureDiagnostic(error, mediaStage),
-      }, "WhatsApp media download failed.");
+      }, skipped
+        ? "WhatsApp media skipped: unsupported or permanently rejected."
+        : "WhatsApp media download failed.");
 
-      // Download failures are per-message: retain this encrypted WAL item and
+      // Download failures are per-message; retain this encrypted WAL item and
       // allow unrelated text/history records to continue through the journal.
-      // Storage/upload failures keep their transport status and still trigger
-      // the journal's infrastructure circuit breaker.
-      if (!tooLarge) throw durableError;
+      // Permanent allowlisted Storage rejections are terminal for this media.
+      // Transient Storage/network failures preserve their status and trip the
+      // journal's circuit breaker while the event remains encrypted and durable.
+      if (!skipped) throw durableError;
     }
   }
 

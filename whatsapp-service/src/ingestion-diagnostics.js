@@ -4,7 +4,7 @@ export const VALIDATION_REASONS = new Set([
   "invalid_message", "invalid_connection_id", "invalid_external_message_id", "invalid_direction",
   "invalid_message_type", "invalid_sent_at", "invalid_source", "invalid_chat_type",
   "invalid_chat_jid", "invalid_customer_phone", "invalid_sender_jid", "not_authorized",
-  "connection_not_found_or_invalid", "media_download_failed",
+  "connection_not_found_or_invalid", "media_download_failed", "unsupported_media_type",
 ]);
 export function validationReason(event) {
   if (typeof event.external_message_id !== "string" || !event.external_message_id.trim() || event.external_message_id.length > 200) return "invalid_external_message_id";
@@ -40,7 +40,7 @@ const SAFE_MEDIA_ERROR_CODES = new Set([
   "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "EAI_AGAIN",
   "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "ERR_STREAM_PREMATURE_CLOSE",
   "ERR_SOCKET_CLOSED", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET", "ERR_ASSERTION",
+  "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET", "ERR_ASSERTION", "media_upload_failed",
 ]);
 
 /**

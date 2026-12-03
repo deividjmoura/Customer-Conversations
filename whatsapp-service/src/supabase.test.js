@@ -376,3 +376,25 @@ test("encapsula RPCs de idempotência de mídia/texto, encaminhamento e limpeza 
     stub.restore();
   }
 });
+
+
+test("preserva status HTTP e código seguro quando Storage rejeita upload definitivamente", async () => {
+  const stub = stubFetch(() => jsonResponse({ message: "private storage response" }, 413));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(
+      () => rpc.uploadMedia(
+        CONFIG.connectionId,
+        "MSG-413",
+        Buffer.from("large"),
+        { mimeType: "image/jpeg", filename: "foto.jpg" },
+      ),
+      (error) => error.code === "media_upload_failed"
+        && error.status === 413
+        && !error.message.includes("private storage response"),
+    );
+    assert.equal(stub.calls.length, 1, "não deve chamar RPC de vínculo depois de o Storage rejeitar");
+  } finally {
+    stub.restore();
+  }
+});
