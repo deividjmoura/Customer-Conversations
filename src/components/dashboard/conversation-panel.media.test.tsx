@@ -66,4 +66,35 @@ describe("ConversationPanel — abertura e mídia", () => {
     await render("text", null, false);
     expect(focus).not.toHaveBeenCalled();
   });
+  it("mantém somente foto e nome no cabeçalho e abre detalhes pelo clique", async () => {
+    const onToggleInfo = vi.fn();
+    await act(async () => root.render(
+      <ConversationPanel
+        conversation={conversation}
+        messages={[]}
+        tags={[]}
+        quickReplies={[]}
+        loading={false}
+        loadingOlder={false}
+        hasMore={false}
+        error={null}
+        mode="supabase"
+        infoOpen={false}
+        onBack={noop}
+        onClose={noop}
+        onMinimize={noop}
+        onToggleInfo={onToggleInfo}
+        onLoadOlder={noop}
+        onRetry={noop}
+      />
+    ));
+    const header = container.querySelector("header");
+    const detailsButton = header?.querySelector('button[aria-controls="customer-info-drawer"]') as HTMLButtonElement | null;
+    expect(detailsButton).toBeTruthy();
+    expect(detailsButton?.textContent?.trim()).toBe(conversation.customer_name);
+    expect(header?.textContent).not.toContain(conversation.customer_phone ?? "");
+    expect(header?.textContent).not.toContain("Business");
+    await act(async () => detailsButton?.click());
+    expect(onToggleInfo).toHaveBeenCalledTimes(1);
+  });
 });
