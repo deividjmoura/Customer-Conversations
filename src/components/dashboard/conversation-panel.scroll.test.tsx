@@ -353,6 +353,7 @@ describe("MessageComposer — foco com preventScroll (C2)", () => {
 
   it("digitar '/' no campo abre as respostas rápidas sem um botão dedicado", async () => {
     await renderComposer();
+    focusSpy.mockClear();
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
     expect(textarea).toBeTruthy();
     expect(container.querySelector('button[aria-label="Inserir resposta rápida"]')).toBeNull();
