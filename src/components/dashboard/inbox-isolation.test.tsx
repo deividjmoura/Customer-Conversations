@@ -60,7 +60,7 @@ async function click(element: Element | null) {
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 async function openSettings() {
-  if (container.querySelector('[role="dialog"][aria-label="Configurações"]')) return;
+  if (container.querySelector('[aria-label="Seções de configurações"]')) return;
   await click(container.querySelector('button[aria-label="Configurações"]'));
 }
 async function changeConnection(value: string) {
@@ -400,7 +400,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
     expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
 
-    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os telefones") ?? null);
+    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os números") ?? null);
     expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
 
@@ -417,7 +417,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     await openSettings();
     expect(container.textContent).toContain("Shared group");
     expect(container.textContent).toContain("Private B");
-    expect(container.textContent).toContain("Todos os telefones");
+    expect(container.textContent).toContain("Todos selecionados");
   });
 
 });
