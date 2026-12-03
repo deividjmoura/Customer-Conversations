@@ -774,13 +774,11 @@ function MessagesSkeleton({ centered }: { centered: boolean }) {
 export function ConversationPanel({
   conversation,
   messages,
-  tags,
   quickReplies,
   loading,
   loadingOlder,
   hasMore,
   error,
-  mode,
   infoOpen,
   splitActive = false,
   active = true,
