@@ -60,7 +60,6 @@ export function ConversationCard({
           name={conversation.customer_name}
           src={conversation.customer_avatar}
           size="lg"
-          statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
       </button>
 
@@ -108,17 +107,6 @@ export function ConversationCard({
               className="inline-flex shrink-0 items-center gap-1 text-[10px] leading-4 font-medium tabular-nums text-ink-3"
               title={fullDestination}
             >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  conversation.connection_status === "connected"
-                    ? "bg-ok"
-                    : conversation.connection_status === "error"
-                      ? "bg-danger"
-                      : "bg-neutral",
-                )}
-                aria-hidden="true"
-              />
               {"···" + tail}
             </span>
           </span>
