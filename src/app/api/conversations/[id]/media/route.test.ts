@@ -191,19 +191,19 @@ describe("POST /api/conversations/[id]/media", () => {
       },
     });
 
-    const response = await POST(
-      new NextRequest(`${SITE}/api/conversations/${CONV_ID}/media`, {
-        method: "POST",
-        headers: {
-          origin: SITE,
-          "content-type": "multipart/form-data; boundary=---fake",
-          "content-length": "128",
-        },
-        body: hugeStream,
-        duplex: "half",
-      } as RequestInit & { duplex: "half" }),
-      { params: Promise.resolve({ id: CONV_ID }) },
-    );
+    const rawReq = new Request(`${SITE}/api/conversations/${CONV_ID}/media`, {
+      method: "POST",
+      headers: {
+        origin: SITE,
+        "content-type": "multipart/form-data; boundary=---fake",
+        "content-length": "128",
+      },
+      body: hugeStream,
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+    const response = await POST(new NextRequest(rawReq), {
+      params: Promise.resolve({ id: CONV_ID }),
+    });
     expect(response.status).toBe(413);
     expect(fetchMock).not.toHaveBeenCalled();
   });
