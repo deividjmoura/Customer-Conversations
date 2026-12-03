@@ -351,28 +351,45 @@ describe("MessageComposer — foco com preventScroll (C2)", () => {
     });
   }
 
-  it("botão '/' foca o textarea sem deslocar ancestrais", async () => {
+  it("digitar '/' no campo abre as respostas rápidas sem um botão dedicado", async () => {
     await renderComposer();
-    const button = container.querySelector('button[aria-label="Inserir resposta rápida"]') as HTMLButtonElement;
-    expect(button).toBeTruthy();
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Inserir resposta rápida"]')).toBeNull();
+
     await act(async () => {
-      button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(textarea, "/");
+      textarea.setSelectionRange(1, 1);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
+    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+    expect(container.textContent).toContain("Olá! Como posso ajudar?");
+    expect(focusSpy).not.toHaveBeenCalled();
   });
 
-  it("inserir uma resposta rápida também foca com preventScroll", async () => {
+  it("selecionar resposta rápida digitada com '/' mantém foco com preventScroll", async () => {
     await renderComposer();
-    const button = container.querySelector('button[aria-label="Inserir resposta rápida"]') as HTMLButtonElement;
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
     await act(async () => {
-      button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(textarea, "/");
+      textarea.setSelectionRange(1, 1);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
+
     focusSpy.mockClear();
     const option = container.querySelector('[role="option"]') as HTMLElement | null;
     expect(option).toBeTruthy();
-    // O composer usa onMouseDown na opção para preservar o cursor no textarea.
+    // A seleção por mousedown mantém o foco do teclado no campo de mensagem.
     await act(async () => {
       option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       await new Promise((resolve) => requestAnimationFrame(resolve));
