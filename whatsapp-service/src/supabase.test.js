@@ -13,9 +13,13 @@ const EVENT = {
   direction: "inbound",
   message_type: "text",
   content: "oi",
-  customer_phone: "5547990001111",
+  customer_phone: "+5547990001111",
   customer_name: "Cliente",
   sender_name: "Cliente",
+  chat_jid: "5547990001111@s.whatsapp.net",
+  chat_type: "direct",
+  chat_name: null,
+  sender_jid: "5547990001111@s.whatsapp.net",
   sent_at: "2026-01-01T10:00:00Z",
   media_mime_type: null,
   media_filename: null,
@@ -46,32 +50,55 @@ function jsonResponse(value, status = 200) {
   };
 }
 
-test("usa a RPC v2 e envia a origem da mensagem", async () => {
+test("usa a RPC v3 e envia identidade do chat e origem da mensagem", async () => {
   const stub = stubFetch(() => jsonResponse({ message_id: "m1" }));
   try {
     const rpc = createSupabaseRpc(CONFIG);
     const result = await rpc.ingest(CONFIG.connectionId, { ...EVENT, source: "history" });
     assert.equal(result.message_id, "m1");
-    assert.match(stub.calls[0].url, /ingest_baileys_message_v2$/);
+    assert.match(stub.calls[0].url, /ingest_baileys_message_v3$/);
     assert.equal(stub.calls[0].body.p_source, "history");
+    assert.equal(stub.calls[0].body.p_chat_type, "direct");
+    assert.equal(stub.calls[0].body.p_chat_jid, "5547990001111@s.whatsapp.net");
     assert.equal(stub.calls[0].body.p_connection_id, CONFIG.connectionId);
   } finally {
     stub.restore();
   }
 });
 
-test("faz fallback para a RPC v1 quando a migration ainda não foi aplicada", async () => {
+test("faz fallback para a RPC v2 quando a migration 0031 ainda não foi aplicada", async () => {
   const stub = stubFetch(({ url }) =>
-    /ingest_baileys_message_v2$/.test(url) ? jsonResponse({}, 404) : jsonResponse({ message_id: "m2" }),
+    /ingest_baileys_message_v3$/.test(url) ? jsonResponse({}, 404) : jsonResponse({ message_id: "m2" }),
   );
   try {
     const rpc = createSupabaseRpc(CONFIG);
     const result = await rpc.ingest(CONFIG.connectionId, EVENT);
     assert.equal(result.message_id, "m2");
     assert.equal(stub.calls.length, 2);
-    assert.match(stub.calls[1].url, /ingest_baileys_message$/);
-    assert.equal("p_source" in stub.calls[1].body, false, "a v1 não aceita p_source");
-    assert.equal(Object.keys(stub.calls[1].body).length, 12);
+    assert.match(stub.calls[1].url, /ingest_baileys_message_v2$/);
+    assert.equal(stub.calls[1].body.p_source, "live");
+    assert.equal(stub.calls[1].body.p_chat_type, undefined);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("não faz fallback e não descarta grupos quando a RPC v3 ainda não existe", async () => {
+  const stub = stubFetch(() => jsonResponse({ message: "not found" }, 404));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(
+      () => rpc.ingest(CONFIG.connectionId, {
+        ...EVENT,
+        customer_phone: null,
+        chat_jid: "120363012345678901@g.us",
+        chat_type: "group",
+        chat_name: "Equipe",
+      }),
+      (error) => error.status === 404,
+    );
+    assert.equal(stub.calls.length, 1);
+    assert.match(stub.calls[0].url, /ingest_baileys_message_v3$/);
   } finally {
     stub.restore();
   }

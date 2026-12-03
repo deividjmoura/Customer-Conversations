@@ -129,7 +129,7 @@ begin
      or p_message_type not in ('text', 'image', 'audio', 'video', 'document')
      or p_sent_at is null
      or p_source not in ('live', 'history')
-     or p_chat_type not in ('direct', 'group', 'broadcast')
+     or p_chat_type is null or p_chat_type not in ('direct', 'group', 'broadcast')
      or v_chat_jid is null
      or v_chat_jid = 'status@broadcast'
      or (p_chat_type = 'direct' and (p_customer_phone is null or p_customer_phone !~ '^\+[1-9][0-9]{7,14}$' or v_chat_jid !~ '^[1-9][0-9]{7,14}(@s\.whatsapp\.net)$'))

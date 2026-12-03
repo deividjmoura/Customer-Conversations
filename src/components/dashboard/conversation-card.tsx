@@ -36,6 +36,7 @@ export function ConversationCard({
 }: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
   const preview = previewTextOf(conversation);
+  const chatType = conversation.chat_type ?? "direct";
   const fullDestination =
     ACCOUNT_TYPE_LABELS[conversation.connection_type] + " · " +
     prettyPhone(conversation.connection_phone);
@@ -73,9 +74,9 @@ export function ConversationCard({
           <span className="flex min-w-0 flex-col gap-0">
             <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
               {conversation.customer_name}
-              {conversation.chat_type !== "direct" && (
+              {chatType !== "direct" && (
                 <span className="ml-1.5 text-[10px] font-medium text-ink-3">
-                  {conversation.chat_type === "group" ? "Grupo" : "Transmissão"}
+                  {chatType === "group" ? "Grupo" : "Transmissão"}
                 </span>
               )}
             </span>

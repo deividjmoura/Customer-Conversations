@@ -98,9 +98,9 @@ export interface ConversationSummary {
   customer_name: string;
   customer_phone: string;
   customer_avatar: string | null;
-  chat_type: "direct" | "group" | "broadcast";
-  chat_jid: string;
-  chat_name: string | null;
+  chat_type?: "direct" | "group" | "broadcast";
+  chat_jid?: string;
+  chat_name?: string | null;
   seller_id: string;
   seller_name: string;
   seller_avatar: string | null;

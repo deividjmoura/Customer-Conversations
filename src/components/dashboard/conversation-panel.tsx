@@ -826,6 +826,7 @@ export function ConversationPanel({
   };
 
   const hasTags = (conversation.tag_ids?.length ?? 0) > 0;
+  const chatType = chatType;
 
   return (
     <section
@@ -887,13 +888,13 @@ export function ConversationPanel({
               </div>
 
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-aux">
-                {conversation.chat_type === "direct" ? (
+                {chatType === "direct" ? (
                   <span className="whitespace-nowrap font-medium tabular-nums text-ink-2">
                     {prettyPhone(conversation.customer_phone)}
                   </span>
                 ) : (
                   <span className="whitespace-nowrap font-medium text-ink-2">
-                    {conversation.chat_type === "group" ? "Grupo do WhatsApp" : "Lista de transmissão"}
+                    {chatType === "group" ? "Grupo do WhatsApp" : "Lista de transmissão"}
                   </span>
                 )}
                 <span className="text-ink-3" aria-hidden="true">·</span>
@@ -1002,7 +1003,7 @@ export function ConversationPanel({
                   </Button>
                 </div>
               )}
-              <MessageList messages={messages} centered={centered} chatType={conversation.chat_type ?? "direct"} />
+              <MessageList messages={messages} centered={centered} chatType={chatType} />
             </div>
           )}
         </div>
@@ -1022,9 +1023,9 @@ export function ConversationPanel({
 
       <MessageComposer
         quickReplies={quickReplies}
-        onSendMessage={conversation.chat_type === "direct" ? onSendMessage : undefined}
+        onSendMessage={chatType === "direct" ? onSendMessage : undefined}
         centered={centered}
-        disabledReason={conversation.chat_type === "direct"
+        disabledReason={chatType === "direct"
           ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
           : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
       />
