@@ -1,9 +1,19 @@
+import path from "node:path";
 import { isConnectionId } from "./multi-session-helpers.js";
 
 function required(name) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
   return value;
+}
+
+function boundedInt(name, value, min, max) {
+  if (value === undefined || value === "") return null;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`);
+  }
+  return parsed;
 }
 
 export function loadConfig() {
@@ -22,8 +32,37 @@ export function loadConfig() {
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
 
+  // Diretório de estado durável (WAL da fila de ingestão). Fica FORA do
+  // diretório de autenticação: um reset de sessão nunca apaga mensagens
+  // pendentes de persistência. Padrão: irmão do authDir no mesmo volume.
+  const stateDir = process.env.WHATSAPP_STATE_DIR?.trim() ||
+    path.join(path.dirname(authDir), "whatsapp-state");
+
+  // Ritmo do reconciliador do outbox e carência para resolver estados
+  // ambíguos (tempo mínimo antes de declarar falha definitiva sem eco).
+  const outboxReconcileIntervalMs = boundedInt(
+    "WHATSAPP_OUTBOX_RECONCILE_INTERVAL_MS",
+    process.env.WHATSAPP_OUTBOX_RECONCILE_INTERVAL_MS?.trim(),
+    1_000, 3_600_000,
+  ) ?? 15_000;
+  const outboxAmbiguousGraceMs = boundedInt(
+    "WHATSAPP_OUTBOX_AMBIGUOUS_GRACE_MS",
+    process.env.WHATSAPP_OUTBOX_AMBIGUOUS_GRACE_MS?.trim(),
+    60_000, 86_400_000,
+  ) ?? 600_000;
+
   if (!enabled) {
-    return { enabled: false, multiSession, authDir, connectionId, managedConnectionIds, pairingToken: null };
+    return {
+      enabled: false,
+      multiSession,
+      authDir,
+      stateDir,
+      connectionId,
+      managedConnectionIds,
+      pairingToken: null,
+      outboxReconcileIntervalMs,
+      outboxAmbiguousGraceMs,
+    };
   }
 
   const supabaseUrl = required("SUPABASE_URL").replace(/\/$/, "");
@@ -47,7 +86,10 @@ export function loadConfig() {
     connectionId,
     pairingToken,
     authDir,
+    stateDir,
     multiSession,
     managedConnectionIds,
+    outboxReconcileIntervalMs,
+    outboxAmbiguousGraceMs,
   };
 }

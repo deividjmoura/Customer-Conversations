@@ -162,6 +162,81 @@ export function createSupabaseRpc(config) {
         p_avatar_url: profile.avatarUrl ?? null,
       });
     },
+
+    // ------------------------------------------------------------------
+    // Outbox de envio (migration 0032). Todas as chamadas são idempotentes
+    // ou protegidas por compare-and-set no banco: reensaiar transportes
+    // instáveis nunca duplica envios nem corrompe a máquina de estados.
+    // ------------------------------------------------------------------
+    registerOutboxSend(connectionId, registration) {
+      return rpc("register_message_outbox", {
+        p_idempotency_key: registration.idempotencyKey,
+        p_session_id: connectionId,
+        p_remote_jid: registration.remoteJid,
+        p_payload: registration.payload,
+        p_stale_after_seconds: registration.staleAfterSeconds ?? 300,
+      });
+    },
+    advanceOutboxSend(outboxId, expectedStatuses, status, options = {}) {
+      return rpc("advance_message_outbox", {
+        p_outbox_id: outboxId,
+        p_expected_statuses: expectedStatuses,
+        p_status: status,
+        p_external_message_id: options.externalMessageId ?? null,
+        p_last_error: options.lastError ?? null,
+        p_next_attempt_after_seconds: options.nextAttemptAfterSeconds ?? null,
+        p_payload: options.payload ?? null,
+      });
+    },
+    async claimOutboxSweep(statuses, limit = 50, leaseSeconds = 60) {
+      const rows = await rpc("claim_message_outbox", {
+        p_statuses: statuses,
+        p_limit: limit,
+        p_lease_seconds: leaseSeconds,
+      });
+      return Array.isArray(rows) ? rows : [];
+    },
+    findOutboundSendEcho(connectionId, remoteJid, windowStart, windowEnd, content = null) {
+      return rpc("find_outbound_send_echo", {
+        p_session_id: connectionId,
+        p_remote_jid: remoteJid,
+        p_window_start: windowStart,
+        p_window_end: windowEnd,
+        p_content: content ?? null,
+      });
+    },
+
+    // ------------------------------------------------------------------
+    // Espelho durável da fila de ingestão (migration 0032). O WAL local é a
+    // fonte de verdade dos retries; o banco registra o estado para operação
+    // e reidratação pós-restart.
+    // ------------------------------------------------------------------
+    stageIngestionRetry(entry) {
+      return rpc("stage_baileys_ingestion_retry", {
+        p_session_id: entry.sessionId,
+        p_remote_jid: entry.remoteJid,
+        p_external_message_id: entry.externalMessageId,
+        p_source: entry.source === "history" ? "history" : "live",
+        p_payload: entry.event,
+        p_last_error: entry.lastError ?? null,
+        p_retry_after_seconds: entry.retryAfterSeconds ?? 30,
+      });
+    },
+    finalizeIngestionRetry(entry) {
+      return rpc("finalize_baileys_ingestion_retry", {
+        p_session_id: entry.sessionId,
+        p_remote_jid: entry.remoteJid,
+        p_external_message_id: entry.externalMessageId,
+        p_status: entry.status,
+        p_discard_reason: entry.discardReason ?? null,
+      });
+    },
+    async listPendingIngestionRetries(limit = 500) {
+      const rows = await rpc("list_pending_baileys_ingestion_retries", {
+        p_limit: limit,
+      });
+      return Array.isArray(rows) ? rows : [];
+    },
     setStatus(connectionId, status) {
       return rpc("set_baileys_connection_status", {
         p_connection_id: connectionId,

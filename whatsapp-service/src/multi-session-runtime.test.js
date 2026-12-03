@@ -66,14 +66,38 @@ function createFakeSocket() {
   return socket;
 }
 
+// Réplica em memória da máquina de estados da migração 0032 (mesmas
+// transições permitidas e idempotência por chave), para testes determinísticos.
+const OUTBOX_TRANSITIONS = {
+  pending: ["sent", "failed", "ambiguous"],
+  sent: ["persist_pending", "completed"],
+  persist_pending: ["completed"],
+  ambiguous: ["sent", "completed", "failed"],
+  completed: [],
+  failed: [],
+};
+
 function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const calls = [];
   const mediaUploads = [];
   const mediaStatuses = [];
-  return {
+  // Estado simulado do banco.
+  const outbox = new Map(); // id -> row
+  const storedMessages = new Map(); // `${connectionId}:${chatJid}:${externalId}` -> id
+  const outboundEchoes = []; // ecos outbound persistidos (para find_outbound_send_echo)
+  const ingestionMirror = new Map(); // key -> row
+  const fake = {
     calls,
     mediaUploads,
     mediaStatuses,
+    outbox,
+    storedMessages,
+    outboundEchoes,
+    ingestionMirror,
+    // Hook de falha injetável: (connectionId, event) => resultado ou throw.
+    ingestBehavior: null,
+    // Quando true, registerOutboxSend simula indisponibilidade do banco.
+    outboxUnavailable: false,
     async listConnections() {
       return connections;
     },
@@ -82,10 +106,37 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     },
     async ingest(connectionId, event) {
       calls.push({ op: "ingest", connectionId, event });
+      if (typeof fake.ingestBehavior === "function") {
+        const custom = await fake.ingestBehavior(connectionId, event);
+        if (custom !== undefined) return custom;
+      }
+      const key = `${connectionId}:${event.chat_jid}:${event.external_message_id}`;
+      if (storedMessages.has(key)) {
+        return {
+          message_id: storedMessages.get(key),
+          conversation_id: "conv-fake",
+          deduplicated: true,
+        };
+      }
+      const id = `msg-${storedMessages.size + 1}`;
+      storedMessages.set(key, id);
+      if (event.direction === "outbound") {
+        outboundEchoes.push({
+          connectionId,
+          jid: event.chat_jid,
+          content: event.content ?? null,
+          sentAt: event.sent_at,
+        });
+      }
+      return { message_id: id, conversation_id: "conv-fake", deduplicated: false };
     },
     async syncContactNames(connectionId, contacts) {
       calls.push({ op: "syncContactNames", connectionId, contacts });
       return contacts.length;
+    },
+    async syncCustomerProfile(connectionId, profile) {
+      calls.push({ op: "syncCustomerProfile", connectionId, profile });
+      return true;
     },
     async setStatus(connectionId, status) {
       calls.push({ op: "status", connectionId, status });
@@ -101,7 +152,147 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     async setMediaStatus(connectionId, externalMessageId, status, metadata) {
       mediaStatuses.push({ connectionId, externalMessageId, status, metadata });
     },
+
+    // ---------------- Outbox (migration 0032) ----------------
+    async registerOutboxSend(connectionId, registration) {
+      calls.push({ op: "registerOutbox", connectionId, registration });
+      if (fake.outboxUnavailable) {
+        throw Object.assign(new Error("Supabase RPC register_message_outbox failed (500)"), {
+          status: 500,
+        });
+      }
+      const existing = [...outbox.values()].find(
+        (row) => row.idempotency_key === registration.idempotencyKey,
+      );
+      if (!existing) {
+        const row = {
+          id: `outbox-${outbox.size + 1}`,
+          idempotency_key: registration.idempotencyKey,
+          session_id: connectionId,
+          remote_jid: registration.remoteJid,
+          payload: registration.payload,
+          external_message_id: null,
+          status: "pending",
+          attempts: 0,
+          last_error: null,
+          next_attempt_at: Date.now() + 300_000,
+        };
+        outbox.set(row.id, row);
+        return {
+          outbox_id: row.id,
+          status: row.status,
+          external_message_id: null,
+          reactivated: false,
+        };
+      }
+      if (existing.status === "failed") {
+        existing.status = "pending";
+        existing.attempts = 0;
+        existing.last_error = null;
+        existing.external_message_id = null;
+        existing.payload = registration.payload;
+        existing.remote_jid = registration.remoteJid;
+        existing.session_id = connectionId;
+        existing.next_attempt_at = Date.now() + 300_000;
+        return {
+          outbox_id: existing.id,
+          status: "pending",
+          external_message_id: null,
+          reactivated: true,
+        };
+      }
+      return {
+        outbox_id: existing.id,
+        status: existing.status,
+        external_message_id: existing.external_message_id,
+        reactivated: false,
+      };
+    },
+    async advanceOutboxSend(outboxId, expectedStatuses, status, options = {}) {
+      calls.push({ op: "advanceOutbox", outboxId, expectedStatuses, status, options });
+      const row = outbox.get(outboxId);
+      if (!row) return { ok: false, status: null };
+      if (!expectedStatuses.includes(row.status)) return { ok: false, status: row.status };
+      if (!OUTBOX_TRANSITIONS[row.status].includes(status)) {
+        throw Object.assign(new Error("invalid_outbox_transition"), { status: 400 });
+      }
+      row.status = status;
+      if (options.externalMessageId) row.external_message_id = options.externalMessageId;
+      if (options.lastError !== undefined) row.last_error = options.lastError;
+      if (options.payload) row.payload = { ...row.payload, ...options.payload };
+      row.next_attempt_at = Date.now() + (options.nextAttemptAfterSeconds ?? 0) * 1000;
+      return { ok: true, status };
+    },
+    async claimOutboxSweep(statuses, limit = 25, leaseSeconds = 60) {
+      calls.push({ op: "claimOutbox", statuses, limit, leaseSeconds });
+      const now = Date.now();
+      const due = [...outbox.values()]
+        .filter((row) => statuses.includes(row.status) && row.next_attempt_at <= now)
+        .sort((a, b) => a.next_attempt_at - b.next_attempt_at)
+        .slice(0, limit);
+      for (const row of due) {
+        row.attempts += 1;
+        row.next_attempt_at = now + leaseSeconds * 1000;
+      }
+      return due.map((row) => ({ ...row }));
+    },
+    async findOutboundSendEcho(connectionId, remoteJid, windowStart, windowEnd, content = null) {
+      calls.push({ op: "echo", connectionId, remoteJid, windowStart, windowEnd, content });
+      const start = Date.parse(windowStart);
+      const end = Date.parse(windowEnd);
+      return outboundEchoes.some((echo) =>
+        echo.connectionId === connectionId &&
+        echo.jid === remoteJid &&
+        Date.parse(echo.sentAt) >= start &&
+        Date.parse(echo.sentAt) <= end &&
+        (content == null || echo.content === content),
+      );
+    },
+
+    // ---------------- Espelho da fila de ingestão ----------------
+    async stageIngestionRetry(entry) {
+      calls.push({ op: "stageIngestion", entry });
+      const key = `${entry.sessionId}|${entry.remoteJid}|${entry.externalMessageId}`;
+      const existing = ingestionMirror.get(key);
+      if (existing && (existing.status === "completed" || existing.status === "discarded")) {
+        return { status: existing.status, queued: false };
+      }
+      if (existing) {
+        existing.payload = entry.event;
+        existing.lastError = entry.lastError ?? null;
+        return { status: "pending", queued: true };
+      }
+      ingestionMirror.set(key, { status: "pending", ...entry });
+      return { status: "pending", queued: true };
+    },
+    async finalizeIngestionRetry(entry) {
+      calls.push({ op: "finalizeIngestion", entry });
+      const key = `${entry.sessionId}|${entry.remoteJid}|${entry.externalMessageId}`;
+      const existing = ingestionMirror.get(key);
+      if (!existing || existing.status !== "pending") {
+        return { ok: false, status: existing?.status ?? null };
+      }
+      existing.status = entry.status;
+      if (entry.status === "discarded") existing.discardReason = entry.discardReason ?? null;
+      return { ok: true, status: entry.status };
+    },
+    async listPendingIngestionRetries(limit = 500) {
+      calls.push({ op: "listPendingIngestion", limit });
+      return [...ingestionMirror.values()]
+        .filter((row) => row.status === "pending")
+        .slice(0, limit)
+        .map((row) => ({
+          session_id: row.sessionId,
+          remote_jid: row.remoteJid,
+          external_message_id: row.externalMessageId,
+          source: row.source,
+          payload: row.payload,
+          attempts: 0,
+          last_error: row.lastError ?? null,
+        }));
+    },
   };
+  return fake;
 }
 
 async function createRuntime({
@@ -111,10 +302,14 @@ async function createRuntime({
   connectionId = null,
   multiSession = true,
   fsOps = undefined,
+  stateDir = undefined,
   downloadMedia = async () => Readable.from([Buffer.from("media")]),
   logger = silentLogger,
 } = {}) {
   const authDir = await mkdtemp(join(tmpdir(), "wa-runtime-"));
+  // Cada runtime recebe um stateDir próprio: a WAL de ingestão de um teste
+  // nunca contamina o próximo.
+  const resolvedStateDir = stateDir ?? (await mkdtemp(join(tmpdir(), "wa-state-")));
   const sockets = [];
   const socketOptions = [];
   const supabase = createFakeSupabase({ connections, phones });
@@ -131,8 +326,9 @@ async function createRuntime({
       return socket;
     },
     downloadMedia,
+    stateDir: resolvedStateDir,
   });
-  return { runtime, authDir, sockets, socketOptions, supabase };
+  return { runtime, authDir, stateDir: resolvedStateDir, sockets, socketOptions, supabase };
 }
 
 async function waitFor(predicate, timeoutMs = 2_000) {

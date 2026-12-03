@@ -145,19 +145,40 @@ export function createWhatsAppApp({ config, runtime, logger }) {
   }
 
   /**
-   * Envio de texto pela sessão da conexão informada.
+   * Envio de texto pela sessão da conexão informada (padrão Outbox).
    *
    * Contrato esperado pelo app (rota autenticada do Next.js):
-   *   { connectionId: UUID, phone: "5511999999999", text: "Mensagem" }
-   * Resposta de sucesso: { accepted: true, messageId: "<id Baileys>" }.
-   * A mensagem é persistida (direction outbound, source live) ANTES do aceite;
-   * falhas de envio/persistência viram respostas de erro específicas.
+   *   { connectionId: UUID, phone: "5511999999999", text: "Mensagem",
+   *     idempotencyKey?: "uuid-uma-por-acao-do-operador" }
+   *
+   * Respostas:
+   *   200 { accepted: true, messageId, outboxId, deliveryStatus: "completed" }
+   *        — enviada e persistida;
+   *   202 { accepted: true, messageId, outboxId, deliveryStatus:
+   *         "persist_pending" | "ambiguous" [, deduplicated: true] }
+   *        — a mensagem FOI aceita e disparada (ou já pertence a um
+   *        disparo anterior); a gravação/confirmção fica a cargo do worker
+   *        de reconciliação. O app NÃO deve tratar como falha nem oferecer
+   *        reenvio automático nesses estados;
+   *   erros específicos (400/409/502/503) — nada foi disparado ou a
+   *        requisição é inválida.
    */
   async function handleSend(connectionId, body, response) {
     if (requireEnabled(response)) return;
     try {
-      const result = await runtime.send(connectionId, body?.phone, body?.text);
-      return sendJson(response, 200, { accepted: true, messageId: result.messageId });
+      const result = await runtime.send(connectionId, body?.phone, body?.text, {
+        idempotencyKey: typeof body?.idempotencyKey === "string" ? body.idempotencyKey : undefined,
+      });
+      const deliveryStatus =
+        typeof result.deliveryStatus === "string" ? result.deliveryStatus : "completed";
+      const status = deliveryStatus === "completed" ? 200 : 202;
+      return sendJson(response, status, {
+        accepted: true,
+        messageId: typeof result.messageId === "string" ? result.messageId : null,
+        outboxId: typeof result.outboxId === "string" ? result.outboxId : null,
+        deliveryStatus,
+        ...(result.deduplicated === true ? { deduplicated: true } : {}),
+      });
     } catch (error) {
       return failed(response, error, { connectionId, action: "send" });
     }

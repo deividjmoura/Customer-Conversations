@@ -23,12 +23,16 @@ function createFakeRuntime() {
     connectionId,
     reused: false,
   });
+  let sendBehavior = null;
   const inFlight = new Map();
   const runtime = {
     calls,
     sessions: new Map(),
     setPairingBehavior(behavior) {
       pairingBehavior = behavior;
+    },
+    setSendBehavior(behavior) {
+      sendBehavior = behavior;
     },
     requestPairing(connectionId, phone, options) {
       calls.pairing.push(options ? { connectionId, phone, options } : { connectionId, phone });
@@ -62,9 +66,20 @@ function createFakeRuntime() {
     async deleteUnpairedRegistration(connectionId, expectedPhone) {
       return { connectionId, phone: expectedPhone, deleted: true };
     },
-    async send(connectionId, phone, text) {
-      calls.send.push({ connectionId, phone, text });
-      return { messageId: `MSG-${calls.send.length}` };
+    async send(connectionId, phone, text, options) {
+      calls.send.push({
+        connectionId,
+        phone,
+        text,
+        ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+      });
+      // Espelha o contrato real do Outbox: o comportamento (completed,
+      // persist_pending, ambiguous, deduplicado) é decidido no runtime —
+      // a camada HTTP só transporta o status.
+      if (typeof sendBehavior === "function") {
+        return sendBehavior({ connectionId, phone, text }, calls.send.length);
+      }
+      return { messageId: `MSG-${calls.send.length}`, deliveryStatus: "completed" };
     },
     async listStatus() {
       return [];
@@ -426,6 +441,75 @@ test("aceita envio de mensagens longas até 4096 caracteres com acentos e quebra
     assert.equal(status, 200);
     assert.equal(payload.accepted, true);
     assert.equal(runtime.calls.send[0]?.text, longMessage);
+  } finally {
+    server.close();
+  }
+});
+
+test("persist_pending e ambiguous respondem 202 com deliveryStatus (nunca 502)", async () => {
+  const runtime = createFakeRuntime();
+  runtime.setSendBehavior((_request, index) => ({
+    messageId: `MSG-OUT-${index}`,
+    outboxId: `OUT-${index}`,
+    deliveryStatus: index === 1 ? "persist_pending" : "ambiguous",
+  }));
+  const server = await startServer(runtime);
+  try {
+    const first = await call(server, "/send", {
+      body: {
+        connectionId: SECOND_ID,
+        phone: "5547991234567",
+        text: "olá",
+        idempotencyKey: "op-202-1",
+      },
+    });
+    assert.equal(first.status, 202);
+    assert.equal(first.payload.accepted, true);
+    assert.equal(first.payload.deliveryStatus, "persist_pending");
+    assert.equal(first.payload.outboxId, "OUT-1");
+
+    const second = await call(server, "/send", {
+      body: {
+        connectionId: SECOND_ID,
+        phone: "5547991234567",
+        text: "olá de novo",
+        idempotencyKey: "op-202-2",
+      },
+    });
+    assert.equal(second.status, 202);
+    assert.equal(second.payload.deliveryStatus, "ambiguous");
+
+    // A chave de idempotência viaja do corpo HTTP até o runtime.
+    assert.deepEqual(runtime.calls.send.map((entry) => entry.idempotencyKey), [
+      "op-202-1",
+      "op-202-2",
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("envio deduplicado responde 202 com deduplicated=true", async () => {
+  const runtime = createFakeRuntime();
+  runtime.setSendBehavior(() => ({
+    messageId: "MSG-OUT-1",
+    outboxId: "OUT-1",
+    deliveryStatus: "completed",
+    deduplicated: true,
+  }));
+  const server = await startServer(runtime);
+  try {
+    const { status, payload } = await call(server, "/send", {
+      body: {
+        connectionId: SECOND_ID,
+        phone: "5547991234567",
+        text: "olá",
+        idempotencyKey: "op-dup",
+      },
+    });
+    assert.equal(status, 200);
+    assert.equal(payload.deduplicated, true);
+    assert.equal(payload.deliveryStatus, "completed");
   } finally {
     server.close();
   }

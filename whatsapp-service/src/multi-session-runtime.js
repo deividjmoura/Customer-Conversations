@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
   Browsers,
@@ -13,6 +14,15 @@ import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
+import {
+  classifyDispatchError,
+  deliveryStatusOf,
+  normalizeOutboxIdempotencyKey,
+} from "./outbox.js";
+import { DurableIngestionQueue, rehydrateIngestionQueue } from "./ingestion-queue.js";
+import { ProfileSyncQueue } from "./profile-sync-queue.js";
+import { OutboxReconciler, buildPersistEvent } from "./outbox-worker.js";
+import { TELEMETRY_EVENTS, createTelemetry } from "./telemetry.js";
 import {
   buildIdentityDecision,
   identityIsVerified,
@@ -135,8 +145,29 @@ export const defaultFsOps = {
   rm,
   mkdir,
   readdir,
+  rename,
   existsSync: fsExistsSync,
 };
+
+/** Intervalo do worker que drena a fila durável de ingestão. */
+const INGESTION_WORKER_INTERVAL_MS = 5_000;
+/** Limite de entradas processadas por ciclo de dreno. */
+const INGESTION_DRAIN_BATCH = 25;
+
+/**
+ * Descritor curto e seguro de erro para a fila/métricas: apenas nome, status
+ * HTTP ou mensagem truncada. Nunca carrega payload, telefone ou conteúdo.
+ */
+function describeIngestionError(reason) {
+  if (!reason) return "unknown";
+  if (typeof reason === "object") {
+    if (Number.isInteger(reason.status)) return `http_${reason.status}`;
+    if (typeof reason.name === "string") return reason.name.slice(0, 60);
+    if (typeof reason.message === "string") return reason.message.slice(0, 120);
+    return "unknown";
+  }
+  return String(reason).slice(0, 120);
+}
 
 function naiveLogger() {
   return pino({ level: process.env.LOG_LEVEL || "warn" });
@@ -227,6 +258,7 @@ export class WhatsAppSession {
     this.legacy = legacy;
     this.runtime = runtime;
     this.logger = baileysCompatibleLogger(logger);
+    this.telemetry = createTelemetry(this.logger);
     this.supabase = supabase;
     this.fsOps = fsOps;
     this.makeSocket = makeSocket;
@@ -513,6 +545,14 @@ export class WhatsAppSession {
       // ser processada junto com as mensagens, não descartada silenciosamente.
       await this.runtime.ingest(this, messages, "history");
       await this.runtime.syncContacts(this, contacts);
+      if (isLatest === true) {
+        // Fim de uma sincronização de histórico bem-sucedida é o momento
+        // ideal para preencher lacunas: drena a fila durável de ingestão e
+        // reconcilia o outbox (ambos idempotentes).
+        void this.runtime.reconcileOnReconnect(this.connectionId).catch(() => {
+          // A reconciliação é best-effort; falhas são logadas dentro dela.
+        });
+      }
     });
 
     socket.ev.on("contacts.upsert", async (contacts) => {
@@ -607,6 +647,12 @@ export class WhatsAppSession {
         connectionId: this.connectionId,
       });
       await this.setStatus("connected");
+      // Reconexão é o gatilho de reconciliação pós-lacuna: drena a fila
+      // durável de ingestão e o outbox (persist_pending/ambiguous/sent
+      // stale). Idempotente por construção — nunca reenvia mensagens.
+      void this.runtime.reconcileOnReconnect(this.connectionId).catch(() => {
+        // Best-effort: reconcileOnReconnect registra as próprias falhas.
+      });
     } catch {
       this.logger.error("Could not verify WhatsApp connection identity.", {
         connectionId: this.connectionId,
@@ -1164,14 +1210,48 @@ export class WhatsAppSession {
   }
 
   /**
-   * Envia texto pela SESSÃO desta conexão e persiste a mensagem outbound antes
-   * de confirmar o aceite. Nunca usa o socket de outra conta: o chamador só
-   * chega aqui depois que o runtime resolveu a sessão pelo connectionId.
-   * A persistência é idempotente: o listener messages.upsert também recebe o
-   * evento com requestId e a RPC deduplica por (conversation_id,
-   * external_message_id).
+   * Transição defensiva do outbox: falhas aqui NUNCA derrubam o fluxo de
+   * envio. Se o banco não confirmar a transição, a linha fica no estado
+   * anterior e o worker de reconciliação (OutboxReconciler) a recupera no
+   * próximo ciclo — pending stale vira ambiguous (nunca reenvio),
+   * sent/persist_pending são reprocessados de forma idempotente.
    */
-  async sendText(phone, text) {
+  async advanceOutbox(outboxId, expectedStatuses, status, options = {}) {
+    if (!outboxId || typeof this.supabase?.advanceOutboxSend !== "function") return null;
+    try {
+      return (await this.supabase.advanceOutboxSend(outboxId, expectedStatuses, status, options)) ?? null;
+    } catch {
+      this.logger.warn("Could not advance WhatsApp outbox state.", {
+        connectionId: this.connectionId,
+        outboxId,
+        status,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Envia texto pela SESSÃO desta conexão com o padrão Outbox transacional
+   * (migration 0032):
+   *
+   *   1. registra a intenção em public.message_outbox (pending) ANTES de
+   *      tocar no socket — falha de registro aborta o envio sem efeito
+   *      colateral (fail-closed);
+   *   2. dispara socket.sendMessage() com timeout: timeout/queda de rede =>
+   *      `ambiguous` (desfecho desconhecido; o reconciliador resolve pelo
+   *      eco no histórico e NUNCA reenvia automaticamente), erro seguro =>
+   *      `failed` (reenvio manual permitido);
+   *   3. confirma `sent` gravando o external_message_id e o evento
+   *      normalizado no payload (replay exato pelo worker);
+   *   4. persiste via RPC idempotente: sucesso => `completed`; falha =>
+   *      `persist_pending` devolvido ao chamador (HTTP 202), e o worker
+   *      reexecuta somente a gravação.
+   *
+   * A chave de idempotência (uma por ação do operador) garante que retry do
+   * chamador nunca gere segundo disparo: registro existente devolve o estado
+   * atual sem tocar no socket.
+   */
+  async sendText(phone, text, options = {}) {
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
@@ -1189,16 +1269,104 @@ export class WhatsAppSession {
         409,
       );
     }
+    if (typeof this.supabase?.registerOutboxSend !== "function") {
+      // Sem outbox não há como garantir idempotência nem recuperação: falha
+      // fechada ANTES de qualquer disparo (migração 0032 pendente).
+      throw new PairingError(
+        "outbox_unavailable",
+        "O outbox de envio não está disponível neste deployment. Aplique a migração 0032 e tente novamente.",
+        503,
+      );
+    }
 
+    const remoteJid = `${phone}@s.whatsapp.net`;
+    const idempotencyKey =
+      normalizeOutboxIdempotencyKey(options.idempotencyKey) ?? randomUUID();
+    const requestedAt = new Date().toISOString();
+
+    // 1. Registro da intenção (fail-closed: sem registro, sem disparo).
+    let registration;
+    try {
+      registration = await this.supabase.registerOutboxSend(this.connectionId, {
+        idempotencyKey,
+        remoteJid,
+        payload: { requestedAt, phone, text },
+      });
+    } catch {
+      this.telemetry?.warn(TELEMETRY_EVENTS.OUTBOX_SWEEP_FAILED, {
+        session_id: this.connectionId,
+        state: "pending",
+        reason: "outbox_registration_failed",
+      });
+      throw new PairingError(
+        "outbox_unavailable",
+        "Não foi possível registrar o envio com segurança. Nenhuma mensagem foi enviada; tente novamente.",
+        503,
+      );
+    }
+
+    const outboxId = registration?.outbox_id ?? null;
+    const registeredStatus = registration?.status ?? null;
+    if (!outboxId || (registeredStatus !== "pending" && registration.reactivated !== true)) {
+      // A requisição já pertence a um disparo anterior/concorrente
+      // (completed, persist_pending, ambiguous ou pending em voo): jamais
+      // dispara de novo — devolve o estado atual para o chamador reconciliar.
+      this.runtime.metrics.outboundDeduplicated += 1;
+      this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_REGISTERED, {
+        session_id: this.connectionId,
+        outbox_id: outboxId,
+        jid: remoteJid,
+        state: registeredStatus,
+        source: "duplicate_request",
+      });
+      return {
+        messageId: registration?.external_message_id ?? null,
+        outboxId,
+        deliveryStatus: deliveryStatusOf(registeredStatus),
+        conversationPhone: `+${phone}`,
+        deduplicated: true,
+      };
+    }
+    this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_REGISTERED, {
+      session_id: this.connectionId,
+      outbox_id: outboxId,
+      jid: remoteJid,
+      state: "pending",
+      source: registration.reactivated === true ? "reactivated_key" : "new_request",
+    });
+
+    // 2. Disparo com classificação de erro: timeout => ambiguous, erro
+    //    seguro => failed (reenvio manual permitido).
     let result;
     try {
-      result = await promiseWithTimeout(
-        this.socket.sendMessage(`${phone}@s.whatsapp.net`, { text }),
-        30_000,
-      );
-    } catch {
-      this.logger.warn("WhatsApp outbound message request failed or timed out.", {
+      result = await promiseWithTimeout(this.socket.sendMessage(remoteJid, { text }), 30_000);
+    } catch (error) {
+      const dispatchState = classifyDispatchError(error);
+      const timedOut = dispatchState === "ambiguous";
+      await this.advanceOutbox(outboxId, ["pending"], dispatchState, {
+        lastError: timedOut ? "send_timeout" : "send_failed",
+      });
+      if (timedOut) {
+        this.runtime.metrics.outboxAmbiguous += 1;
+        this.telemetry?.warn(TELEMETRY_EVENTS.OUTBOX_MARKED_AMBIGUOUS, {
+          session_id: this.connectionId,
+          outbox_id: outboxId,
+          jid: remoteJid,
+          state: "ambiguous",
+          reason: "send_timeout",
+        });
+        // O desfecho pode ter chegado ao WhatsApp: o chamador NÃO deve
+        // tratar como falha total nem oferecer reenvio automático.
+        return {
+          messageId: null,
+          outboxId,
+          deliveryStatus: "ambiguous",
+          conversationPhone: `+${phone}`,
+        };
+      }
+      this.logger.warn("WhatsApp outbound message request failed.", {
         connectionId: this.connectionId,
+        outboxId,
       });
       throw new PairingError(
         "send_failed",
@@ -1209,40 +1377,75 @@ export class WhatsAppSession {
 
     const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
     if (!messageId) {
-      throw new PairingError(
-        "send_message_id_missing",
-        "O WhatsApp não confirmou o identificador da mensagem enviada.",
-        502,
-      );
-    }
-
-    const event = normalizeBaileysMessage(result);
-    if (!event) {
-      throw new PairingError(
-        "send_persist_unverified",
-        "A mensagem pode ter sido enviada, mas não foi possível confirmar sua persistência. Confira a conversa antes de tentar novamente.",
-        502,
-      );
-    }
-
-    try {
-      // Persistência síncrona antes do aceite. O listener messages.upsert
-      // também pode ingerir este evento; a RPC deduplica IDs estáveis.
-      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
-      this.runtime.metrics.outboundSent += 1;
-    } catch {
-      this.runtime.metrics.outboundPersistFailures += 1;
-      this.logger.warn("Outbound WhatsApp message persistence failed.", {
-        connectionId: this.connectionId,
+      // O WhatsApp aceitou a chamada mas não devolveu ID: o desfecho do
+      // disparo é desconhecido. Ambíguo (nunca failed: pode ter saído).
+      await this.advanceOutbox(outboxId, ["pending"], "ambiguous", {
+        lastError: "send_message_id_missing",
       });
-      throw new PairingError(
-        "send_persist_failed",
-        "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
-        502,
-      );
+      this.runtime.metrics.outboxAmbiguous += 1;
+      return {
+        messageId: null,
+        outboxId,
+        deliveryStatus: "ambiguous",
+        conversationPhone: `+${phone}`,
+      };
     }
 
-    return { messageId, conversationPhone: event.customer_phone };
+    const event = normalizeBaileysMessage(result)
+      ?? buildPersistEvent({ requestedAt, phone, text, externalMessageId: messageId }, remoteJid);
+
+    // 3. sent: WhatsApp confirmou o recebimento. O payload enriquecido
+    //    permite ao worker reproduzir a MESMA gravação em caso de crash.
+    await this.advanceOutbox(outboxId, ["pending"], "sent", {
+      externalMessageId: messageId,
+      nextAttemptAfterSeconds: 60,
+      payload: { event: { ...event, external_message_id: messageId, source: "live" } },
+    });
+    this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_DISPATCHED, {
+      session_id: this.connectionId,
+      outbox_id: outboxId,
+      message_id: messageId,
+      jid: remoteJid,
+      state: "sent",
+    });
+
+    // 4. Persistência idempotente (unique (conversation_id,
+    //    external_message_id) + ON CONFLICT DO NOTHING na RPC).
+    try {
+      await this.supabase.ingest(this.connectionId, { ...event, external_message_id: messageId, source: "live" });
+      await this.advanceOutbox(outboxId, ["sent"], "completed");
+      this.runtime.metrics.outboundSent += 1;
+      this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_PERSISTED, {
+        session_id: this.connectionId,
+        outbox_id: outboxId,
+        message_id: messageId,
+        jid: remoteJid,
+        state: "completed",
+      });
+      return { messageId, outboxId, deliveryStatus: "completed", conversationPhone: event.customer_phone };
+    } catch {
+      // Enviada, mas a gravação falhou: o worker reexecuta SOMENTE a
+      // persistência até completed. O chamador recebe 202, não um erro.
+      await this.advanceOutbox(outboxId, ["sent"], "persist_pending", {
+        lastError: "persist_failed",
+        nextAttemptAfterSeconds: 30,
+      });
+      this.runtime.metrics.outboundPersistFailures += 1;
+      this.telemetry?.warn(TELEMETRY_EVENTS.OUTBOX_PERSIST_DEFERRED, {
+        session_id: this.connectionId,
+        outbox_id: outboxId,
+        message_id: messageId,
+        jid: remoteJid,
+        state: "persist_pending",
+        reason: "persist_failed",
+      });
+      return {
+        messageId,
+        outboxId,
+        deliveryStatus: "persist_pending",
+        conversationPhone: event.customer_phone,
+      };
+    }
   }
 
   status() {
@@ -1292,10 +1495,12 @@ export class MultiSessionRuntime {
     fsOps = defaultFsOps,
     resolveVersion = null,
     downloadMedia = downloadMediaMessage,
+    stateDir = null,
   }) {
     this.config = config;
     this.supabase = supabase;
     this.logger = logger;
+    this.telemetry = createTelemetry(logger);
     this.makeSocket = makeSocket;
     this.fsOps = fsOps;
     this.resolveVersionImpl = resolveVersion;
@@ -1307,11 +1512,82 @@ export class MultiSessionRuntime {
     this.stopping = false;
     this.versionPromise = null;
     this.versionCachedAt = 0;
+
+    // Estado durável da camada de confiabilidade (frentes 1-2). O stateDir
+    // fica fora do authDir: reset de sessão nunca apaga mensagens pendentes.
+    const resolvedStateDir = stateDir ?? config?.stateDir ?? null;
+    this.stateDir = resolvedStateDir;
+    const queueFsOps = { ...defaultFsOps, ...fsOps };
+    if (typeof queueFsOps.rename !== "function") queueFsOps.rename = rename;
+    this.ingestionQueue = resolvedStateDir
+      ? new DurableIngestionQueue({
+          stateDir: resolvedStateDir,
+          fsOps: queueFsOps,
+          logger,
+          onRecovered: (entry) => {
+            this.metrics.ingestionRecovered += 1;
+            this.telemetry.info(TELEMETRY_EVENTS.INGESTION_RECOVERED, {
+              session_id: entry?.sessionId ?? null,
+              jid: entry?.remoteJid ?? null,
+              message_id: entry?.externalMessageId ?? null,
+              state: "completed",
+              source: entry?.source ?? null,
+            });
+          },
+          onDiscarded: (record) => {
+            this.metrics.ingestionDiscarded += 1;
+            this.telemetry.error(TELEMETRY_EVENTS.INGESTION_DISCARDED, {
+              session_id: record?.sessionId ?? null,
+              jid: record?.remoteJid ?? null,
+              message_id: record?.externalMessageId ?? null,
+              state: "discarded",
+              reason: record?.reason ?? "unspecified",
+            });
+            void this.supabase?.finalizeIngestionRetry?.({
+              sessionId: record?.sessionId,
+              remoteJid: record?.remoteJid,
+              externalMessageId: record?.externalMessageId,
+              status: "discarded",
+              discardReason: record?.reason,
+            }).catch?.(() => {});
+          },
+        })
+      : null;
+
+    // Fila rate-limited de nomes/fotos: TODOS os contatos de um lote de
+    // histórico entram (sem o antigo teto de 50), com concorrência 5 e
+    // pacing entre disparos.
+    this.profileQueue = new ProfileSyncQueue({
+      logger,
+      worker: (entry) => this.processProfileSyncEntry(entry),
+    });
+
+    // Worker de reconciliação do outbox: só existe quando o cliente Supabase
+    // expõe as RPCs da migração 0032.
+    this.outboxReconciler =
+      typeof supabase?.claimOutboxSweep === "function"
+        ? new OutboxReconciler({
+            supabase,
+            logger,
+            metrics: this.metrics,
+            intervalMs: config?.outboxReconcileIntervalMs,
+            graceMs: config?.outboxAmbiguousGraceMs,
+          })
+        : null;
+    if (!this.outboxReconciler) {
+      logger.warn("Outbox reconciliation disabled: Supabase RPCs unavailable (migration 0032?).");
+    }
+
+    this.ingestionWorkerTimer = null;
+    this.ingestionDrainInFlight = false;
     this.metrics = {
       reconnects: 0,
       ingestionSucceeded: 0,
       ingestionFailed: 0,
       ingestionSkipped: 0,
+      ingestionQueued: 0,
+      ingestionRecovered: 0,
+      ingestionDiscarded: 0,
       historyBatches: 0,
       historyMessagesReceived: 0,
       contactsReceived: 0,
@@ -1328,6 +1604,14 @@ export class MultiSessionRuntime {
       liveRequestIdFromMeMessages: 0,
       outboundSent: 0,
       outboundPersistFailures: 0,
+      outboundDeduplicated: 0,
+      outboxAmbiguous: 0,
+      outboxMarkedAmbiguous: 0,
+      outboxReconciled: 0,
+      outboxSweepFailures: 0,
+      profileSyncQueued: 0,
+      profileSyncCompleted: 0,
+      profileSyncFailed: 0,
       lastUpsertAt: null,
       lastUpsertType: null,
       lastUpsertCount: 0,
@@ -1382,9 +1666,11 @@ export class MultiSessionRuntime {
    * deployment e cria a sessão isolada quando necessário — nunca uma sessão
    * emprestada de outra conexão. A validação do telefone/texto acontece aqui
    * para que tanto `/send` quanto `/connections/<id>/send` compartilhem o
-   * mesmo contrato.
+   * mesmo contrato. `options.idempotencyKey` (uma chave por ação do
+   * operador) garante que um retry da chamada HTTP nunca gere um segundo
+   * disparo real.
    */
-  async send(connectionId, phone, text) {
+  async send(connectionId, phone, text, options = {}) {
     const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
     const message = typeof text === "string" ? text.replace(/\u0000/g, "").trim() : "";
     if (
@@ -1400,7 +1686,7 @@ export class MultiSessionRuntime {
       );
     }
     const session = this.getSession(connectionId);
-    const outcome = await session.sendText(normalizedPhone, message);
+    const outcome = await session.sendText(normalizedPhone, message, options);
     return { connectionId: session.connectionId, ...outcome };
   }
 
@@ -1500,6 +1786,11 @@ export class MultiSessionRuntime {
         session.scheduleReconnect();
       });
     }
+    // Camada de confiabilidade: reidrata eventos pendentes do boot anterior
+    // (WAL local + espelho no banco) e liga os workers de fundo.
+    await this.rehydrateIngestionRetries();
+    this.startIngestionWorker();
+    this.outboxReconciler?.start();
     return this.listStatus();
   }
 
@@ -1556,16 +1847,19 @@ export class MultiSessionRuntime {
     }
 
     this.metrics.contactNamesUpdated += updatedTotal;
-    // Fotos são enriquecimento opcional e assíncrono. Limita o lote para
-    // evitar uma rajada de consultas ao WhatsApp em sincronizações grandes.
-    void settleInBatches(
-      entries.slice(0, 50),
-      (entry) => this.syncCustomerProfile(session, {
-        customer_phone: entry.phone_number,
-        customer_name: entry.display_name,
-      }, true),
-      3,
-    );
+    // Fotos/nomes são enriquecimento opcional e assíncrono: TODOS os contatos
+    // do lote entram na fila rate-limited (concorrência 5 + pacing), sem o
+    // antigo teto de 50 entradas por sincronização. Reexecutar é seguro: a
+    // precedência (nome manual intocável, avatar nunca apagado por NULL) é
+    // decidida pelo banco (migration 0033).
+    const profileEntries = entries.map((entry) => ({
+      key: `${session.connectionId}:${entry.phone_number}`,
+      session,
+      customer_phone: entry.phone_number,
+      customer_name: entry.display_name,
+    }));
+    const accepted = this.profileQueue.enqueueAll(profileEntries);
+    this.metrics.profileSyncQueued += accepted;
     return updatedTotal;
   }
 
@@ -1648,8 +1942,13 @@ export class MultiSessionRuntime {
           void this.syncCustomerProfile(session, event);
         }
       } else {
+        // Falha de persistência NÃO descarta o evento: entra na fila durável
+        // (WAL local + espelho em public.ingestion_queue) com backoff
+        // exponencial e jitter. O worker a drena a cada ciclo e após
+        // reconexões; o esgotamento das tentativas vira dead letter com
+        // motivo explícito (nunca perda silenciosa).
         this.metrics.ingestionFailed += 1;
-        this.logger.warn(`Inbound ${source} message persistence failed.`);
+        await this.enqueueIngestionRetry(session, events[index], source, outcome.reason);
       }
     }
     if (messages.length) {
@@ -1667,6 +1966,172 @@ export class MultiSessionRuntime {
     }
   }
 
+  /**
+   * Grava um evento cujo primeiro attempt de persistência falhou na fila
+   * durável local e espelha o estado em public.ingestion_queue (best-effort:
+   * o WAL é a fonte de verdade dos retries; o banco é o espelho operacional).
+   */
+  async enqueueIngestionRetry(session, event, source, reason) {
+    if (!this.ingestionQueue || !event) return;
+    try {
+      const result = await this.ingestionQueue.enqueue({
+        sessionId: session.connectionId,
+        remoteJid: event.chat_jid,
+        externalMessageId: event.external_message_id,
+        source,
+        event,
+        lastError: describeIngestionError(reason),
+      });
+      if (result.queued) {
+        this.metrics.ingestionQueued += 1;
+        this.telemetry.warn(TELEMETRY_EVENTS.INGESTION_QUEUED, {
+          session_id: session.connectionId,
+          jid: event.chat_jid,
+          message_id: event.external_message_id,
+          state: "pending",
+          source,
+          reason: describeIngestionError(reason),
+        });
+        void this.supabase?.stageIngestionRetry?.({
+          sessionId: session.connectionId,
+          remoteJid: event.chat_jid,
+          externalMessageId: event.external_message_id,
+          source,
+          event,
+          lastError: describeIngestionError(reason),
+        }).catch?.(() => {
+          // Espelho em banco é best-effort: o WAL já garante a durabilidade.
+        });
+      }
+    } catch {
+      this.logger.warn("Could not enqueue a failed ingestion event.", {
+        connectionId: session.connectionId,
+      });
+    }
+  }
+
+  /**
+   * Drena a fila durável: para cada entrada vencida, reexecuta a gravação
+   * (idempotente pela chave do banco). Sucesso => removida do WAL + espelho
+   * completed; falha => novo attempt com backoff; esgotamento => dead letter
+   * com motivo. Requer apenas o connectionId: o evento já está normalizado,
+   * então o dreno funciona mesmo sem socket ativo.
+   */
+  async drainIngestionQueue({ limit = INGESTION_DRAIN_BATCH } = {}) {
+    const queue = this.ingestionQueue;
+    const summary = { processed: 0, recovered: 0, failed: 0 };
+    if (!queue || this.stopping) return summary;
+    if (typeof this.supabase?.ingest !== "function") return summary;
+    if (this.ingestionDrainInFlight) return summary;
+    this.ingestionDrainInFlight = true;
+    try {
+      await queue.load();
+      const ready = queue.listReady(limit);
+      summary.processed = ready.length;
+      for (const entry of ready) {
+        if (this.stopping) break;
+        try {
+          await this.supabase.ingest(entry.sessionId, { ...entry.event, source: entry.source });
+          queue.remove(entry.key);
+          summary.recovered += 1;
+          void this.supabase.finalizeIngestionRetry?.({
+            sessionId: entry.sessionId,
+            remoteJid: entry.remoteJid,
+            externalMessageId: entry.externalMessageId,
+            status: "completed",
+          }).catch?.(() => {});
+          // Enriquecimento de perfil só no replay bem-sucedido e apenas se a
+          // sessão existir (foto/nome nunca bloqueiam a mensagem).
+          const session = this.sessions.get(entry.sessionId);
+          if (session && entry.event?.direction === "inbound") {
+            void this.syncCustomerProfile(session, entry.event);
+          }
+        } catch (error) {
+          summary.failed += 1;
+          queue.schedule(entry.key, { lastError: describeIngestionError(error) });
+        }
+      }
+      if (summary.processed > 0) {
+        this.logger.info("Ingestion queue drained.", {
+          processed: summary.processed,
+          recovered: summary.recovered,
+          failed: summary.failed,
+          pending: queue.size(),
+        });
+      }
+      return summary;
+    } finally {
+      this.ingestionDrainInFlight = false;
+    }
+  }
+
+  /**
+   * Rotina de reconciliação pós-lacuna (gatilhos: connection.update=open e
+   * messaging-history.set com isLatest). Idempotente: drena a fila durável e
+   * roda um ciclo do reconciliador do outbox. Nunca reenvia mensagens.
+   */
+  async reconcileOnReconnect(connectionId) {
+    let outboxSummary = null;
+    try {
+      outboxSummary = (await this.outboxReconciler?.reconcileOnce?.()) ?? null;
+    } catch {
+      this.telemetry.warn(TELEMETRY_EVENTS.OUTBOX_SWEEP_FAILED, {
+        session_id: connectionId ?? null,
+        reason: "reconcile_failed",
+      });
+    }
+    const ingestionSummary = await this.drainIngestionQueue({ limit: 50 }).catch(() => null);
+    this.telemetry.info(TELEMETRY_EVENTS.RECONCILIATION_DONE, {
+      session_id: connectionId ?? null,
+      count: (ingestionSummary?.processed ?? 0) + (outboxSummary?.claimed ?? 0),
+      state: "reconnected",
+    });
+    return { outbox: outboxSummary, ingestion: ingestionSummary };
+  }
+
+  /**
+   * Boot: reidrata a fila a partir do espelho durável no banco (eventos que
+   * falharam em execuções anteriores, inclusive de outro processo) e liga os
+   * workers de fundo.
+   */
+  async rehydrateIngestionRetries() {
+    if (!this.ingestionQueue) return 0;
+    await this.ingestionQueue.load();
+    return rehydrateIngestionQueue(this.ingestionQueue, {
+      listPending:
+        typeof this.supabase?.listPendingIngestionRetries === "function"
+          ? (limit) => this.supabase.listPendingIngestionRetries(limit)
+          : null,
+      logger: this.logger,
+    });
+  }
+
+  startIngestionWorker() {
+    if (!this.ingestionQueue || this.ingestionWorkerTimer) return;
+    this.ingestionWorkerTimer = setInterval(() => {
+      void this.drainIngestionQueue().catch(() => {
+        // drainIngestionQueue trata erros por entrada; este catch protege o
+        // interval de falhas inesperadas.
+      });
+    }, INGESTION_WORKER_INTERVAL_MS);
+    this.ingestionWorkerTimer.unref?.();
+  }
+
+  /** Worker da fila de perfis: traduz o resultado para retry/no-retry. */
+  async processProfileSyncEntry(entry) {
+    const synced = await this.syncCustomerProfile(
+      entry.session,
+      { customer_phone: entry.customer_phone, customer_name: entry.customer_name },
+      true,
+    );
+    if (synced === true) {
+      this.metrics.profileSyncCompleted += 1;
+      return true;
+    }
+    this.metrics.profileSyncFailed += 1;
+    return false;
+  }
+
   rememberCustomerProfile(cacheKey, expiresAt) {
     this.customerProfileCache.delete(cacheKey);
     this.customerProfileCache.set(cacheKey, expiresAt);
@@ -1677,18 +2142,25 @@ export class MultiSessionRuntime {
     }
   }
 
+  /**
+   * Enriquece nome/foto do cliente. Retorna `true` quando o enriquecimento
+   * foi concluído (incluindo cache e "cliente não encontrado", que é um
+   * resultado terminal), `false` quando vale retry (socket substituído,
+   * falha de RPC/rede). A precedência nome manual vs. WhatsApp e a
+   * preservação de avatar existente são decididas pelo banco (0033).
+   */
   async syncCustomerProfile(session, event, force = false) {
-    if (typeof this.supabase?.syncCustomerProfile !== "function") return;
+    if (typeof this.supabase?.syncCustomerProfile !== "function") return false;
     const socket = session.socket;
-    if (!socket) return;
+    if (!socket) return false;
 
     const phoneDigits = String(event.customer_phone ?? "").replace(/\D/g, "");
-    if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return;
+    if (!/^[1-9]\d{7,14}$/.test(phoneDigits)) return false;
     const cacheKey = `${session.connectionId}:${phoneDigits}`;
     const cachedUntil = this.customerProfileCache.get(cacheKey) ?? 0;
     if (!force && cachedUntil > Date.now()) {
       this.rememberCustomerProfile(cacheKey, cachedUntil);
-      return;
+      return true;
     }
     this.rememberCustomerProfile(cacheKey, Date.now() + 6 * 60 * 60 * 1000);
 
@@ -1715,7 +2187,7 @@ export class MultiSessionRuntime {
         // A sessão foi substituída durante o lookup. Não mantenha cache longo
         // para uma resposta pertencente ao socket antigo.
         this.customerProfileCache.delete(cacheKey);
-        return;
+        return false;
       }
       const synced = await this.supabase.syncCustomerProfile(session.connectionId, {
         phone: event.customer_phone,
@@ -1726,11 +2198,15 @@ export class MultiSessionRuntime {
         cacheKey,
         Date.now() + (synced === false ? 5 * 60 * 1000 : 6 * 60 * 60 * 1000),
       );
+      // `false` do RPC significa "cliente não encontrado nesta conexão":
+      // resultado terminal, não vale retry.
+      return true;
     } catch {
       this.rememberCustomerProfile(cacheKey, Date.now() + 5 * 60 * 1000);
       this.logger.debug?.("WhatsApp customer profile enrichment skipped.", {
         connectionId: session.connectionId,
       });
+      return false;
     }
   }
 
@@ -1904,15 +2380,59 @@ export class MultiSessionRuntime {
 
   async shutdown() {
     this.stopping = true;
+    if (this.ingestionWorkerTimer) {
+      clearInterval(this.ingestionWorkerTimer);
+      this.ingestionWorkerTimer = null;
+    }
+    this.outboxReconciler?.stop();
+    this.profileQueue.stop();
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
+    // Persiste o WAL pendente antes de sair: o próximo boot reidrata.
+    await this.ingestionQueue?.close?.();
   }
 
   health() {
+    const queueStats = this.ingestionQueue?.stats?.() ?? null;
     return {
       ok: true,
       multiSession: this.config.multiSession,
       connections: this.sessions.size,
       reconnects: this.metrics.reconnects,
+      // Métricas da camada de confiabilidade (Frente 4), com nomes estáveis
+      // para dashboards: mensagens recebidas (live vs history), persistidas,
+      // fila de ingestão (pendente/recuperada/descartada) e outbox.
+      received: {
+        live: this.metrics.liveMessagesReceived,
+        history: this.metrics.historyMessagesReceived,
+      },
+      persisted: this.metrics.ingestionSucceeded,
+      ingestion: {
+        queuePending: queueStats ? queueStats.pending : 0,
+        recovered: this.metrics.ingestionRecovered,
+        discarded: this.metrics.ingestionDiscarded,
+        queued: this.metrics.ingestionQueued,
+        failed: this.metrics.ingestionFailed,
+        skipped: this.metrics.ingestionSkipped,
+        ...(queueStats
+          ? { corruptLinesSkipped: queueStats.corruptLinesSkipped, droppedOverflow: queueStats.droppedOverflow }
+          : {}),
+      },
+      outbox: {
+        sent: this.metrics.outboundSent,
+        persistFailures: this.metrics.outboundPersistFailures,
+        deduplicated: this.metrics.outboundDeduplicated,
+        ambiguous: this.metrics.outboxAmbiguous,
+        markedAmbiguous: this.metrics.outboxMarkedAmbiguous,
+        reconciled: this.metrics.outboxReconciled,
+        sweepFailures: this.metrics.outboxSweepFailures,
+        reconcilerEnabled: Boolean(this.outboxReconciler),
+      },
+      profileSync: {
+        queued: this.metrics.profileSyncQueued,
+        completed: this.metrics.profileSyncCompleted,
+        failed: this.metrics.profileSyncFailed,
+        pending: this.profileQueue.pendingCount(),
+      },
       ingestionSucceeded: this.metrics.ingestionSucceeded,
       ingestionFailed: this.metrics.ingestionFailed,
       ingestionSkipped: this.metrics.ingestionSkipped,
