@@ -1663,6 +1663,7 @@ export class MultiSessionRuntime {
       mediaDownloadSkipped: 0,
     };
     this.mediaCleanupTimer = null;
+    this.outboundReceiptsTimer = null;
   }
 
   async resolveVersion() {
@@ -2014,6 +2015,19 @@ export class MultiSessionRuntime {
     }
   }
 
+  // Bound disk growth: a successful outbound send keeps a durable local receipt
+  // only until its DB row is authoritative. After that the receipt is redundant,
+  // so we drop it once it has aged past a short grace window. Sending/ambiguous
+  // receipts are never pruned (they still guard against double delivery).
+  async gcOutboundReceipts({ graceMs = 5 * 60 * 1000, now = Date.now } = {}) {
+    return this.outboundReceipts.prune((record) => {
+      if (record.state !== "persisted") return false;
+      const created = typeof record.createdAt === "string" ? Date.parse(record.createdAt) : NaN;
+      if (!Number.isFinite(created)) return false;
+      return created <= now() - graceMs;
+    });
+  }
+
   async init() {
     await this.journal.init();
     this.journal.start();
@@ -2051,6 +2065,11 @@ export class MultiSessionRuntime {
       void this.cleanupOrphanedMedia();
       this.mediaCleanupTimer = setInterval(() => void this.cleanupOrphanedMedia(), 6 * 60 * 60 * 1000);
       this.mediaCleanupTimer.unref?.();
+    }
+    if (!this.outboundReceiptsTimer) {
+      void this.gcOutboundReceipts();
+      this.outboundReceiptsTimer = setInterval(() => void this.gcOutboundReceipts(), 15 * 60 * 1000);
+      this.outboundReceiptsTimer.unref?.();
     }
     return this.listStatus();
   }
@@ -2451,6 +2470,8 @@ export class MultiSessionRuntime {
     this.stopping = true;
     if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
     this.mediaCleanupTimer = null;
+    if (this.outboundReceiptsTimer) clearInterval(this.outboundReceiptsTimer);
+    this.outboundReceiptsTimer = null;
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
     await this.journal.stop();
     await this.outboundReceipts.stop();
