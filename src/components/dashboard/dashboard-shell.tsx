@@ -1,6 +1,6 @@
 "use client";
 
-import { inboxUrl, resolveConnectionId, scopeConversations } from "@/lib/inbox-scope";
+import { inboxScopeUrl, isConnectionInInboxScope, resolveConnectionId, scopeConversations, type InboxScopeMode } from "@/lib/inbox-scope";
 import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -135,12 +135,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
   // Estado sincronizado com o servidor (router.refresh após escritas).
   const connectionId = data.selectedConnectionId ?? resolveConnectionId(data.connections);
+  const connectionScopeMode: InboxScopeMode = data.connectionScopeMode ?? "single";
+  const selectedConnectionIds = data.selectedConnectionIds ?? (connectionId ? [connectionId] : []);
   const [switching, setSwitching] = useState(false);
   const scopeActive = useRef(true);
   const [conversationRows, setConversations] = useState(data.conversations);
   const conversations = useMemo(
-    () => switching ? [] : scopeConversations(conversationRows, connectionId, data.archived),
-    [conversationRows, connectionId, data.archived, switching],
+    () => switching ? [] : scopeConversations(conversationRows, selectedConnectionIds, data.archived, connectionScopeMode === "all"),
+    [conversationRows, selectedConnectionIds, connectionScopeMode, data.archived, switching],
   );
   const allowedIds = useRef(new Set(conversations.map((c) => c.id)));
   allowedIds.current = new Set(conversations.map((c) => c.id));
@@ -149,17 +151,18 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     scopeActive.current = true;
     return () => { scopeActive.current = false; };
   }, []);
-  const navigateInbox = useCallback((nextId: string, archived = false, conversationId?: string) => {
-    if (nextId === connectionId && archived === Boolean(data.archived) && !conversationId) return;
+  const navigateScope = useCallback((mode: InboxScopeMode, ids: string[], archived = false, conversationId?: string) => {
     scopeActive.current = false;
     setSwitching(true);
-    if (data.preferenceKey) {
-      try {
-        document.cookie = `${data.preferenceKey}=${encodeURIComponent(nextId)}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
-      } catch { /* A blocked preference cookie must not prevent scoped navigation. */ }
+    if (mode === "single" && ids[0] && data.preferenceKey) {
+      try { document.cookie = data.preferenceKey + "=" + encodeURIComponent(ids[0]) + "; Path=/; Max-Age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : ""); } catch { /* Preference cookie is optional. */ }
     }
-    router.push(inboxUrl(nextId, conversationId, archived));
-  }, [data.preferenceKey, data.archived, connectionId, router]);
+    router.push(inboxScopeUrl(mode, ids, conversationId, archived));
+  }, [data.preferenceKey, router]);
+  const navigateInbox = useCallback((nextId: string, archived = false, conversationId?: string) => {
+    if (connectionScopeMode === "single" && nextId === connectionId && archived === Boolean(data.archived) && !conversationId) return;
+    navigateScope("single", [nextId], archived, conversationId);
+  }, [connectionScopeMode, connectionId, data.archived, navigateScope]);
   const [tags, setTags] = useState(data.tags);
   const [quickReplies, setQuickReplies] = useState(data.quickReplies);
   const [connections, setConnections] = useState(data.connections);
@@ -454,7 +457,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       }
       if (!origin?.whatsapp_connection_id) return;
       const notificationOrigin = origin;
-      const originPreferences = notificationOrigin.whatsapp_connection_id === connectionId
+      const originPreferences = isConnectionInInboxScope(notificationOrigin.whatsapp_connection_id, connectionScopeMode, selectedConnectionIds)
         ? presentationRef.current : loadInboxPresentation(inboxPresentationKey(data.preferenceKey, notificationOrigin.whatsapp_connection_id));
       if (originPreferences.muted.includes(message.conversation_id)) return;
 
@@ -495,7 +498,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           body,
           tag: `cc-conv-${message.conversation_id}`,
           onClick: () => {
-            if (!scopeActive.current || notificationOrigin.whatsapp_connection_id !== connectionId || Boolean(notificationOrigin.archived_at) !== Boolean(data.archived)) {
+            if (!scopeActive.current || !isConnectionInInboxScope(notificationOrigin.whatsapp_connection_id, connectionScopeMode, selectedConnectionIds) || Boolean(notificationOrigin.archived_at) !== Boolean(data.archived)) {
               navigateInbox(notificationOrigin.whatsapp_connection_id, Boolean(notificationOrigin.archived_at), message.conversation_id);
             } else handleSelectRef.current(message.conversation_id);
           },
@@ -505,7 +508,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         }
       }
     },
-    [connectionId, data.archived, data.preferenceKey, navigateInbox],
+    [connectionScopeMode, selectedConnectionIds, data.archived, data.preferenceKey, navigateInbox, navigateScope],
   );
 
   // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
@@ -559,8 +562,9 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
 
     const channel = supabase
       .channel("dashboard:conversations")
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: `whatsapp_connection_id=eq.${connectionId}` }, () => {
-        scheduleRefresh();
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations",  }, (payload) => {
+        const row = (payload.new ?? payload.old) as { whatsapp_connection_id?: string } | undefined;
+        if (row?.whatsapp_connection_id && isConnectionInInboxScope(row.whatsapp_connection_id, connectionScopeMode, selectedConnectionIds)) scheduleRefresh();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
         if (payload.eventType === "INSERT" && payload.new) {
@@ -595,7 +599,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, scheduleRefresh, router, notifyInboundMessage, connectionId]);
+  }, [data.mode, scheduleRefresh, router, notifyInboundMessage, connectionScopeMode, selectedConnectionIds]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
@@ -1255,9 +1259,11 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           sellers={data.sellers}
           connections={connections}
           connectionId={connectionId}
-          onConnectionChange={(id) => navigateInbox(id)}
+          selectedConnectionIds={selectedConnectionIds}
+          connectionScopeMode={connectionScopeMode}
+          onConnectionScopeChange={(mode, ids) => navigateScope(mode, ids)}
           archived={Boolean(data.archived)}
-          onArchivedChange={(archived) => { if (connectionId) navigateInbox(connectionId, archived); }}
+          onArchivedChange={(archived) => navigateScope(connectionScopeMode, selectedConnectionIds, archived)}
           tags={tags}
           mode={data.mode}
           notificationPreferences={notificationPreferences}
