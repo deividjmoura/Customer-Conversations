@@ -316,18 +316,33 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
 
         const incoming = body.messages ?? [];
+        const incomingBefore = body.nextBefore ?? incoming[0]?.sent_at ?? null;
+        const incomingBeforeId = body.nextBeforeId ?? incoming[0]?.id ?? null;
         setMessagesCache((previous) => ({
           ...previous,
           [id]: mergeConversationMessages(previous[id] ?? [], incoming),
         }));
-        setPageState((previous) => ({
-          ...previous,
-          [id]: {
-            hasMore: body.hasMore === true,
-            before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
-            beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
-          },
-        }));
+        setPageState((previous) => {
+          const existing = previous[id];
+          if (!older && existing) {
+            const existingTs = existing.before ? Date.parse(existing.before) : Number.NaN;
+            const incomingTs = incomingBefore ? Date.parse(incomingBefore) : Number.NaN;
+            if (
+              (!Number.isNaN(existingTs) && !Number.isNaN(incomingTs) && existingTs < incomingTs) ||
+              (existing.before === incomingBefore && existing.hasMore === false)
+            ) {
+              return previous;
+            }
+          }
+          return {
+            ...previous,
+            [id]: {
+              hasMore: body.hasMore === true,
+              before: incomingBefore,
+              beforeId: incomingBeforeId,
+            },
+          };
+        });
       } catch (err) {
         setErrorsById((previous) => ({
           ...previous,

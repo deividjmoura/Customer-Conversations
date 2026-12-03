@@ -5,7 +5,11 @@ function timestampToIso(value) {
   if (typeof value === "number") seconds = value;
   else if (typeof value === "string" && /^\d+$/.test(value)) seconds = Number(value);
   else if (value && typeof value.toNumber === "function") seconds = value.toNumber();
-  else if (value && typeof value === "object" && typeof value.low === "number") seconds = value.low;
+  else if (value && typeof value === "object" && typeof value.low === "number") {
+    const low = value.unsigned === true ? value.low >>> 0 : value.low;
+    const high = typeof value.high === "number" ? value.high : 0;
+    seconds = high > 0 ? high * 0x100000000 + (value.low >>> 0) : low;
+  }
   if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
   const date = new Date(seconds * 1000);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
@@ -101,24 +105,39 @@ function extractPayload(message) {
 }
 
 function phoneFromJid(jid) {
-  if (typeof jid !== "string" || !jid.endsWith("@s.whatsapp.net")) return null;
+  if (
+    typeof jid !== "string" ||
+    (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@c.us"))
+  ) {
+    return null;
+  }
   const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
   return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
 }
 
 function classifyChat(key) {
-  const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
-  const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
+  const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid.trim() : "";
+  const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt.trim() : "";
   if (remoteJid === "status@broadcast" || remoteJidAlt === "status@broadcast") return null;
 
   const candidates = [remoteJid, remoteJidAlt].filter(Boolean);
   const groupJid = candidates.find((jid) => jid.endsWith("@g.us"));
-  if (groupJid) return { chat_jid: groupJid, chat_type: "group", customer_phone: null };
+  if (groupJid) {
+    const canonicalGroupJid = `${groupJid.split("@")[0].split(":")[0]}@g.us`;
+    if (!/^[0-9-]+@g\.us$/.test(canonicalGroupJid)) return null;
+    return { chat_jid: canonicalGroupJid, chat_type: "group", customer_phone: null };
+  }
 
   const broadcastJid = candidates.find((jid) => jid.endsWith("@broadcast"));
-  if (broadcastJid) return { chat_jid: broadcastJid, chat_type: "broadcast", customer_phone: null };
+  if (broadcastJid) {
+    const canonicalBroadcastJid = `${broadcastJid.split("@")[0].split(":")[0]}@broadcast`;
+    if (!/^[0-9-]+@broadcast$/.test(canonicalBroadcastJid)) return null;
+    return { chat_jid: canonicalBroadcastJid, chat_type: "broadcast", customer_phone: null };
+  }
 
-  const phoneJid = candidates.find((jid) => jid.endsWith("@s.whatsapp.net"));
+  const phoneJid = candidates.find(
+    (jid) => jid.endsWith("@s.whatsapp.net") || jid.endsWith("@c.us"),
+  );
   const customerPhone = phoneFromJid(phoneJid);
   if (!customerPhone) return null;
   return {

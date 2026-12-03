@@ -1392,10 +1392,12 @@ export class WhatsAppSession {
         media.requestId,
         media.requestHash,
       );
-    } catch {
+    } catch (error) {
       throw new PairingError(
         "media_idempotency_unavailable",
-        "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.",
+        error?.status === 404
+          ? "O envio de arquivos e áudio aguarda a aplicação da migration 0032 no Supabase."
+          : "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.",
         503,
       );
     }

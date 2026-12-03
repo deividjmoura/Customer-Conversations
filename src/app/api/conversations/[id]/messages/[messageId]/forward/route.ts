@@ -121,7 +121,17 @@ function resolveForwardedMediaMeta(
   return { mimeType, filename: `${rawBase}.${spec.canonical}` };
 }
 
-function mapForwardAuthorizationError(message: string): { status: number; error: string } {
+function mapForwardAuthorizationError(message: string, code?: string): { status: number; error: string } {
+  if (
+    code === "PGRST202" ||
+    message.includes("Could not find the function") ||
+    message.includes("authorize_message_forward")
+  ) {
+    return {
+      status: 503,
+      error: "O encaminhamento aguarda a aplicação da migration 0033 no Supabase.",
+    };
+  }
   if (message.includes("source_message_not_found")) {
     return { status: 404, error: "Mensagem de origem não encontrada ou sem permissão." };
   }
@@ -209,7 +219,7 @@ export async function POST(
   });
 
   if (forwardError) {
-    const mapped = mapForwardAuthorizationError(forwardError.message ?? "");
+    const mapped = mapForwardAuthorizationError(forwardError.message ?? "", forwardError.code);
     return NextResponse.json({ error: mapped.error }, { status: mapped.status });
   }
 

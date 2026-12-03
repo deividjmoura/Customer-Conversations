@@ -213,6 +213,7 @@ describe("POST /api/conversations/[id]/messages/[messageId]/forward", () => {
       ["target_chat_not_supported", 422],
       ["target_connection_not_connected", 409],
       ["source_media_not_ready", 409],
+      ["Could not find the function public.authorize_message_forward", 503],
     ];
     for (const [rpcError, expectedStatus] of cases) {
       supabaseMock.rpc.mockResolvedValueOnce({ data: null, error: { message: rpcError } });

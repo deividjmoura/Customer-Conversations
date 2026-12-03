@@ -85,6 +85,16 @@ test("classifica lista de transmissão e ignora status", () => {
   assert.equal(normalizeBaileysMessage({
     ...base, key: { ...base.key, remoteJid: "status@broadcast" },
   }), null);
+  assert.equal(normalizeBaileysMessage({
+    ...base, key: { ...base.key, remoteJid: "true_status@broadcast" },
+  }), null);
+  const cUs = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJid: "5511999999999@c.us" },
+    messageTimestamp: { low: 1796122800, high: 0, unsigned: true },
+  });
+  assert.equal(cUs.chat_jid, "5511999999999@s.whatsapp.net");
+  assert.equal(cUs.customer_phone, "+5511999999999");
 });
 
 test("mantém conversa individual compatível e ignora LID não resolvido", () => {
