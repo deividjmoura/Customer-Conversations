@@ -67,6 +67,9 @@ function extractPayload(message) {
 
   const candidates = [
     ["imageMessage", "image"],
+    // Native WhatsApp stickers are WebP media. Map them to the existing
+    // image pipeline so the database enum, private storage and UI stay intact.
+    ["stickerMessage", "image"],
     ["audioMessage", "audio"],
     ["videoMessage", "video"],
     ["documentMessage", "document"],
@@ -76,17 +79,22 @@ function extractPayload(message) {
     if (!media) continue;
     const filename = typeof media.fileName === "string" ? media.fileName.slice(0, 255) : null;
     const suppliedMimeType = typeof media.mimetype === "string" ? media.mimetype.slice(0, 160) : null;
+    const isSticker = key === "stickerMessage";
     const isGif = (key === "videoMessage" && media.gifPlayback === true)
       || suppliedMimeType?.split(";")[0].trim().toLowerCase() === "image/gif"
       || /\.gif$/i.test(filename ?? "");
     // WhatsApp may wrap an animated GIF as documentMessage. Treat it as an
     // image attachment so it enters the media download queue and the chat can
     // render the original animation instead of an inert document card.
-    const normalizedType = type === "document" && isGif ? "image" : type;
+    // Stickers use the same image pipeline, retaining their WebP bytes.
+    const normalizedType = isSticker || (type === "document" && isGif) ? "image" : type;
     const normalizedMimeType = suppliedMimeType?.split(";")[0].trim().toLowerCase();
-    const mimeType = isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
-      ? "image/gif"
-      : suppliedMimeType;
+    const mimeType = isSticker && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
+      ? "image/webp"
+      : isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
+        ? "image/gif"
+        : suppliedMimeType;
+    const normalizedFilename = filename ?? (isSticker ? "figurinha.webp" : null);
     const ctx = media.contextInfo;
     return {
       type: normalizedType,
@@ -94,7 +102,7 @@ function extractPayload(message) {
       is_forwarded: ctx?.isForwarded === true || Number(ctx?.forwardingScore ?? 0) > 0,
       media: {
         mime_type: mimeType,
-        filename,
+        filename: normalizedFilename,
         size_bytes: Number.isSafeInteger(Number(media.fileLength))
           ? Number(media.fileLength) : null,
         is_gif: isGif,
