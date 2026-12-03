@@ -53,7 +53,7 @@ function fixture(): DashboardData {
 let root: Root;
 let container: HTMLDivElement;
 async function render(data = fixture(), initial: string | null = null, phoneScope?: import("@/lib/phone-scope").PhoneScope) {
-  await act(async () => { root.render(<DashboardShell key={`${data.selectedConnectionId}:${data.archived}:${initial}`} data={data} initialConversationId={initial} phoneScope={phoneScope} />); });
+  await act(async () => { root.render(<DashboardShell key={`${data.selectedConnectionId}:${data.archived}:${initial}:${JSON.stringify(phoneScope ?? data.phoneScope)}`} data={data} initialConversationId={initial} phoneScope={phoneScope} />); });
 }
 async function click(element: Element | null) {
   expect(element).not.toBeNull();
