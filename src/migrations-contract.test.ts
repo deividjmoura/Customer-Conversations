@@ -210,6 +210,8 @@ describe("0031 — identidade independente de chats WhatsApp", () => {
     expect(sql0031).toContain("alter column customer_id drop not null");
     expect(sql0031).toContain("chat_type in ('direct', 'group', 'broadcast')");
     expect(sql0031).toContain("uq_conversations_org_connection_chat");
+    expect(sql0031).toContain("populate_conversation_chat_identity");
+    expect(sql0031).toContain("conversation_chat_identity_required");
   });
   it("mantém a RPC de ingestão restrita ao service_role e validada por conexão", () => {
     expect(sql0031).toContain("ingest_baileys_message_v3");

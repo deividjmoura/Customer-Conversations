@@ -21,6 +21,39 @@ where cust.id = c.customer_id
 alter table public.conversations
   alter column chat_jid set not null;
 
+-- Keep legacy application inserts valid: individual conversations created
+-- outside Baileys ingestion receive their canonical JID from the same-tenant customer.
+create or replace function private.populate_conversation_chat_identity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  if new.chat_jid is null and new.customer_id is not null then
+    select
+      regexp_replace(customer.phone_number, '^\+', '') || '@s.whatsapp.net',
+      coalesce(new.chat_name, customer.name)
+    into new.chat_jid, new.chat_name
+    from public.customers customer
+    where customer.id = new.customer_id
+      and customer.organization_id = new.organization_id;
+    new.chat_type := 'direct';
+  end if;
+
+  if new.chat_jid is null then
+    raise exception 'conversation_chat_identity_required' using errcode = '22023';
+  end if;
+  return new;
+end;
+$;
+
+drop trigger if exists conversations_populate_chat_identity on public.conversations;
+create trigger conversations_populate_chat_identity
+  before insert or update of customer_id on public.conversations
+  for each row execute function private.populate_conversation_chat_identity();
+
+
 do $$
 begin
   if not exists (
