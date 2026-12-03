@@ -1,16 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { Settings } from "lucide-react";
+import { Archive, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn, getInitials } from "@/lib/utils";
 import {
-  LayoutGridIcon,
   LogoutIcon,
   MessageSquareIcon,
-  SparklesIcon,
   TagIcon,
-  UnplugIcon,
 } from "@/components/ui/icons";
 import { TooltipHint } from "@/components/ui/tooltip";
 
@@ -248,6 +245,8 @@ interface AppSidebarProps {
   /** "rail": dock de ícones (desktop). "drawer": gaveta mobile com rótulos. */
   variant?: "rail" | "drawer";
   onOpenConnections: () => void;
+  onOpenArchived: () => void;
+  archivedActive?: boolean;
   onOpenTags: () => void;
   onOpenQuickReplies: () => void;
   onLogout: () => void;
@@ -265,6 +264,8 @@ export function AppSidebar({
   userEmail,
   variant = "rail",
   onOpenConnections,
+  onOpenArchived,
+  archivedActive = false,
   onOpenTags,
   onOpenQuickReplies,
   onLogout, onOpenBoard, onOpenInbox, onOpenSettings, boardActive = true,
@@ -274,16 +275,9 @@ export function AppSidebar({
   const rail = variant === "rail";
 
   const entries: NavEntry[] = [
-    ...(onOpenInbox ? [{ icon: <MessageSquareIcon />, label: "Conversas", active: !boardActive, onClick: onOpenInbox }] : []),
-    { icon: <LayoutGridIcon />, label: "Quadro", active: boardActive, ...(onOpenBoard ? { onClick: onOpenBoard } : { href: "/dashboard" }) },
-    ...(onOpenSettings ? [{ icon: <Settings />, label: "Configurações", onClick: onOpenSettings }] : []),
-    ...(mode === "supabase" && isAdmin
-      ? [{ icon: <UnplugIcon />, label: "Conexões", badge: connectionAlerts, onClick: onOpenConnections }]
-      : []),
+    { icon: <Archive />, label: "Arquivadas", active: archivedActive, onClick: onOpenArchived },
     ...(mode === "supabase" ? [{ icon: <TagIcon />, label: "Etiquetas", onClick: onOpenTags }] : []),
-    ...(mode === "supabase"
-      ? [{ icon: <SparklesIcon />, label: "Respostas rápidas", onClick: onOpenQuickReplies }]
-      : []),
+    ...(onOpenSettings ? [{ icon: <Settings />, label: "Configurações", onClick: onOpenSettings }] : []),
   ];
 
   const dock = useDockMagnification(variant, entries.length);
