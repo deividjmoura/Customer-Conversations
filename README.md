@@ -124,6 +124,9 @@ Estrutura em `supabase/migrations/`:
 | `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
 | `0029` | Sincronização de nomes dos contatos WhatsApp. |
 | `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
+| `0031` | Identidade de conversa independente de chats WhatsApp (grupos/transmissão sem cliente). |
+| `0032` | Camada de confiabilidade: tabela `message_outbox` (padrão outbox com máquina de estados `pending → sent → persist_pending → completed`, mais `ambiguous` e `failed`) e `ingestion_queue` (staging durável idempotente por `(session_id, remote_jid, external_message_id)`), com RPCs restritas a `service_role`. |
+| `0033` | Resolução unificada de identidade: JID + `@lid` + telefone E.164, proteção de nome manual (`name_source='manual'`), avatar válido nunca sobrescrito por `NULL`, precedência de nome em `conversation_summaries` (manual → contato → pushName → telefone) e `customers` na publicação Realtime. |
 
 Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
 
@@ -135,6 +138,63 @@ O serviço Baileys independente está em `whatsapp-service/`. Ele mantém
 sessões isoladas por `whatsapp_connection_id`, persiste eventos inbound e
 outbound no Supabase e aceita solicitações autenticadas de envio do painel.
 O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
+
+### Confiabilidade de envio: padrão outbox
+
+O envio de texto do painel nunca mais depende de uma corrida entre "socket
+enviou" e "banco gravou" (migration `0032`):
+
+1. `sendText()` registra a intenção em `public.message_outbox` com uma chave
+   de idempotência por ação do operador — antes de tocar no socket.
+2. `socket.sendMessage()` é disparado; o ack do Baileys move o outbox para
+   `sent` com o `external_message_id`.
+3. A persistência (RPC idempotente) roda em seguida. Se o banco falhar, o
+   outbox fica `persist_pending` e a API responde **202** — o cliente vê a
+   mensagem como enviada, e o worker de reconciliação conclui a gravação
+   quando o banco recupera (sem chamar `sendMessage` de novo).
+4. Timeout/queda de rede DURANTE o disparo deixa o desfecho desconhecido:
+   o outbox vai para `ambiguous` (também 202). O reconciliador consulta o
+   histórico/eco outbound antes de decidir e **nunca reenvia automaticamente
+   uma mensagem ambígua** — reenvio automático é impossível por construção
+   da máquina de estados.
+
+No frontend (`src/lib/whatsapp/outbound-delivery.ts` + dashboard), um 202
+gera uma bolha otimista "Enviada • Sincronizando histórico…" que some quando
+a linha real chega (casamento por `external_message_id`, polling curto de
+2,5s + Realtime) — sem "falha no envio" e sem CTA de reenvio.
+
+### Fila durável de ingestão
+
+Eventos inbound/history com falha de gravação não são mais descartados:
+
+- WAL local em `WHATSAPP_STATE_DIR` (fora do auth dir: reset de sessão nunca
+  apaga pendências) + espelho em `public.ingestion_queue`, com backoff
+  exponencial e jitter e deduplicação estrita por
+  `(session_id, remote_jid, external_message_id)`.
+- Dreno a cada 5s e após reconexões (`connection.update = open`,
+  `messaging-history.set` com `isLatest`); no boot, a fila é reidratada do
+  espelho do banco.
+- Esgotamento das tentativas → dead letter com motivo explícito
+  (`ingestion_discarded_total`), nunca perda silenciosa.
+- A origem `live`/`history` é preservada em todo o caminho.
+
+### Fila de perfis (nomes/fotos)
+
+Sincronizações de histórico agora enfileiram **todos** os contatos
+(anteriormente limitado a 50 por lote) em uma fila assíncrona com concorrência
+5 e pacing de 150ms. Regras do banco (migration `0033`): nome manual nunca é
+sobrescrito, avatar válido nunca é apagado por `NULL`, e a precedência de
+exibição é manual → contato → pushName → telefone formatado. O dashboard
+reage via Realtime quando o worker preenche avatars depois.
+
+### Variáveis e métricas novas
+
+`WHATSAPP_STATE_DIR`, `WHATSAPP_OUTBOX_RECONCILE_INTERVAL_MS` e
+`WHATSAPP_OUTBOX_AMBIGUOUS_GRACE_MS` estão documentadas em
+[whatsapp-service/ENVIRONMENT.md](./whatsapp-service/ENVIRONMENT.md). O
+`/health` passou a expor contadores agregados: `received{live,history}`,
+`persisted`, `ingestion{queue_pending,recovered,discarded,…}`,
+`outbox{reconciled,…}` e `profileSync{…}`.
 
 ## Segurança
 
