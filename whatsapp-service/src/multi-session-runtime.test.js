@@ -77,11 +77,13 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const mediaUploads = [];
   const mediaStatuses = [];
   const mediaRequests = new Map();
+  let failNextMediaUpload = false;
   return {
     calls,
     mediaUploads,
     mediaStatuses,
     mediaRequests,
+    setFailNextMediaUpload() { failNextMediaUpload = true; },
     async claimOutboundMediaRequest(connectionId, requestId) {
       const key = `${connectionId}:${requestId}`;
       if (mediaRequests.has(key)) return { ...mediaRequests.get(key), claimed: false };
@@ -119,6 +121,10 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
       return { connection_id: connectionId, deleted: true };
     },
     async uploadMedia(connectionId, externalMessageId, buffer, metadata) {
+      if (failNextMediaUpload) {
+        failNextMediaUpload = false;
+        throw new Error("media_upload_failed");
+      }
       mediaUploads.push({ connectionId, externalMessageId, buffer, metadata });
       return { storagePath: `${connectionId}/media.jpg` };
     },
@@ -950,6 +956,27 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
     (error) => error.status === 409 && error.code === "media_request_in_progress",
   );
   assert.equal(sockets[1].sentMessages.length, 2, "solicitação ambígua pendente nunca é reenviada");
+
+  const archiveRequestId = "e4f5d6a7-b809-4123-b456-789abcdef012";
+  supabase.setFailNextMediaUpload();
+  const sentWithoutArchive = await runtime.sendMedia(SECOND_ID, "5547996162733", {
+    base64: pdf.toString("base64"),
+    mimeType: "application/pdf",
+    filename: "contrato.pdf",
+    requestId: archiveRequestId,
+  });
+  assert.equal(sentWithoutArchive.mediaStored, false);
+  assert.equal(sockets[1].sentMessages.length, 3);
+
+  const archiveRetry = await runtime.sendMedia(SECOND_ID, "5547996162733", {
+    base64: pdf.toString("base64"),
+    mimeType: "application/pdf",
+    filename: "contrato.pdf",
+    requestId: archiveRequestId,
+  });
+  assert.equal(archiveRetry.duplicate, true);
+  assert.equal(archiveRetry.mediaStored, true);
+  assert.equal(sockets[1].sentMessages.length, 3, "retentar o arquivo não reenvia a mensagem WhatsApp");
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
