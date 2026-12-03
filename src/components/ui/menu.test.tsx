@@ -37,8 +37,20 @@ describe("DropdownMenu", () => {
     const trigger = document.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
     await act(async () => {
       trigger.click();
-      // O foco inicial do menu é agendado em setTimeout(0).
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    // O foco inicial do menu é agendado em setTimeout(0). Aguarda (polling)
+    // até que o menu esteja aberto e o foco inicial aplicado. Um sleep fixo
+    // de 5ms era flaky sob load (CI): o timer pode demorar mais, então faz
+    // um loop com `act` (que flusha os timers do jsdom) até a condição dar.
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) {
+        const menu = document.querySelector('[role="menu"]');
+        const focused = document.activeElement;
+        if (menu && focused instanceof HTMLElement && focused.getAttribute("role") === "menuitem") {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     });
     return trigger;
   }
