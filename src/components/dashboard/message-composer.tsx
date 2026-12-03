@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import type { QuickReply } from "@/lib/types";
 import {
   applyQuickReply,
@@ -308,7 +309,7 @@ export function MessageComposer({
         {selectedFile && (
           <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2 p-3">
             {previewUrl && selectedFile.type.startsWith("image/") ? (
-              <img src={previewUrl} alt="Prévia do anexo" className="h-14 w-14 rounded-md object-cover" />
+              <Image src={previewUrl} alt="Prévia do anexo" width={56} height={56} unoptimized className="h-14 w-14 rounded-md object-cover" />
             ) : previewUrl && selectedFile.type.startsWith("audio/") ? (
               <audio controls preload="metadata" src={previewUrl} className="h-9 max-w-full" />
             ) : (
