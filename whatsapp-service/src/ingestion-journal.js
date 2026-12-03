@@ -5,6 +5,8 @@ import { mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises
 import { join } from "node:path";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 
+const MAX_MEDIA_FAILURES_PER_FLUSH = 10;
+
 export function journalId(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
@@ -162,23 +164,57 @@ export class IngestionJournal {
   async flushOnce() {
     await this.init();
     let attempts = 0;
+    let mediaFailures = 0;
     let unavailable = false;
-    for (const file of (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))) {
-      if (attempts >= 100 || unavailable) break;
+    const files = (await readdir(this.directory))
+      .filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))
+      .sort();
+    const candidates = [];
+
+    // Read encrypted WAL metadata first so text/non-media records run before
+    // historical attachments. Corrupt files are still handled by the locked
+    // operational read below and are never removed by this scan.
+    for (const file of files) {
       const id = file.slice(0, -4);
-      await this.locked(id, async () => {
+      let record;
+      try { record = await this.read(id, { silent: true }); } catch {
+        candidates.push({ id, isMedia: false, nextAttempt: 0 });
+        continue;
+      }
+      if (!record || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) continue;
+      const type = record.payload?.event?.message_type;
+      const isMedia = Boolean(record.payload?.media)
+        || ["image", "audio", "video", "document"].includes(type);
+      candidates.push({ id, isMedia, nextAttempt: record.nextAttempt ?? 0 });
+    }
+
+    candidates.sort((a, b) =>
+      Number(a.isMedia) - Number(b.isMedia)
+      || a.nextAttempt - b.nextAttempt
+      || a.id.localeCompare(b.id),
+    );
+
+    for (const candidate of candidates) {
+      if (attempts >= 100 || unavailable || mediaFailures >= MAX_MEDIA_FAILURES_PER_FLUSH) break;
+      await this.locked(candidate.id, async () => {
         let record;
-        try { record = await this.read(id); } catch {
+        try { record = await this.read(candidate.id); } catch {
           this.healthy = false;
           this.onFailure({}, Object.assign(new Error("journal_unreadable"), { code: "journal_unreadable" }));
           return; // Preserve corrupt/encryption-key-mismatched records for investigation.
         }
         if (!record || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) return;
         attempts += 1;
-        await this.deliver(id, record).catch((error) => {
-          // Circuit-break on outages; a poison validation record must NOT
-          // starve otherwise valid entries. Pending records are never dropped.
-          unavailable = error.code !== "identity_mapping_pending" && (error.status == null || error.status === 429 || error.status >= 500);
+        await this.deliver(candidate.id, record).catch((error) => {
+          // A media download failure is isolated to its own WAL item. Preserve
+          // it with exponential backoff, but continue unrelated messages.
+          if (error.code === "media_download_failed") {
+            mediaFailures += 1;
+            return;
+          }
+          // Circuit-break on genuine infrastructure outages.
+          unavailable = error.code !== "identity_mapping_pending"
+            && (error.status == null || error.status === 429 || error.status >= 500);
         });
       });
     }

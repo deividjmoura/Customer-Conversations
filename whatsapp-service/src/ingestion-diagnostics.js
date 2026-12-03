@@ -4,7 +4,7 @@ export const VALIDATION_REASONS = new Set([
   "invalid_message", "invalid_connection_id", "invalid_external_message_id", "invalid_direction",
   "invalid_message_type", "invalid_sent_at", "invalid_source", "invalid_chat_type",
   "invalid_chat_jid", "invalid_customer_phone", "invalid_sender_jid", "not_authorized",
-  "connection_not_found_or_invalid",
+  "connection_not_found_or_invalid", "media_download_failed", "unsupported_media_type",
 ]);
 export function validationReason(event) {
   if (typeof event.external_message_id !== "string" || !event.external_message_id.trim() || event.external_message_id.length > 200) return "invalid_external_message_id";
@@ -28,5 +28,48 @@ export function persistenceDiagnostic(connectionId, event, error, origin) {
     sqlstate: typeof error?.sqlstate === "string" && /^[0-9A-Z]{5}$/.test(error.sqlstate) ? error.sqlstate : null,
     validationCode: VALIDATION_REASONS.has(error?.code) ? error.code : "rpc_failure",
     reason: VALIDATION_REASONS.has(error?.reason) ? error.reason : validationReason(event ?? {}) ?? "unclassified",
+  };
+}
+
+
+const SAFE_MEDIA_ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "SyntaxError", "DOMException",
+  "TimeoutError", "AbortError", "AggregateError", "Boom",
+]);
+const SAFE_MEDIA_ERROR_CODES = new Set([
+  "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "EAI_AGAIN",
+  "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "ERR_STREAM_PREMATURE_CLOSE",
+  "ERR_SOCKET_CLOSED", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET", "ERR_ASSERTION", "media_upload_failed",
+]);
+
+/**
+ * Extract only allowlisted transport diagnostics. Never log the error message,
+ * URL, media key, message payload, phone number or chat JID.
+ */
+export function mediaFailureDiagnostic(error, stage) {
+  const chain = [];
+  const pending = [error];
+  const seen = new Set();
+  while (pending.length > 0 && chain.length < 6) {
+    const current = pending.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    chain.push(current);
+    if (current.cause) pending.push(current.cause);
+    if (Array.isArray(current.errors)) pending.push(...current.errors.slice(0, 4));
+  }
+
+  const rawName = chain.find((entry) => typeof entry.name === "string")?.name;
+  const rawCode = chain.find((entry) => typeof entry.code === "string" && SAFE_MEDIA_ERROR_CODES.has(entry.code))?.code;
+  const rawStatus = chain.map((entry) =>
+    entry.status ?? entry.statusCode ?? entry.output?.statusCode,
+  ).find((value) => Number.isInteger(value) && value >= 100 && value <= 599);
+
+  return {
+    mediaStage: stage === "upload" ? "upload" : "download",
+    mediaErrorName: typeof rawName === "string" && SAFE_MEDIA_ERROR_NAMES.has(rawName) ? rawName : "Unknown",
+    mediaErrorCode: typeof rawCode === "string" ? rawCode : "unclassified",
+    mediaHttpStatus: Number.isInteger(rawStatus) ? rawStatus : null,
   };
 }

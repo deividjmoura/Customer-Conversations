@@ -1209,6 +1209,40 @@ test("baixa mídia em segundo plano e a envia ao armazenamento privado", async (
   assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/jpeg");
 });
 
+test("baixa figurinha WebP recebida e a envia ao armazenamento privado", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async (message, mode, options, context) => {
+      assert.equal(mode, "stream");
+      assert.equal(typeof context.logger.info, "function");
+      assert.ok(message.message?.stickerMessage);
+      return Readable.from([Buffer.from("webp-sticker-part-1"), Buffer.from("-part-2")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "STICKER-MEDIA-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      stickerMessage: {
+        mimetype: "image/webp",
+        fileLength: 25,
+      },
+    },
+  };
+
+  await runtime.ingest(session, [message], "live");
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
+  assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
+  assert.equal(supabase.mediaUploads[0].connectionId, SECOND_ID);
+  assert.equal(supabase.mediaUploads[0].externalMessageId, "STICKER-MEDIA-001");
+  assert.equal(supabase.mediaUploads[0].buffer.toString(), "webp-sticker-part-1-part-2");
+  assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/webp");
+  assert.equal(supabase.mediaUploads[0].metadata.filename, "figurinha.webp");
+  assert.equal(supabase.mediaUploads[0].metadata.chatJid, "5547991234567@s.whatsapp.net");
+});
+
 test("ignora mídia acima do limite sem tentar baixá-la", async () => {
   let downloadCalls = 0;
   const { runtime, supabase } = await createRuntime({
@@ -1930,9 +1964,12 @@ test("requestId com conteúdo real inclui inbound e mensagens de outros disposit
     const batch = [recoveryMessage("inbound-resend"), recoveryMessage("other-device", { key: { id: "other-device", fromMe: true, remoteJid: "5511999999999:7@s.whatsapp.net" } })];
     await socket.emit("messages.upsert", { type: "notify", requestId: "synthetic-resend", messages: batch });
     const events = supabase.calls.filter((call) => call.op === "ingest").map((call) => call.event);
-    assert.deepEqual(events.map((event) => event.external_message_id), ["inbound-resend", "other-device"]);
-    assert.deepEqual(events.map((event) => event.direction), ["inbound", "outbound"]);
-    assert(events.every((event) => event.chat_jid === "5511999999999@s.whatsapp.net"));
+    const eventsById = new Map(events.map((event) => [event.external_message_id, event]));
+    assert.deepEqual([...eventsById.keys()].sort(), ["inbound-resend", "other-device"]);
+    assert.equal(eventsById.get("inbound-resend")?.direction, "inbound");
+    assert.equal(eventsById.get("other-device")?.direction, "outbound");
+    assert(eventsById.size === 2, "cada evento deve aparecer exatamente uma vez");
+    assert([...eventsById.values()].every((event) => event.chat_jid === "5511999999999@s.whatsapp.net"));
     assert.equal(runtime.journal.pending, 0);
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
 });
@@ -1955,7 +1992,7 @@ test("LID sem PN permanece no journal até o mapping ficar disponível", async (
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
 });
 
-test("WA confirmou e Supabase falhou: retry/reinício regrava evento, nunca reenvia no WhatsApp", async () => {
+test("WhatsApp ACK returns after durable receipt; Supabase persistence recovers without resend", async () => {
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);
   const socket = createFakeSocket();
@@ -1963,23 +2000,80 @@ test("WA confirmou e Supabase falhou: retry/reinício regrava evento, nunca reen
   session.socket = socket;
   supabase.ingest = async () => { throw new Error("synthetic DB outage"); };
   const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  const receiptId = journalId(SECOND_ID, options.requestId);
   let restarted;
   try {
-    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic outbound", options), (error) => error.code === "send_persist_failed");
+    const result = await runtime.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
+    assert.equal(result.messageId, "outbound-1");
     assert.equal(socket.sentMessages.length, 1);
     assert.equal(runtime.journal.pending, 1);
+    const receipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(receipt.state, "delivered", "resposta só deve sair depois de o recibo local estar durável");
+    assert.equal(receipt.connectionId, SECOND_ID);
+
     await runtime.shutdown();
     const persisted = [];
-    restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase: { async ingest(id, event) { persisted.push(event.external_message_id); } } });
+    restarted = new MultiSessionRuntime({
+      config: runtime.config,
+      logger: silentLogger,
+      supabase: { async ingest(id, event) { persisted.push(event.external_message_id); } },
+    });
+    // Simulate restart after the WhatsApp receipt was saved and the first DB
+    // attempt failed. Recovery re-stages the receipt and never calls WhatsApp.
+    assert.equal(await restarted.recoverDeliveredOutboundReceipts(), 1);
+    restarted.journal.now = () => Date.now() + 400_000;
+    await restarted.journal.flush();
+    assert.equal(restarted.journal.pending, 0);
+    let nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    const receiptDeadline = Date.now() + 2_000;
+    while (nextReceipt.state !== "persisted" && Date.now() < receiptDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      nextReceipt = await restarted.outboundReceipts.read(receiptId);
+    }
+    assert.equal(nextReceipt.state, "persisted");
     const next = restarted.getSession(SECOND_ID);
     next.socket = createFakeSocket();
-    // A delivered receipt reconciles even while the WhatsApp socket is offline.
-    const result = await restarted.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
-    assert.equal(result.messageId, "outbound-1");
+    const duplicate = await restarted.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
+    assert.equal(duplicate.messageId, "outbound-1");
+    assert.equal(duplicate.duplicate, true);
     assert.equal(next.socket.sentMessages, undefined);
     assert.deepEqual(persisted, ["outbound-1"]);
-    assert.equal(restarted.journal.pending, 0);
   } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("envio não espera a resposta lenta do banco depois de o WhatsApp confirmar", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: "synthetic-owner" };
+  session.socket = socket;
+  const options = { requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  const receiptId = journalId(SECOND_ID, options.requestId);
+  let releaseIngest;
+  let ingestStarted = false;
+  supabase.ingest = async () => {
+    ingestStarted = true;
+    await new Promise((resolve) => { releaseIngest = resolve; });
+  };
+
+  try {
+    const result = await runtime.send(SECOND_ID, "5511999999999", "mensagem com banco lento", options);
+    assert.equal(result.messageId, "outbound-1");
+    assert.equal(socket.sentMessages.length, 1);
+    assert.equal(await waitFor(() => ingestStarted && typeof releaseIngest === "function"), true);
+    assert.equal(runtime.journal.pending, 1);
+    const pendingReceipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(pendingReceipt.state, "delivered");
+
+    releaseIngest();
+    assert.equal(await waitFor(() => runtime.journal.pending === 0), true);
+    const persistedReceipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(persistedReceipt.state, "persisted");
+  } finally {
+    releaseIngest?.();
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
 });
 
 test("resultado outbound ambíguo mantém claim, mesmo erro não-timeout; outro payload é rejeitado", async () => {
@@ -2175,7 +2269,9 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentText.messageId, "outbound-1");
   assert.equal(socket.sentMessages[0].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 1);
+  // The forwarded marker is attached only after the async DB insert; sending
+  // now confirms the local receipt and must not wait for that RPC.
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 1), true);
   assert.deepEqual(supabase.forwardedMarks[0], {
     connectionId: LEGACY_ID,
     chatJid: "5547993334444@s.whatsapp.net",
@@ -2206,7 +2302,7 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   });
   assert.equal(sentVideo.messageId, "outbound-2");
   assert.equal(socket.sentMessages[1].payload.contextInfo.isForwarded, true);
-  assert.equal(supabase.forwardedMarks.length, 3); // 1 envio + 1 garantia em retry + 1 vídeo
+  assert.equal(await waitFor(() => supabase.forwardedMarks.length === 3), true); // 1 envio + 1 garantia em retry + 1 vídeo
   assert.equal(supabase.forwardedMarks[2].externalMessageId, "outbound-2");
 
   await runtime.shutdown();
@@ -2418,4 +2514,76 @@ test("unproven old journal records stay pending rather than inheriting the recon
     assert.equal(runtime.journal.pending, 1);
     assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 0);
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("marca MIME inbound não permitido como skipped sem baixar nem bloquear o journal", async () => {
+  let downloadCalls = 0;
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      downloadCalls += 1;
+      return Readable.from([Buffer.from("<html>not allowed</html>")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HTML-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      documentMessage: {
+        mimetype: "text/html",
+        fileName: "pagina.html",
+        fileLength: 24,
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(downloadCalls, 0, "MIME não permitido deve ser filtrado antes do download");
+    assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
+    assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+    assert.equal(runtime.journal.pending, 0, "registro de formato não suportado não deve virar retry infinito");
+    assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("marca rejeição permanente do Storage como skipped e mantém o journal saudável", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => Readable.from([Buffer.from("image-bytes")]),
+  });
+  const session = runtime.getSession(SECOND_ID);
+  supabase.uploadMedia = async () => {
+    throw Object.assign(new Error("media_upload_failed"), {
+      code: "media_upload_failed",
+      status: 413,
+    });
+  };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-413-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 12,
+        fileName: "foto.jpg",
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+    assert.equal(runtime.journal.pending, 0);
+    assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+    assert.equal(runtime.journal.healthy, true);
+  } finally {
+    await runtime.shutdown();
+  }
+
 });

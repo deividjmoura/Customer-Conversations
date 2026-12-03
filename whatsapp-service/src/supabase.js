@@ -297,7 +297,10 @@ export function createSupabaseRpc(config) {
         signal: AbortSignal.timeout(30_000),
       });
       if (!upload.ok) {
-        throw new Error(`media_upload_failed_${upload.status}`);
+        throw Object.assign(new Error("media_upload_failed"), {
+          code: "media_upload_failed",
+          status: upload.status,
+        });
       }
       try {
         await rpc("attach_baileys_message_media_v2", {
