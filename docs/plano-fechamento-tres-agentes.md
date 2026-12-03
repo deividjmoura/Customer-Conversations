@@ -85,9 +85,14 @@ Não excluir sem confirmação do usuário após revisão de conteúdo.
 ## Plano de integração das PRs abertas
 
 - **#87** integrada (8153ac4). Não recriar a correção de domínio duplicado.
-- **#89** `chore/composer-placeholder-and-shortcuts`: UI pequena, CI 3/3 verde (47032469859). Agente B deve revisar preservação e, se ok, integrar após review.
-- **#88** `arena/da5e2f76`: **CONFLICTING** com main, 14 patches únicos (grupos/broadcast, outbox/fila/identidade, migrations 0035–0037). Não mesclar em bloco: reconciliar WAL/recibos da #87 (A lidera runtime/API) e SQL (C lidera migrations), preservando requisitos de #69. Sem checks reportados ainda.
+- **#89** `chore/composer-placeholder-and-shortcuts`: UI pequena, CI 3/3 verde (47032469859). **Já MERGED** → main 6394bbf.
+- **#88** `arena/da5e2f76`: **CONFLICTING / sem ancestral comum** com main atual (o merge de main antigo foi rebaseado). Carrega arquitetura concorrente (outbox + ingestion-queue + migrations 0035–0037) que sobrepõe WAL/recibos da #87, **além de trabalho único: envio tipado para grupos/listas de transmissão**. Não é mergeável por `git merge` e não deve ser integrado em bloco (duas autoridades incompatíveis de outbox/WAL). Estratégia segura: **portar o envio tipado grupo/broadcast sobre a arquitetura WAL/recibos da #87** (A lidera runtime/API/rota; C lidera a RPC/migration de destino) e **não trazer outbox/ingestion-queue**. Preservar a branch até o porto concluído e verde.
 - **#69** draft: preservar; comparar requisitos/SQL com main/#86/#87 antes de qualquer fechamento.
+
+## Conclusão Front A (esta sessão)
+
+- **Correção de disco**: `outboundReceipts` (recibos duráveis locais de envio) não eram podados após persistência → cada envio deixava um `.wal` em `.outbound` para sempre (vazamento de disco ilimitado). Corrigido: `ingestion-journal.js` `read(id,{silent})` + `prune(predicate)`; `multi-session-runtime.js` `gcOutboundReceipts({graceMs})` com timer de 15 min em `init()` e limpeza em `shutdown()`. Somente receipts `state=persisted` e mais velhos que `graceMs` são removidos (o row do DB é autoritário); sending/ambíguos nunca podados. Regressões: journal 7/7, runtime 66/66, serviço 199/199, lint/typecheck/build verdes. **Commit e6d8d44 enviado** em `arena/c247ac84-customer-conversations`.
+- **#88**: decisão registrada acima; não forçar merge. O porto de envio grupo/broadcast é a entrega única a preservar.
 
 ## Baseline executada nesta rodada (antes das correções novas)
 
