@@ -1609,7 +1609,7 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
     supabase.mediaUploads.map((upload) => upload.metadata.chatJid).sort(),
     ["120363012345678901@g.us", "1234567890@broadcast"],
   );
-  assert.equal(await waitFor(() => supabase.mediaStatuses.length === 2), true);
+  assert.equal(await waitFor(() => runtime.metrics.mediaDownloaded === 2), true);
   assert.equal(
     ingested.some((event) => event.external_message_id === "status-message-1"),
     false,
