@@ -77,6 +77,7 @@ export interface Message {
   media_is_gif?: boolean;
   status: MessageStatus | null;
   sender_name: string | null;
+  sender_jid?: string | null;
   source?: MessageSource | null;
   sent_at: string;
   created_at: string;
@@ -97,6 +98,9 @@ export interface ConversationSummary {
   customer_name: string;
   customer_phone: string;
   customer_avatar: string | null;
+  chat_type?: "direct" | "group" | "broadcast";
+  chat_jid?: string;
+  chat_name?: string | null;
   seller_id: string;
   seller_name: string;
   seller_avatar: string | null;

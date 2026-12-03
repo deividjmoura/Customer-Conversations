@@ -36,6 +36,7 @@ export function ConversationCard({
 }: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
   const preview = previewTextOf(conversation);
+  const chatType = conversation.chat_type ?? "direct";
   const fullDestination =
     ACCOUNT_TYPE_LABELS[conversation.connection_type] + " · " +
     prettyPhone(conversation.connection_phone);
@@ -60,7 +61,6 @@ export function ConversationCard({
           name={conversation.customer_name}
           src={conversation.customer_avatar}
           size="lg"
-          statusDot={conversation.connection_status === "connected" ? "online" : null}
         />
       </button>
 
@@ -74,6 +74,11 @@ export function ConversationCard({
           <span className="flex min-w-0 flex-col gap-0">
             <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
               {conversation.customer_name}
+              {chatType !== "direct" && (
+                <span className="ml-1.5 text-[10px] font-medium text-ink-3">
+                  {chatType === "group" ? "Grupo" : "Transmissão"}
+                </span>
+              )}
             </span>
             <time
               dateTime={conversation.last_message_at ?? undefined}
@@ -108,17 +113,6 @@ export function ConversationCard({
               className="inline-flex shrink-0 items-center gap-1 text-[10px] leading-4 font-medium tabular-nums text-ink-3"
               title={fullDestination}
             >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  conversation.connection_status === "connected"
-                    ? "bg-ok"
-                    : conversation.connection_status === "error"
-                      ? "bg-danger"
-                      : "bg-neutral",
-                )}
-                aria-hidden="true"
-              />
               {"···" + tail}
             </span>
           </span>

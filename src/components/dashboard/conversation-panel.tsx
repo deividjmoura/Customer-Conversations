@@ -535,9 +535,11 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
 function MessageBubble({
   message,
   isFirstInGroup,
+  showSender,
 }: {
   message: Message;
   isFirstInGroup: boolean;
+  showSender: boolean;
 }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
@@ -581,6 +583,11 @@ function MessageBubble({
           isFirstInGroup && (outbound ? "rounded-tr-tail" : "rounded-tl-tail"),
         )}
       >
+        {showSender && !outbound && (
+          <p className="mb-1 text-[11px] font-semibold text-primary">
+            {message.sender_name ?? "Participante"}
+          </p>
+        )}
         {message.message_type === "text" ? (
           <MessageText content={message.content ?? ""} meta={meta} />
         ) : (
@@ -602,9 +609,11 @@ function MessageBubble({
 function MessageList({
   messages,
   centered,
+  chatType,
 }: {
   messages: Message[];
   centered: boolean;
+  chatType: "direct" | "group" | "broadcast";
 }) {
   return (
     <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
@@ -638,7 +647,7 @@ function MessageList({
                 </span>
               </div>
             )}
-            <MessageBubble message={message} isFirstInGroup={isFirstInGroup} />
+            <MessageBubble message={message} isFirstInGroup={isFirstInGroup} showSender={chatType !== "direct"} />
           </div>
         );
       })}
@@ -817,6 +826,7 @@ export function ConversationPanel({
   };
 
   const hasTags = (conversation.tag_ids?.length ?? 0) > 0;
+  const chatType = conversation.chat_type ?? "direct";
 
   return (
     <section
@@ -851,7 +861,6 @@ export function ConversationPanel({
               name={conversation.customer_name}
               src={conversation.customer_avatar}
               size="md"
-              statusDot={conversation.connection_status === "connected" ? "online" : null}
             />
 
             <div className="min-w-0 flex-1">
@@ -878,30 +887,22 @@ export function ConversationPanel({
                 )}
               </div>
 
-              {/* Linha 2: telefone nunca truncado; quebra em segunda linha se faltar espaço */}
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-aux">
-                <span className="whitespace-nowrap font-medium tabular-nums text-ink-2">
-                  {prettyPhone(conversation.customer_phone)}
-                </span>
+                {chatType === "direct" ? (
+                  <span className="whitespace-nowrap font-medium tabular-nums text-ink-2">
+                    {prettyPhone(conversation.customer_phone)}
+                  </span>
+                ) : (
+                  <span className="whitespace-nowrap font-medium text-ink-2">
+                    {chatType === "group" ? "Grupo do WhatsApp" : "Lista de transmissão"}
+                  </span>
+                )}
                 <span className="text-ink-3" aria-hidden="true">·</span>
                 <span
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums text-ink-3"
+                  className="inline-flex items-center whitespace-nowrap tabular-nums text-ink-3"
                   title={`${prettyPhone(conversation.connection_phone)} · ${CONNECTION_STATUS_LABELS[conversation.connection_status]}`}
                 >
-                  <span
-                    className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      conversation.connection_status === "connected"
-                        ? "bg-ok"
-                        : conversation.connection_status === "error"
-                          ? "bg-danger"
-                          : "bg-neutral",
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {prettyPhone(conversation.connection_phone)}
-                  </span>
+                  {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {prettyPhone(conversation.connection_phone)}
                 </span>
               </div>
 
@@ -1002,7 +1003,7 @@ export function ConversationPanel({
                   </Button>
                 </div>
               )}
-              <MessageList messages={messages} centered={centered} />
+              <MessageList messages={messages} centered={centered} chatType={chatType} />
             </div>
           )}
         </div>
@@ -1022,9 +1023,11 @@ export function ConversationPanel({
 
       <MessageComposer
         quickReplies={quickReplies}
-        onSendMessage={onSendMessage}
+        onSendMessage={chatType === "direct" ? onSendMessage : undefined}
         centered={centered}
-        disabledReason="O envio fica disponível quando uma conta WhatsApp estiver conectada"
+        disabledReason={chatType === "direct"
+          ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
+          : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
       />
     </section>
   );

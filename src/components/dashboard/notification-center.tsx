@@ -148,15 +148,6 @@ export function NotificationCenter({
           <BellOffIcon className="h-5 w-5" />
         )}
 
-        {preferences.enabled && (needsBrowserGrant || desktopReady) && (
-          <span
-            aria-hidden="true"
-            className={cn(
-              "absolute right-2 top-2 h-2 w-2 rounded-full ring-2 ring-surface",
-              needsBrowserGrant ? "bg-warn" : "bg-ok",
-            )}
-          />
-        )}
       </button>
 
       <Popover

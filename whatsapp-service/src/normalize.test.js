@@ -60,17 +60,38 @@ test("usa remoteJidAlt para resolver histórico endereçado por LID", () => {
   assert.equal(event.customer_phone, "+5511888888888");
 });
 
-test("ignora grupos, status, broadcast e identificadores LID", () => {
-  for (const remoteJid of [
-    "123@g.us",
-    "status@broadcast",
-    "123@broadcast",
-    "abc@lid",
-  ]) {
-    assert.equal(normalizeBaileysMessage({
-      ...base, key: { ...base.key, remoteJid },
-    }), null);
-  }
+test("classifica grupos e preserva remetente sem exigir telefone para o chat", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJid: "120363012345678901@g.us", participant: "5511888888888@s.whatsapp.net" },
+    chatName: "Equipe Comercial",
+  });
+  assert.equal(event.chat_type, "group");
+  assert.equal(event.chat_jid, "120363012345678901@g.us");
+  assert.equal(event.chat_name, "Equipe Comercial");
+  assert.equal(event.customer_phone, null);
+  assert.equal(event.sender_jid, "5511888888888@s.whatsapp.net");
+  assert.equal(event.sender_name, "Cliente");
+});
+
+test("classifica lista de transmissão e ignora status", () => {
+  const event = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, remoteJid: "5511999999999@broadcast" },
+  });
+  assert.equal(event.chat_type, "broadcast");
+  assert.equal(event.chat_name, "Lista de transmissão");
+  assert.equal(event.customer_phone, null);
+  assert.equal(normalizeBaileysMessage({
+    ...base, key: { ...base.key, remoteJid: "status@broadcast" },
+  }), null);
+});
+
+test("mantém conversa individual compatível e ignora LID não resolvido", () => {
+  assert.equal(normalizeBaileysMessage(base).chat_type, "direct");
+  assert.equal(normalizeBaileysMessage({
+    ...base, key: { ...base.key, remoteJid: "abc@lid", remoteJidAlt: "" },
+  }), null);
 });
 
 test("ignora mensagens sem ID, timestamp ou conteúdo suportado", () => {

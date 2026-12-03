@@ -15,13 +15,6 @@ interface ConversationBoardProps {
   onMobileLaneChange: (lane: LaneId) => void;
 }
 
-const LANE_DOT: Record<LaneId, string> = {
-  unread: "bg-primary",
-  open: "bg-info",
-  pending: "bg-warn",
-  resolved: "bg-ok",
-};
-
 const LANE_EMPTY: Record<LaneId, string> = {
   unread: "Nenhuma conversa não lida",
   open: "Nenhuma conversa em aberto",
@@ -54,10 +47,6 @@ function LaneColumn({
         title={lane.hint}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <span
-            className={cn("h-2 w-2 shrink-0 rounded-full", LANE_DOT[lane.id])}
-            aria-hidden="true"
-          />
           <h2 className="truncate text-[13px] font-semibold tracking-tight text-ink">
             {lane.title}
           </h2>
@@ -124,7 +113,6 @@ export function ConversationBoard({
                   : "text-ink-2 hover:bg-surface-2 hover:text-ink",
               )}
             >
-              <span className={cn("h-1.5 w-1.5 rounded-full", LANE_DOT[lane.id])} />
               <span>{lane.title}</span>
               <span className="tabular-nums text-caption opacity-80">{conversations.length}</span>
             </button>

@@ -108,7 +108,6 @@ export function TopBar({
               </span>
               {summary.unreadMessages > 0 && (
                 <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-primary">
-                  <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
                   {summary.unreadMessages} não lidas
                 </span>
               )}

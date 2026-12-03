@@ -337,6 +337,123 @@ async function main() {
     await ac.end();
   }
 
+  // ===== Ingestão de grupos: tenant, participante, idempotência e status =====
+  c = await serviceClient();
+  {
+    const args = [
+      F.connA,
+      "audit-group-message-1",
+      "inbound",
+      "text",
+      "Mensagem de grupo",
+      null,
+      null,
+      "Ana",
+      new Date().toISOString(),
+      null,
+      null,
+      null,
+      "live",
+      "120363012345678901@g.us",
+      "group",
+      "Grupo A",
+      "554791111111@s.whatsapp.net",
+    ];
+    const inserted = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      args,
+    );
+    const first = inserted.rows[0].result;
+    check("service_role: ingere grupo sem criar customer/telefone", first?.conversation_id && first?.message_id);
+    // O papel service_role tem EXECUTE na RPC, mas o shim de CI não replica
+    // todos os GRANTs implícitos do projeto. Leia o resultado via superuser.
+    const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await su.connect();
+    const directArgs = [
+      F.connA,
+      "audit-direct-message-1",
+      "inbound",
+      "text",
+      "Mensagem direta",
+      "+554791111111",
+      "Cliente A",
+      "Cliente A",
+      new Date().toISOString(),
+      null,
+      null,
+      null,
+      "live",
+      null,
+      "direct",
+      null,
+      "554791111111@s.whatsapp.net",
+    ];
+    const directResult = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      directArgs,
+    );
+    check(
+      "RPC v3 reutiliza conversa direta já existente pelo JID canônico",
+      directResult.rows[0].result?.conversation_id === F.convA,
+    );
+    const directCount = await su.query(
+      "select count(*)::int as n from public.conversations where whatsapp_connection_id = $1 and chat_jid = '554791111111@s.whatsapp.net'",
+      [F.connA],
+    );
+    check("ingestão direta não duplica conversa existente", directCount.rows[0].n === 1);
+    const directRow = await su.query(
+      "select customer_id, chat_name from public.conversations where id = $1",
+      [F.convA],
+    );
+    check("chat direto usa o nome do cadastro, sem congelar chat_name", directRow.rows[0].chat_name === null);
+    await su.query("update public.customers set name = 'Nome atualizado' where id = $1", [directRow.rows[0].customer_id]);
+    const directSummary = await su.query(
+      "select customer_name from public.conversation_summaries where id = $1",
+      [F.convA],
+    );
+    check("nome atualizado do contato continua refletindo no título da conversa", directSummary.rows[0].customer_name === "Nome atualizado");
+
+
+    const conversation = await su.query(
+      "select organization_id, customer_id, chat_type, chat_jid, chat_name from public.conversations where id = $1",
+      [first.conversation_id],
+    );
+    check(
+      "grupo fica associado à organização e JID corretos sem customer_id",
+      conversation.rowCount === 1
+        && conversation.rows[0].organization_id === F.orgA
+        && conversation.rows[0].customer_id === null
+        && conversation.rows[0].chat_type === "group"
+        && conversation.rows[0].chat_jid === "120363012345678901@g.us"
+        && conversation.rows[0].chat_name === "Grupo A",
+    );
+    const message = await su.query(
+      "select sender_jid, sender_name from public.messages where id = $1",
+      [first.message_id],
+    );
+    check(
+      "mensagem de grupo preserva participante remetente",
+      message.rowCount === 1
+        && message.rows[0].sender_jid === "554791111111@s.whatsapp.net"
+        && message.rows[0].sender_name === "Ana",
+    );
+    const duplicate = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      args,
+    );
+    check("ingestão de grupo é idempotente", duplicate.rows[0].result?.deduplicated === true);
+    await expectError(
+      c.query(
+        "select public.ingest_baileys_message_v3($1,'audit-status-1','inbound','text','status',null,null,null,now(),null,null,null,'live','status@broadcast','broadcast','Status',null)",
+        [F.connA],
+      ),
+      "status@broadcast é rejeitado como conversa",
+      "22023",
+    );
+    await su.end();
+  }
+  await c.end();
+
   // ===== A2: RPC de envio com escopo (send_outbound_message) =====
   c = await authedClient(F.uidA);
   {

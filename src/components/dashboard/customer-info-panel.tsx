@@ -118,6 +118,8 @@ export function CustomerInfoPanel({
     }
   };
 
+  const chatType = conversation.chat_type ?? "direct";
+
   const copyPhone = async () => {
     try {
       await navigator.clipboard.writeText(conversation.customer_phone);
@@ -251,17 +253,18 @@ export function CustomerInfoPanel({
             name={conversation.customer_name}
             src={conversation.customer_avatar}
             size="2xl"
-            statusDot={conversation.connection_status === "connected" ? "online" : null}
           />
           <p className="mt-3 max-w-full truncate font-display text-lg font-semibold tracking-tight text-ink">
             {conversation.customer_name}
           </p>
 
           <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-2">
-            <span className="whitespace-nowrap text-body tabular-nums text-ink-2">
-              {prettyPhone(conversation.customer_phone)}
-            </span>
-            <button
+            {chatType === "direct" ? (
+              <>
+                <span className="whitespace-nowrap text-body tabular-nums text-ink-2">
+                  {prettyPhone(conversation.customer_phone)}
+                </span>
+                <button
               type="button"
               onClick={() => void copyPhone()}
               className={cn(
@@ -282,7 +285,13 @@ export function CustomerInfoPanel({
                   Copiar
                 </>
               )}
-            </button>
+                </button>
+              </>
+            ) : (
+              <span className="text-body text-ink-2">
+                {chatType === "group" ? "Grupo do WhatsApp" : "Lista de transmissão"}
+              </span>
+            )}
           </div>
         </div>
 

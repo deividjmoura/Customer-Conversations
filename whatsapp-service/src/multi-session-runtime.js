@@ -253,6 +253,7 @@ export class WhatsAppSession {
     this.lastConnectedAt = null;
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
+    this.groupMetadataCache = new Map();
     this.historyMessages = 0;
     this.liveMessages = 0;
     this.ignoredHistoryEvents = 0;
@@ -1581,17 +1582,32 @@ export class MultiSessionRuntime {
           }
         }
 
+        if (remoteJid.endsWith("@g.us") && !candidate.chatName) {
+          let groupName = session.groupMetadataCache.get(remoteJid);
+          if (!groupName && typeof session.socket?.groupMetadata === "function") {
+            try {
+              const metadata = await promiseWithTimeout(session.socket.groupMetadata(remoteJid), 5_000);
+              groupName = normalizeBaileysContactName({ name: metadata?.subject });
+              if (groupName) session.groupMetadataCache.set(remoteJid, groupName);
+            } catch {
+              // O nome do grupo é enriquecimento opcional; a mensagem continua válida.
+            }
+          }
+          if (groupName) candidate = { ...candidate, chatName: groupName };
+        }
+
         const event = normalizeBaileysMessage(candidate);
         if (event) {
           events.push(event);
           if (["image", "audio", "video"].includes(event.message_type)) {
-            mediaCandidates.set(event.external_message_id, {
+            mediaCandidates.set(`${event.chat_jid}:${event.external_message_id}`, {
               message,
               metadata: {
                 mimeType: event.media_mime_type,
                 filename: event.media_filename,
                 sizeBytes: event.media_size_bytes,
                 isGif: event.media_is_gif === true,
+                chatJid: event.chat_jid,
               },
             });
           }
@@ -1612,7 +1628,7 @@ export class MultiSessionRuntime {
       if (outcome.status === "fulfilled") {
         this.metrics.ingestionSucceeded += 1;
         const event = events[index];
-        const media = mediaCandidates.get(event.external_message_id);
+        const media = mediaCandidates.get(`${event.chat_jid}:${event.external_message_id}`);
         if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
         if (event.direction === "inbound") {
           // Foto/nome nunca podem bloquear a persistência da mensagem.
