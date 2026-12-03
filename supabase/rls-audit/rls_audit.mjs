@@ -365,6 +365,39 @@ async function main() {
     );
     const first = inserted.rows[0].result;
     check("service_role: ingere grupo sem criar customer/telefone", first?.conversation_id && first?.message_id);
+    const directArgs = [
+      F.connA,
+      "audit-direct-message-1",
+      "inbound",
+      "text",
+      "Mensagem direta",
+      "+554791111111",
+      "Cliente A",
+      "Cliente A",
+      new Date().toISOString(),
+      null,
+      null,
+      null,
+      "live",
+      null,
+      "direct",
+      null,
+      "554791111111@s.whatsapp.net",
+    ];
+    const directResult = await c.query(
+      "select public.ingest_baileys_message_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) as result",
+      directArgs,
+    );
+    check(
+      "RPC v3 reutiliza conversa direta já existente pelo JID canônico",
+      directResult.rows[0].result?.conversation_id === F.convA,
+    );
+    const directCount = await su.query(
+      "select count(*)::int as n from public.conversations where whatsapp_connection_id = $1 and chat_jid = '554791111111@s.whatsapp.net'",
+      [F.connA],
+    );
+    check("ingestão direta não duplica conversa existente", directCount.rows[0].n === 1);
+
     // O papel service_role tem EXECUTE na RPC, mas o shim de CI não replica
     // todos os GRANTs implícitos do projeto. Leia o resultado via superuser.
     const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
