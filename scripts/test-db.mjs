@@ -19,7 +19,7 @@ try {
   }
   const env = { ...process.env, CC_AUDIT_DB: db, PGPASSWORD: options.password };
   env.FIXTURE = execFileSync(process.execPath, ["supabase/rls-audit/fixture.mjs"], { env, encoding: "utf8" });
-  for (const script of ["rls_audit", "group-broadcast-audit", "ingestion-contract-audit", "connection-inbox-audit"]) {
+  for (const script of ["rls_audit", "group-broadcast-audit", "ingestion-contract-audit", "connection-inbox-audit", "connection-purge-audit"]) {
     execFileSync(process.execPath, [`supabase/rls-audit/${script}.mjs`], { env, stdio: "inherit" });
   }
 } finally {
