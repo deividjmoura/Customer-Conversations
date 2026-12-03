@@ -73,6 +73,11 @@ export function ConversationCard({
           <span className="flex min-w-0 flex-col gap-0">
             <span className={cn("min-w-0 truncate text-[13px] leading-[18px] tracking-tight", unread ? "font-semibold text-ink" : "font-medium text-ink")}>
               {conversation.customer_name}
+              {conversation.chat_type !== "direct" && (
+                <span className="ml-1.5 text-[10px] font-medium text-ink-3">
+                  {conversation.chat_type === "group" ? "Grupo" : "Transmissão"}
+                </span>
+              )}
             </span>
             <time
               dateTime={conversation.last_message_at ?? undefined}

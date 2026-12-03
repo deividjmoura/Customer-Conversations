@@ -252,6 +252,7 @@ export class WhatsAppSession {
     this.lastConnectedAt = null;
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
+    this.groupMetadataCache = new Map();
     this.historyMessages = 0;
     this.liveMessages = 0;
     this.ignoredHistoryEvents = 0;
@@ -1552,6 +1553,20 @@ export class MultiSessionRuntime {
           } catch {
             this.logger.warn("Inbound LID-to-phone lookup failed.");
           }
+        }
+
+        if (remoteJid.endsWith("@g.us") && !candidate.chatName) {
+          let groupName = session.groupMetadataCache.get(remoteJid);
+          if (!groupName && typeof session.socket?.groupMetadata === "function") {
+            try {
+              const metadata = await promiseWithTimeout(session.socket.groupMetadata(remoteJid), 5_000);
+              groupName = normalizeBaileysContactName({ name: metadata?.subject });
+              if (groupName) session.groupMetadataCache.set(remoteJid, groupName);
+            } catch {
+              // O nome do grupo é enriquecimento opcional; a mensagem continua válida.
+            }
+          }
+          if (groupName) candidate = { ...candidate, chatName: groupName };
         }
 
         const event = normalizeBaileysMessage(candidate);
