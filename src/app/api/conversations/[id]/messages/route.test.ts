@@ -141,6 +141,18 @@ describe("POST /api/conversations/[id]/messages", () => {
       throw new Error(`Unexpected table: ${table}`);
     });
     supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          error: null,
+          data: {
+            connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "direct",
+            target_jid: "5547996162733@s.whatsapp.net",
+            phone: "+5547996162733",
+            chat_name: "Cliente Teste",
+          },
+        });
+      }
       if (fn === "send_outbound_message") {
         return Promise.resolve({
           error: null,
@@ -199,6 +211,7 @@ describe("POST /api/conversations/[id]/messages", () => {
         body: JSON.stringify({
           connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
           phone: "+5547996162733",
+          target: { jid: "5547996162733@s.whatsapp.net" },
           text: "Olá, tudo bem?",
           requestId: JSON.parse(fetchMock.mock.calls[0][1]!.body as string).requestId,
         }),
@@ -253,12 +266,15 @@ describe("POST /api/conversations/[id]/messages", () => {
       if (fn === "record_admin_access") {
         return new Promise(() => {});
       }
-      if (fn === "send_outbound_message") {
+      if (fn === "send_outbound_target") {
         return Promise.resolve({
           error: null,
           data: {
             connection_id: "afa33516-72ea-46d9-8850-37eb3d1fa157",
+            chat_type: "direct",
+            target_jid: "5547996162733@s.whatsapp.net",
             phone: "+5547996162733",
+            chat_name: "Cliente Teste",
           },
         });
       }
@@ -344,9 +360,9 @@ describe("POST /api/conversations/[id]/messages", () => {
 
   it("conversa de outro tenant é recusada pelo RPC de envio com escopo", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    // A2: o RPC send_outbound_message valida a org e recusa conversa alheia.
+    // A2: o RPC send_outbound_target valida a org e recusa conversa alheia.
     supabaseMock.rpc.mockImplementation((fn: string) => {
-      if (fn === "send_outbound_message") {
+      if (fn === "send_outbound_target") {
         const error = new Error("conversation_not_found");
         (error as { code?: string }).code = "22023";
         return Promise.resolve({ error, data: null });
