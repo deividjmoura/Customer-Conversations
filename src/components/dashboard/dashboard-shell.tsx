@@ -720,18 +720,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     handleSelectRef.current = handleSelect;
   }, [handleSelect]);
 
-  const restoreChat = useCallback(
-    (id: string) => {
-      if (!canAct(id)) return;
-      setBoardOpen(false);
-      setSelectedId(id);
-      setMinimizedChatIds((previous) => previous.filter((item) => item !== id));
-      void fetchMessages(id);
-      void markRead(id);
-    },
-    [fetchMessages, markRead, canAct],
-  );
-
   const closeChat = useCallback(
     (id: string) => {
       const remaining = openChatIds.filter((item) => item !== id);
@@ -1082,20 +1070,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const filteredConversations = useMemo(() => filterConversations(conversations, filters), [conversations, filters]);
   const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
   const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
-  const connectionAlerts = useMemo(
-    () => connections.filter((connection) => isConnectionInPhoneScope(phoneScope, connection.id, authorizedIds) && connection.connection_status === "error").length,
-    [connections, phoneScope, authorizedIds],
-  );
-
-  // Todas as conversas abertas vivem no dock (sem cartão flutuante de minimizada).
-  const openConversations = useMemo(
-    () =>
-      openChatIds
-        .map((id) => conversations.find((conv) => conv.id === id))
-        .filter((conv): conv is NonNullable<typeof conv> => Boolean(conv)),
-    [openChatIds, conversations],
-  );
-
   const selectedConversation =
     conversations.find((conversation) => conversation.id === selectedId) ?? null;
 
@@ -1208,7 +1182,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     onOpenTags: () => setTagsOpen(true),
     onOpenQuickReplies: () => setQuickRepliesOpen(true),
     onLogout: () => void handleLogout(),
-    connectionAlerts,
   };
 
   const handleTagsChanged = useCallback(
