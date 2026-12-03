@@ -98,4 +98,6 @@ jobs:
       - name: Run two-tenant RLS and scoped-send audit
         run: |
           set -euo pipefail
-          FIXTURE="$(node supabase/rls-audit/fixture.mjs)" node supabase/rls-audit/rls_audit.mjs
+          export FIXTURE="$(node supabase/rls-audit/fixture.mjs)"
+          node supabase/rls-audit/rls_audit.mjs
+          node supabase/rls-audit/group-broadcast-audit.mjs
