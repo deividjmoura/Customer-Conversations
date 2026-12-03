@@ -26,9 +26,8 @@ alter table public.conversations
 create or replace function private.populate_conversation_chat_identity()
 returns trigger
 language plpgsql
-security definer
 set search_path = ''
-as $
+as $$
 begin
   if new.chat_jid is null and new.customer_id is not null then
     select
@@ -46,7 +45,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists conversations_populate_chat_identity on public.conversations;
 create trigger conversations_populate_chat_identity
