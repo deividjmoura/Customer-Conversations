@@ -194,6 +194,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     const normalized = normalizePhoneScope(nextScope);
     if (normalized.mode !== "all" && normalized.connectionIds.length === 0) return;
     setPhoneScope(normalized);
+    scopeActive.current = false;
     eventGate.update(normalized, authorizedIds);
     eventGate.invalidate();
     setSwitching(true);
