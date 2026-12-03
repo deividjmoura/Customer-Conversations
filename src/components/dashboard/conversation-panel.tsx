@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import type { ConversationSummary, ConversationTag, Message, QuickReply } from "@/lib/types";
 import {
@@ -125,18 +125,24 @@ function MessageText({
   );
 }
 
+export function normalizeAudioDuration(raw: number): number {
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
 function AudioBubblePlayer({
   mediaUrl,
   mediaState,
   sizeLabel,
   filename,
   outbound,
+  onMediaError,
 }: {
   mediaUrl: string | null;
   mediaState: "loading" | "pending" | "ready" | "failed" | "unavailable";
   sizeLabel: string;
   filename: string | null;
   outbound: boolean;
+  onMediaError?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -155,14 +161,19 @@ function AudioBubblePlayer({
 
   const handleSeek = (event: React.MouseEvent<HTMLDivElement>) => {
     const audio = audioRef.current;
-    if (!audio || !duration) return;
+    if (!audio || !Number.isFinite(duration) || duration <= 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    audio.currentTime = ratio * duration;
+    const nextTime = ratio * duration;
+    if (!Number.isFinite(nextTime)) return;
+    audio.currentTime = nextTime;
     setCurrentTime(audio.currentTime);
   };
 
-  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const safeDuration = normalizeAudioDuration(duration);
+  const progress =
+    safeDuration > 0 ? Math.min(100, (currentTime / safeDuration) * 100) : 0;
   const unavailable = mediaState === "failed" || mediaState === "unavailable";
   const pending = mediaState === "loading" || mediaState === "pending";
 
@@ -173,10 +184,20 @@ function AudioBubblePlayer({
           ref={audioRef}
           preload="metadata"
           src={mediaUrl}
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+          onLoadedMetadata={(e) => setDuration(normalizeAudioDuration(e.currentTarget.duration))}
+          onDurationChange={(e) => setDuration(normalizeAudioDuration(e.currentTarget.duration))}
+          onTimeUpdate={(e) => {
+            const nextCurrent = e.currentTarget.currentTime;
+            setCurrentTime(Number.isFinite(nextCurrent) && nextCurrent >= 0 ? nextCurrent : 0);
+            const nextDuration = normalizeAudioDuration(e.currentTarget.duration);
+            if (nextDuration > 0) setDuration(nextDuration);
+          }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
+          onError={() => {
+            setPlaying(false);
+            onMediaError?.();
+          }}
           onEnded={() => {
             setPlaying(false);
             setCurrentTime(0);
@@ -241,7 +262,7 @@ function AudioBubblePlayer({
           <div
             role="progressbar"
             aria-valuemin={0}
-            aria-valuemax={Math.round(duration || 100)}
+            aria-valuemax={Math.round(safeDuration || 100)}
             aria-valuenow={Math.round(currentTime)}
             aria-label="Progresso do áudio"
             onClick={handleSeek}
@@ -265,7 +286,7 @@ function AudioBubblePlayer({
               outbound ? "text-bubble-out-meta" : "text-ink-3",
             )}
           >
-            {playing || currentTime > 0 ? formatDuration(currentTime) : formatDuration(duration)}
+            {playing || currentTime > 0 ? formatDuration(currentTime) : formatDuration(safeDuration)}
           </span>
         </div>
       )}
@@ -308,6 +329,19 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
   const [mediaState, setMediaState] = useState<
     "loading" | "pending" | "ready" | "failed" | "unavailable"
   >("loading");
+  const [refreshAttempt, setRefreshAttempt] = useState(0);
+
+  const handleMediaError = useCallback(() => {
+    setMediaUrl(null);
+    setRefreshAttempt((current) => {
+      if (current >= 1) {
+        setMediaState("failed");
+        return current;
+      }
+      setMediaState("loading");
+      return current + 1;
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -357,7 +391,13 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [message.conversation_id, message.id, message.message_type, message.media_download_status]);
+  }, [
+    message.conversation_id,
+    message.id,
+    message.message_type,
+    message.media_download_status,
+    refreshAttempt,
+  ]);
 
   const sizeLabel = formatPtBytes(message.media_size_bytes);
 
@@ -369,6 +409,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
         sizeLabel={sizeLabel}
         filename={message.media_filename}
         outbound={outbound}
+        onMediaError={handleMediaError}
       />
     );
   }
@@ -384,6 +425,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
               width={640}
               height={480}
               unoptimized
+              onError={handleMediaError}
               className={cn("h-auto max-h-80 w-full object-contain", !outbound && "media-dim")}
             />
           </div>
@@ -423,6 +465,7 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
             playsInline
             preload="metadata"
             src={mediaUrl}
+            onError={handleMediaError}
             className={cn(
               "max-h-80 w-full rounded-md bg-[var(--media-well)]",
               !outbound && "media-dim",

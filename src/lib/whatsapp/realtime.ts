@@ -35,7 +35,9 @@ export function subscribeConversationRealtime(
   supabase: SupabaseClient,
   conversationId: string,
   onMessage: RealtimeMessageHandler,
+  onMessageUpdate?: RealtimeMessageHandler,
 ): () => void {
+  const updateHandler = onMessageUpdate ?? onMessage;
   const channel = supabase
     .channel(`conversation:${conversationId}`)
     .on(
@@ -49,6 +51,19 @@ export function subscribeConversationRealtime(
       (payload) => {
         const message = payload.new as Message;
         onMessage(message);
+      },
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "messages",
+        filter: `conversation_id=eq.${conversationId}`,
+      },
+      (payload) => {
+        const message = payload.new as Message;
+        updateHandler(message);
       },
     )
     .subscribe();

@@ -98,4 +98,33 @@ describe("subscribeConversationRealtime", () => {
 
     expect(onMessage).toHaveBeenCalledWith(message);
   });
+
+  it("reflete eventos UPDATE em messages (ex.: mídia pronta ou status de entrega) sem duplicar INSERT", () => {
+    const { supabase, channels } = makeSupabase();
+    const onInsert = vi.fn();
+    const onUpdate = vi.fn();
+    subscribeConversationRealtime(supabase, "conv-1", onInsert, onUpdate);
+
+    const ch = channels.get("conversation:conv-1")!;
+    expect(ch.on).toHaveBeenCalledWith(
+      "postgres_changes",
+      expect.objectContaining({
+        event: "UPDATE",
+        schema: "public",
+        table: "messages",
+        filter: "conversation_id=eq.conv-1",
+      }),
+      expect.any(Function),
+    );
+
+    const updateCall = ch.on.mock.calls.find(
+      (call) => (call[1] as { event?: string })?.event === "UPDATE",
+    );
+    const updateCallback = updateCall![2] as (payload: unknown) => void;
+    const updatedMessage = baseMessage({ media_download_status: "ready" });
+    updateCallback({ new: updatedMessage });
+
+    expect(onUpdate).toHaveBeenCalledWith(updatedMessage);
+    expect(onInsert).not.toHaveBeenCalled();
+  });
 });

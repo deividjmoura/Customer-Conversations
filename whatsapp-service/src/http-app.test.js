@@ -413,3 +413,20 @@ test("repassa forceReset no pareamento para destravar repareamento direto", asyn
     server.close();
   }
 });
+
+test("aceita envio de mensagens longas até 4096 caracteres com acentos e quebras de linha", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const longMessage = `${"Atenção cliente: linha de orientação.\n".repeat(100)}Fim.`;
+    assert.ok(longMessage.length > 3800 && longMessage.length <= 4096);
+    const { status, payload } = await call(server, "/send", {
+      body: { connectionId: SECOND_ID, phone: "5547991234567", text: longMessage },
+    });
+    assert.equal(status, 200);
+    assert.equal(payload.accepted, true);
+    assert.equal(runtime.calls.send[0]?.text, longMessage);
+  } finally {
+    server.close();
+  }
+});
