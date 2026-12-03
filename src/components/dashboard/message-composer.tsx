@@ -405,7 +405,7 @@ export function MessageComposer({
             ref={textareaRef}
             value={text}
             rows={1}
-            maxLength={4096}
+            maxLength={selectedFile ? 1024 : 4096}
             placeholder={
               canSend
                 ? "Escreva uma mensagem... use / para respostas rápidas"
