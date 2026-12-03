@@ -101,3 +101,4 @@ jobs:
           export FIXTURE="$(node supabase/rls-audit/fixture.mjs)"
           node supabase/rls-audit/rls_audit.mjs
           node supabase/rls-audit/group-broadcast-audit.mjs
+          node supabase/rls-audit/outbox-reliability-audit.mjs

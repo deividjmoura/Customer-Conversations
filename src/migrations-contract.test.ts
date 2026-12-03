@@ -235,3 +235,134 @@ describe("0031 — identidade independente de chats WhatsApp", () => {
     expect(sql0031).toContain("c.chat_type");
   });
 });
+
+// =====================================================================
+// 0032 — Outbox transacional + fila durável de ingestão
+// =====================================================================
+const sql0032 = readMigration("0032_message_outbox_and_ingestion_queue.sql");
+
+describe("0032 — message_outbox (máquina de estados do envio)", () => {
+  it("cria a tabela com idempotência estrita por chave do operador", () => {
+    expect(sql0032).toContain("create table if not exists public.message_outbox");
+    expect(sql0032).toContain("idempotency_key      text not null");
+    expect(sql0032).toContain("unique (idempotency_key)");
+    expect(sql0032).toContain("external_message_id  text");
+    expect(sql0032).toContain("attempts             integer not null default 0");
+    expect(sql0032).toContain("last_error           text");
+    expect(sql0032).toContain("next_attempt_at      timestamptz not null default now()");
+    expect(sql0032).toContain("created_at           timestamptz not null default now()");
+    expect(sql0032).toContain("updated_at           timestamptz not null default now()");
+    expect(sql0032).toContain("jsonb_typeof(payload) = 'object'");
+  });
+
+  it("restringe o status aos seis estados projetados", () => {
+    expect(sql0032).toContain(
+      "status in ('pending', 'sent', 'persist_pending', 'completed', 'failed', 'ambiguous')",
+    );
+  });
+
+  it("a máquina de estados nunca volta de completed/failed e proíbe reenvio automático", () => {
+    expect(sql0032).toContain("private.outbox_transition_allowed");
+    // ambiguous -> sent existe (o reconciliador pode CONFIRMAR reenviando
+    // manualmente), mas completed/failed são terminais para transições
+    // automáticas: o worker jamais recria um disparo a partir deles.
+    expect(sql0032).toContain("when 'pending' then p_to in ('sent', 'failed', 'ambiguous')");
+    expect(sql0032).toContain("when 'sent' then p_to in ('persist_pending', 'completed')");
+    expect(sql0032).toContain("when 'persist_pending' then p_to in ('completed')");
+    expect(sql0032).toContain("else false -- completed/failed are terminal");
+  });
+
+  it("advance_message_outbox aceita o merge de payload e descarta a assinatura antiga", () => {
+    expect(sql0032).toContain("p_payload jsonb default null");
+    expect(sql0032).toContain("jsonb_typeof(p_payload) is distinct from 'object'");
+    expect(sql0032).toContain("drop function if exists public.advance_message_outbox(uuid, text[], text, text, text, integer)");
+    expect(sql0032).toMatch(/message_outbox\.payload\s*\|\|\s*p_payload/);
+  });
+
+  it("claim e echo servem o reconciliador sem reenvio", () => {
+    expect(sql0032).toContain("create or replace function public.claim_message_outbox");
+    expect(sql0032).toContain("create or replace function public.find_outbound_send_echo");
+    // O sweep cobre apenas estados não terminais.
+    expect(sql0032).toContain(
+      "where status in ('pending', 'sent', 'persist_pending', 'ambiguous')",
+    );
+  });
+
+  it("tabelas com RLS ativado e sem grants diretos ao cliente", () => {
+    expect(sql0032).toContain("alter table public.message_outbox enable row level security");
+    expect(sql0032).toContain("alter table public.ingestion_queue enable row level security");
+    expect(sql0032).toContain("revoke all on public.message_outbox from public, anon, authenticated");
+    expect(sql0032).toContain("revoke all on public.ingestion_queue from public, anon, authenticated");
+    // RPCs expostas somente ao service_role (contrato do whatsapp-service).
+    expect(sql0032).toContain("grant execute on function public.register_message_outbox");
+    expect(sql0032).toContain("grant execute on function public.advance_message_outbox");
+    expect(sql0032).toContain("grant execute on function public.claim_message_outbox");
+    expect(sql0032).toContain("grant execute on function public.find_outbound_send_echo");
+  });
+});
+
+describe("0032 — ingestion_queue (durable staging / dead letter)", () => {
+  it("idempotência estrita por (session_id, remote_jid, external_message_id)", () => {
+    expect(sql0032).toContain("create table if not exists public.ingestion_queue");
+    expect(sql0032).toContain("unique (session_id, remote_jid, external_message_id)");
+    expect(sql0032).toContain(
+      "status in ('pending', 'completed', 'discarded')",
+    );
+    expect(sql0032).toContain("source in ('live', 'history')");
+    expect(sql0032).toContain("discard_reason");
+  });
+
+  it("RPCs de stage/finalize/list restritas ao service_role", () => {
+    expect(sql0032).toContain("create or replace function public.stage_baileys_ingestion_retry");
+    expect(sql0032).toContain("create or replace function public.finalize_baileys_ingestion_retry");
+    expect(sql0032).toContain("create or replace function public.list_pending_baileys_ingestion_retries");
+    expect(sql0032).toContain("grant execute on function public.stage_baileys_ingestion_retry");
+    expect(sql0032).toContain("grant execute on function public.finalize_baileys_ingestion_retry");
+    expect(sql0032).toContain("grant execute on function public.list_pending_baileys_ingestion_retries");
+  });
+});
+
+// =====================================================================
+// 0033 — resolução unificada de identidade (nomes, avatars, precedência)
+// =====================================================================
+const sql0033 = readMigration("0033_customer_identity_resolution.sql");
+
+describe("0033 — sync_baileys_customer_profile", () => {
+  it("nunca sobrescreve nome manual do administrador", () => {
+    expect(sql0033).toContain("create or replace function public.sync_baileys_customer_profile");
+    expect(sql0033).toContain("when customer.name_source = 'manual' then customer.name");
+  });
+
+  it("nunca apaga um avatar válido com NULL quando o lookup falha", () => {
+    expect(sql0033).toContain("avatar_url = coalesce(v_avatar, customer.avatar_url)");
+    expect(sql0033).toContain("v_avatar := nullif(p_avatar_url, '')");
+    // Somente URLs oficiais whatsapp.net são aceitas como avatar.
+    expect(sql0033).toContain("whatsapp\\.net");
+  });
+});
+
+describe("0033 — ingest_baileys_message_v3 (identidade JID + @lid + E.164)", () => {
+  it("recria a RPC de ingestão com resolução unificada de identidade", () => {
+    expect(sql0033).toContain("create or replace function public.ingest_baileys_message_v3");
+    expect(sql0033).toContain("@lid");
+    // Nome manual intocável também no caminho de ingestão.
+    expect(sql0033).toContain(
+      "when existing_customer.name_source = 'manual' then existing_customer.name",
+    );
+  });
+});
+
+describe("0033 — conversation_summaries e Realtime de enriquecimento", () => {
+  it("precedência do nome: manual → contato → pushName → telefone formatado", () => {
+    expect(sql0033).toContain("create or replace view public.conversation_summaries");
+    expect(sql0033).toContain("with (security_invoker = true)");
+    expect(sql0033).toContain("coalesce(\n        nullif(btrim(cust.name), ''),");
+    // Fallback final: telefone E.164 formatado, nunca string vazia.
+    expect(sql0033).toContain("'Conversa WhatsApp'");
+    expect(sql0033).toContain("as customer_name_source");
+  });
+
+  it("publica customers no Realtime para o worker assíncrono de avatars", () => {
+    expect(sql0033).toContain("alter publication supabase_realtime add table public.customers");
+  });
+});
