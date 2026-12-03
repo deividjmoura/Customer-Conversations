@@ -272,6 +272,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [pairingAccountAuthorized, setPairingAccountAuthorized] = useState(false);
+  const [pairingBaileysAcknowledged, setPairingBaileysAcknowledged] = useState(false);
 
   // Notificações fora da tela (estilo WhatsApp Web) com persistência em localStorage.
   const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(
@@ -922,8 +924,9 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     activeOsNotificationsRef.current.forEach((item) => item.close());
     activeOsNotificationsRef.current.clear();
     if (isSupabaseConfigured()) {
+      await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
       const supabase = createClient();
-      if (supabase) await supabase.auth.signOut();
+      if (supabase) await supabase.auth.signOut().catch(() => undefined);
     }
     router.push("/login");
     router.refresh();
@@ -1005,10 +1008,18 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     setPairingExpiresAt(null);
     setPairingError(null);
     setCodeCopied(false);
+    setPairingAccountAuthorized(false);
+    setPairingBaileysAcknowledged(false);
     setPairingOpen(true);
   }, []);
 
   const requestPairingCode = async (overrideForceReset?: boolean) => {
+    if (!pairingAccountAuthorized || !pairingBaileysAcknowledged) {
+      setPairingError(
+        "Confirme as duas declarações obrigatórias abaixo antes de gerar o código de pareamento.",
+      );
+      return;
+    }
     setPairingLoading(true);
     setPairingError(null);
     setPairingConnected(false);
@@ -1024,6 +1035,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         body: JSON.stringify({
           phone,
           accountType,
+          consent: {
+            accountAuthorized: pairingAccountAuthorized,
+            baileysAcknowledged: pairingBaileysAcknowledged,
+          },
           ...(forceReset ? { forceReset: true } : {}),
         }),
       });
@@ -1664,6 +1679,61 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                 </div>
               </div>
 
+              <div className="space-y-2.5 rounded-lg border border-line bg-surface-2/70 p-3 text-caption leading-5 text-ink-2">
+                <p className="font-medium text-ink">
+                  Declarações obrigatórias para conexão (integração não oficial via Baileys)
+                </p>
+
+                <label
+                  htmlFor="wa-consent-authorized"
+                  className="flex cursor-pointer items-start gap-2.5"
+                >
+                  <input
+                    id="wa-consent-authorized"
+                    type="checkbox"
+                    checked={pairingAccountAuthorized}
+                    onChange={(event) => {
+                      setPairingAccountAuthorized(event.target.checked);
+                      if (pairingError) setPairingError(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-line-strong accent-[var(--primary)]"
+                  />
+                  <span>
+                    Declaro possuir autorização legítima para vincular este número em nome da
+                    organização e dar ciência à equipe envolvida.
+                  </span>
+                </label>
+
+                <label
+                  htmlFor="wa-consent-baileys"
+                  className="flex cursor-pointer items-start gap-2.5"
+                >
+                  <input
+                    id="wa-consent-baileys"
+                    type="checkbox"
+                    checked={pairingBaileysAcknowledged}
+                    onChange={(event) => {
+                      setPairingBaileysAcknowledged(event.target.checked);
+                      if (pairingError) setPairingError(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-line-strong accent-[var(--primary)]"
+                  />
+                  <span>
+                    Estou ciente de que a conexão usa integração não oficial (Baileys), sem garantia
+                    contra bloqueios pelo WhatsApp, e aceito o{" "}
+                    <a
+                      href="/consentimento-whatsapp"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline underline-offset-4 hover:text-primary-hover"
+                    >
+                      Termo de Conexão WhatsApp
+                    </a>
+                    .
+                  </span>
+                </label>
+              </div>
+
               <Button
                 type="submit"
                 variant="primary"
@@ -1671,6 +1741,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                 loading={pairingLoading}
                 disabled={
                   pairingLoading ||
+                  !pairingAccountAuthorized ||
+                  !pairingBaileysAcknowledged ||
                   phone.replace(/\D/g, "").length < 10 ||
                   phone.replace(/\D/g, "").length > 15
                 }

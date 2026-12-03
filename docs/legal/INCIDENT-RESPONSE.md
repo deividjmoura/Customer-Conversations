@@ -1,85 +1,58 @@
-# Plano de Resposta a Incidentes de Segurança
+# Plano de Resposta a Incidentes de Segurança — Customer Conversations
 
-> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
->
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
->
-> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
->
-> **Neste documento, em especial:** responsável e canais seguem `[PREENCHER]`; o escopo do código já inclui sessões WhatsApp conectadas e credenciais de serviço.
+> **Nota de transparência (minuta operacional):** procedimento estruturado para detecção, contenção, erradicação e comunicação de incidentes de segurança envolvendo o **Customer Conversations**, sujeito a revisão jurídica antes de operação comercial em escala.
 
-**Responsável primário:** [NOME/FUNÇÃO/CONTATO]  
-**Canal interno de emergência:** [PREENCHER]  
-**Canal para clientes:** [PREENCHER]  
-**Versão:** 0.1-draft
+**Versão:** 0.2-draft  
+**Última atualização:** 2026-12-03  
+**Responsável pela coordenação inicial (Fornecedor):** Deivid de Jesus de Moura — 69.987.201 DEIVID DE JESUS DE MOURA (CNPJ 69.987.201/0001-20)  
+**Canal oficial para reporte de incidentes e comunicação com clientes:** servicosdegestaoqradmin@gmail.com
 
-## 1. Objetivo
+---
 
-Detectar, conter, investigar e tratar incidentes que afetem dados pessoais, contas, conversas, credenciais ou disponibilidade do Customer-Conversations.
+## 1. Objetivo e escopo
 
-## 2. Exemplos
+Estabelecer ações rápidas, rastreáveis e proporcionais para responder a eventos adversos confirmados ou sob suspeita fundamentada que afetem a confidencialidade, integridade, disponibilidade ou isolamento multi-tenant de dados tratados no **Customer Conversations**.
 
-- acesso a conversas por usuário ou organização não autorizada;
-- vazamento de credenciais, tokens, QR Codes ou sessões;
-- exposição pública de bucket, banco, backup ou log;
-- falha de RLS ou autorização que permita acesso cruzado;
-- malware ou comprometimento de infraestrutura;
-- perda, alteração ou exclusão indevida de dados;
-- comprometimento de fornecedor ou suboperador.
+Exemplos de eventos cobertos:
+- falha ou contorno de política RLS/autorização que permita acesso entre organizações distintas;
+- exposição acidental de variáveis secretas (`SUPABASE_SERVICE_ROLE_KEY`, `WHATSAPP_SERVICE_TOKEN` ou credenciais de nuvem);
+- comprometimento de sessão WhatsApp no serviço conector ou acesso indevido ao bucket privado `whatsapp-media`;
+- indisponibilidade prolongada decorrente de ataque ou corrupção de dados;
+- incidente relevante comunicado por suboperador de infraestrutura (Supabase, Railway ou provedor SMTP).
 
-Vulnerabilidade sem exploração não é automaticamente incidente com dados pessoais, mas deve ser triada e corrigida.
+---
 
-## 3. Etapas
+## 2. Fluxo de resposta em seis etapas
 
-### 3.1 Detecção e registro
-Registrar horário, quem reportou, sistemas afetados, evidências iniciais e medidas tomadas. Preservar logs e evidências sem ampliar exposição.
+### 2.1. Recebimento e registro inicial
+- Registrar imediatamente data/hora UTC da detecção, origem do alerta, serviços envolvidos, sintomas observados e primeiras evidências técnicas.
+- Preservar logs relevantes sem gravar novos dados sensíveis desnecessários.
 
-### 3.2 Triagem
-Determinar se houve incidente confirmado, se envolve dados pessoais, categorias e volume aproximado, titulares potencialmente afetados, período, origem, possibilidade de acesso/exfiltração e risco ou dano relevante.
+### 2.2. Triagem e classificação de severidade
+- Distinguir falsos positivos ou vulnerabilidades sem exploração de incidentes reais com impacto sobre dados pessoais.
+- Identificar quais organizações (*tenants*), conexões WhatsApp, categorias de dados e titulares podem ter sido atingidos.
 
-### 3.3 Contenção
-Revogar sessões e tokens comprometidos, bloquear acessos, isolar serviços, corrigir permissões, desabilitar integrações afetadas e preservar evidências. Priorizar evitar novos acessos.
+### 2.3. Contenção imediata
+Conforme a natureza do evento, aplicar imediatamente as medidas cabíveis:
+- rotacionar `WHATSAPP_SERVICE_TOKEN`, chaves de API/serviço no Supabase e credenciais de deploy na Railway;
+- desconectar ou redefinir sessões Baileys afetadas;
+- revogar sessões ativas no Supabase Auth e convites pendentes suspeitos;
+- bloquear rotas ou colocar o serviço em manutenção preventiva caso exista risco de acesso cruzado entre organizações.
 
-### 3.4 Investigação e recuperação
-Identificar causa raiz, escopo, impacto, dados afetados, titulares, persistência e medidas corretivas. Restaurar a operação somente após validação de segurança.
+### 2.4. Investigação de causa raiz e correção
+- Reproduzir o vetor técnico em ambiente isolado (nunca executando testes destrutivos em produção);
+- Desenvolver correção definitiva acompanhada de teste regressivo automatizado (unitário e/ou `supabase/rls-audit/`);
+- Validar o CI completo antes da publicação em produção.
 
-### 3.5 Comunicação
-Se o fornecedor atuar como operador, avisar o controlador sem demora injustificada, conforme DPA, com dados suficientes para avaliação. O controlador deverá avaliar comunicação à ANPD e aos titulares conforme LGPD e regulamentação vigente.
+### 2.5. Notificação às Empresas Clientes, ANPD e titulares
+- **Quando o incidente atingir dados operacionais de Empresas Clientes (Fornecedor como Operador):** notificar os administradores das organizações afetadas **sem demora injustificada** pelo e-mail administrativo cadastrado, informando natureza do evento, dados potencialmente envolvidos, medidas de contenção adotadas e recomendações práticas, para que a Controladora avalie suas obrigações legais.
+- **Quando o incidente atingir dados sob Controladoria independente do Fornecedor e puder acarretar risco ou dano relevante aos titulares:** cumprir a comunicação à Autoridade Nacional de Proteção de Dados (ANPD) e aos titulares afetados nos termos do art. 48 da LGPD e da Resolução CD/ANPD nº 15/2024 (prazo geral de **3 dias úteis** contados do conhecimento de incidente com risco ou dano relevante, observadas as regras específicas aplicáveis a agentes de pequeno porte vigentes na data do evento).
 
-A orientação atual da ANPD prevê comunicação pelo controlador em até **três dias úteis** para incidente confirmado que envolva dados pessoais e possa acarretar risco ou dano relevante, observadas regras e exceções aplicáveis. Confirmar a regulamentação vigente no momento do incidente. Se as informações estiverem incompletas, avaliar comunicação preliminar e complementação nos termos regulamentares.
+### 2.6. Revisão pós-incidente
+- Consolidar linha do tempo, causa raiz, eficácia da contenção e ações preventivas permanentes na documentação técnica do repositório.
 
-### 3.6 Pós-incidente
-Documentar linha do tempo, decisões, causa raiz, impacto, comunicações, medidas e responsáveis. Criar ações corretivas com prazo e acompanhar conclusão.
+---
 
-## 4. Conteúdo mínimo da notificação interna ao controlador
+## 3. Referência regulatória oficial
 
-- data/hora da detecção e período estimado;
-- descrição do incidente e sistemas afetados;
-- categorias e volume estimado de dados;
-- tipos de titulares envolvidos;
-- medidas de segurança existentes;
-- riscos e consequências prováveis;
-- contenção e mitigação já realizadas;
-- informações ainda desconhecidas;
-- ponto de contato e próxima atualização.
-
-## 5. Papéis
-
-| Papel | Responsabilidade |
-|---|---|
-| Líder de incidente | Coordenar resposta e decisões |
-| Engenharia | Contenção, investigação e correção |
-| Segurança/privacidade | Avaliar dados, riscos e obrigações |
-| Jurídico/encarregado | Orientar comunicação e direitos |
-| Atendimento | Comunicar clientes conforme instruções aprovadas |
-| Controlador cliente | Decidir e realizar comunicações legais que lhe competem |
-
-Uma mesma pessoa pode acumular papéis em equipe pequena, mas as responsabilidades precisam estar atribuídas previamente.
-
-## 6. Exercícios
-
-Realizar simulação periódica de vazamento de credencial e falha de isolamento entre organizações. Registrar tempo de detecção, contenção, comunicação e recuperação.
-
-## 7. Referência oficial
-
-ANPD — Comunicação de Incidente de Segurança: https://www.gov.br/anpd/pt-br/canais_atendimento/agente-de-tratamento/comunicado-de-incidente-de-seguranca-cis
+- Autoridade Nacional de Proteção de Dados (ANPD) — Comunicado de Incidente de Segurança (CIS): `https://www.gov.br/anpd/pt-br/canais_atendimento/agente-de-tratamento/comunicado-de-incidente-de-seguranca-cis`

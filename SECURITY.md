@@ -17,9 +17,9 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
 
 ## Fronteiras de segurança
 
-- Supabase Auth identifica o usuário.
-- Cada novo cadastro recebe uma organização própria pela trigger
-  `handle_new_user`.
+- Supabase Auth identifica o usuário exclusivamente por e-mail confirmado via link mágico (PKCE em `/auth/callback`), sem senhas.
+- Nenhum tenant ou perfil é criado antes de `email_confirmed_at`; após a confirmação, cada novo cadastro recebe uma organização própria (`owner_user_id` + papel `admin`) de forma idempotente ou ingressa via convite autenticado (`organization_invitations` com `token_hash` em `SHA-256`, coluna nunca exposta ao cliente).
+- Aceites explícitos de Termos de Uso, Política de Privacidade e Consentimento de Conexão WhatsApp são gravados em `public.legal_acceptances` (sem permissão de escrita direta para o navegador).
 - RLS filtra registros pela organização retornada pelo helper
   `private.current_org_id()`.
 - A view `conversation_summaries` usa `security_invoker = true`.

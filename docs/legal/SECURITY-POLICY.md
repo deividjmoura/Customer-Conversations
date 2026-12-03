@@ -1,114 +1,62 @@
-# Política de Segurança da Informação e Privacidade
+# Política de Segurança da Informação — Customer Conversations
 
-> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
->
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
->
-> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
->
-> **Neste documento, em especial:** a Seção 5 (“Regra de somente leitura”) e o item “Somente leitura garantido por arquitetura e testes” do Checklist de liberação estão desatualizados: o código já implementa escritas controladas (envio de mensagens/mídias pelo serviço, RLS e auditoria de acesso).
+> **Nota de transparência (minuta técnica e institucional):** descreve os controles de segurança efetivamente implementados e auditados no repositório do **Customer Conversations**, sem alegar certificações externas inexistentes.
 
-**Status:** padrão interno mínimo; controles precisam ser implementados e testados antes de serem declarados ativos.  
-**Responsável:** [RESPONSÁVEL TÉCNICO/SEGURANÇA]  
-**Aprovação:** [RESPONSÁVEL DA ORGANIZAÇÃO]  
-**Revisão:** pelo menos anual e após mudanças ou incidentes relevantes.
+**Versão:** 0.2-draft  
+**Última atualização:** 2026-12-03  
+**Fornecedor:** 69.987.201 DEIVID DE JESUS DE MOURA (CNPJ 69.987.201/0001-20)  
+**Contato de segurança:** servicosdegestaoqradmin@gmail.com
 
-## 1. Objetivo
+---
 
-Proteger confidencialidade, integridade e disponibilidade dos dados de conta, vendedores, clientes e conversas tratados pelo Customer-Conversations.
+## 1. Princípios de arquitetura segura
 
-## 2. Princípios obrigatórios
+A arquitetura do Customer Conversations foi construída sob cinco diretrizes verificáveis em código e em suíte automatizada de testes:
 
-- Menor privilégio e necessidade de conhecer.
-- Isolamento de dados entre organizações/tenants.
-- Segurança por padrão e minimização de dados.
-- Segredos somente em ambiente de servidor/gerenciador de segredos.
-- Validação de autorização no servidor, nunca apenas na interface.
-- Auditoria de ações administrativas e de acesso sensível.
-- Separação entre demonstração e produção.
-- Nenhuma funcionalidade de escrita no WhatsApp.
+1. **Isolamento estrito entre organizações (*multi-tenant*):** nenhuma consulta operacional confia apenas em filtros de interface; o PostgreSQL aplica Row-Level Security (`RLS`) com base no `auth.uid()` e no helper privado `private.current_org_id()`.
+2. **Menor privilégio no banco de dados:** o papel público `anon` não possui permissão de leitura nem de escrita nas tabelas e views operacionais; clientes autenticados (`authenticated`) não possuem permissão de escrita direta em `messages`, `conversations` (exceto colunas estritas de workflow/arquivamento do próprio tenant), `customers`, `sellers`, `whatsapp_connections`, `organization_invitations` ou `legal_acceptances`.
+3. **Validação obrigatória no servidor:** operações sensíveis (envio de link mágico, pareamento WhatsApp, envio de texto/mídia, encaminhamento, arquivamento e convites) validam sessão, origem (`Same-Origin`), papel do usuário e escopo do *tenant* no servidor e/ou em RPCs transacionais.
+4. **Segredos restritos ao backend:** chaves privilegiadas (`SUPABASE_SERVICE_ROLE_KEY` e `WHATSAPP_SERVICE_TOKEN`) residem exclusivamente no ambiente privado do servidor/serviço conector, jamais em variáveis `NEXT_PUBLIC_*` ou bundles enviados ao navegador.
+5. **Minimização de logs:** links mágicos de login, tokens de sessão, hashes de convite e códigos de pareamento do WhatsApp não são gravados nos logs da aplicação.
 
-## 3. Identidade e acesso
+---
 
-- Exigir autenticação individual; proibir contas compartilhadas.
-- Aplicar RBAC por organização e função.
-- Verificar autorização em cada operação de leitura, exportação e administração.
-- Aplicar RLS no banco como camada adicional, com políticas testadas contra acesso cruzado.
-- Proteger operações privilegiadas com autenticação reforçada/MFA quando disponível.
-- Revogar sessões e acessos ao desligamento ou mudança de função.
-- Revisar periodicamente administradores e permissões.
-- Não confiar em identificadores de organização enviados pelo cliente sem validação de associação no servidor.
+## 2. Autenticação e controle de acesso
 
-## 4. Dados e criptografia
+- **Autenticação exclusivamente por e-mail (sem senha):** o cadastro (`/cadastro`) e o login (`/login`) utilizam links mágicos de uso único e expiração automática via Supabase Auth com fluxo PKCE (`/auth/callback`). A ausência de senhas elimina riscos de reutilização de credenciais vazadas (*credential stuffing*) no próprio produto.
+- **Provisionamento somente após confirmação do e-mail:** nenhuma organização (`organizations`) ou perfil ativo (`profiles`) é criado enquanto `email_confirmed_at` estiver nulo no Supabase Auth.
+- **Proteção contra enumeração e abuso:** o endpoint de solicitação de acesso retorna respostas uniformes (evitando revelar publicamente se um e-mail já possui cadastro) e aplica limitação de frequência (*rate limit*) por e-mail e por endereço IP, além do intervalo de reenvio.
+- **Prevenção de *open redirect*:** parâmetros de retorno (`next`) são higienizados por `safeRedirectPath`, aceitando somente caminhos internos relativos da mesma origem e bloqueando URLs externas, esquemas perigosos e caminhos `//`.
+- **Convites protegidos:** convites de equipe geram token aleatório cujo valor bruto nunca é persistido no banco (armazena-se apenas o hash `SHA-256` em coluna sem permissão de leitura para clientes) e exigem correspondência exata com o e-mail confirmado no Supabase Auth.
+- **Encerramento seguro de sessão:** o logout revoga a sessão no cliente e no servidor (`/api/auth/logout`), limpando os cookies autenticados.
 
-- Usar TLS em trânsito.
-- Usar criptografia em repouso oferecida pelo provedor e avaliar criptografia adicional para dados especialmente sensíveis.
-- Armazenar chaves e tokens em gerenciador de segredos ou serviço seguro no backend.
-- Nunca colocar service-role, chaves privadas, tokens de WhatsApp ou credenciais em código, logs, frontend, repositório ou variáveis públicas.
-- Rotacionar credenciais após suspeita de exposição e em ciclos definidos.
-- Mascarar números e identificadores em telas e logs quando não forem necessários integralmente.
-- Evitar registrar corpo de mensagens em logs operacionais.
+---
 
-## 5. Regra de somente leitura
+## 3. Segurança da integração WhatsApp e de mídias
 
-A camada de integração, APIs e permissões devem impedir tecnicamente operações de envio, resposta, início, edição, exclusão, reação e encaminhamento de mensagens. Não basta ocultar botões na interface.
+- **Sessões isoladas por conexão:** cada número de WhatsApp cadastrado possui identificador (`UUID`) próprio e diretório isolado de credenciais no volume persistente privado do serviço conector na Railway.
+- **Proteção contra reassociação ou colisão de números:** restrições únicas e RPCs (`ensure_whatsapp_connection`, `register_whatsapp_connection`) impedem que um número já registrado seja sequestrado ou sobrescrito por outra conexão/organização.
+- **Envio e encaminhamento autorizados:** a RPC `send_outbound_message` e a RPC `authorize_message_forward` exigem papel `admin` e verificam no banco que conversa, conexão ativa e destinatário pertencem exatamente ao mesmo *tenant*.
+- **Armazenamento privado de mídia:** arquivos trafegam por bucket privado (`whatsapp-media`, `public = false`), com validação de tamanho e lista estrita de tipos MIME permitidos (`image/*`, `audio/*`, `video/*` e documentos selecionados) antes de anexação.
 
-A integração deve expor somente operações de leitura necessárias. Testes automatizados devem falhar se endpoints ou permissões de escrita forem introduzidos. Credenciais não devem possuir escopos de envio quando o provedor permitir limitar escopos.
+---
 
-## 6. Integrações e sessões
+## 4. Segurança de aplicação, cabeçalhos e dependências
 
-- Não ativar integração WhatsApp real sem análise dos termos do provedor e aprovação documentada.
-- Não coletar QR Code ou credenciais por meio de formulário improvisado.
-- Sessões e tokens, se algum dia necessários, ficam isolados no backend, criptografados e acessíveis apenas ao serviço responsável.
-- Não armazenar sessões em localStorage, cookies acessíveis por JavaScript ou banco consultável pelo navegador.
-- Definir processo de revogação, rotação e desconexão.
-- Avaliar dependências, licenças, manutenção e riscos de bibliotecas de terceiros.
+- **Cabeçalhos HTTP e CSP:** `next.config.mjs` configura Content Security Policy (CSP), `X-Frame-Options: DENY` em produção, `X-Content-Type-Options: nosniff`, `Referrer-Policy` e proteção de cache em rotas sensíveis (`Cache-Control: no-store`).
+- **Verificação contínua em CI:** cada Pull Request executa auditoria de dependências (`npm audit --audit-level=low` na web e no `whatsapp-service`), lint, checagem estática de tipos TypeScript, testes unitários/rotas, build de produção e auditoria multi-tenant real em PostgreSQL 16 (`supabase/rls-audit/`).
 
-## 7. Desenvolvimento seguro
+---
 
-- Revisão de código para autenticação, autorização, RLS, upload, exportação e processamento de conteúdo.
-- Dependências fixadas e verificadas; análise de vulnerabilidades.
-- Validação de entrada e codificação de saída.
-- Proteção contra CSRF, XSS, SSRF, SQL injection, IDOR e abuso de APIs, conforme arquitetura.
-- Rate limiting e limites de tamanho/frequência.
-- Segregar ambientes e dados; proibir cópia de dados reais para desenvolvimento sem autorização e anonimização adequada.
-- Testar backups e restauração.
-- Manter inventário de ativos, fluxos de dados e fornecedores.
+## 5. Controles organizacionais e pendências operacionais
 
-## 8. Monitoramento e auditoria
+Esta Política descreve controles técnicos de software e **não** constitui certificação de conformidade. Antes da operação comercial em escala, permanecem sob verificação administrativa do titular (`[CONFIRMAR COM O TITULAR]`):
+- configuração de SMTP transacional próprio com `SPF`, `DKIM` e `DMARC` em domínio autenticado;
+- ativação de autenticação multifator (MFA) nas contas administrativas do titular nos painéis do GitHub, Supabase e Railway;
+- confirmação da política e testes periódicos de restauração de backups junto aos provedores de infraestrutura.
 
-Registrar eventos mínimos: autenticação, falhas de acesso, alterações de permissões, exportações, conexão/desconexão, ações administrativas e incidentes. Logs devem ter acesso restrito, retenção definida e proteção contra alteração.
+---
 
-Não registrar senhas, tokens, QR Codes, conteúdo integral de mensagens ou dados pessoais desnecessários.
+## 6. Comunicação de vulnerabilidades e incidentes
 
-## 9. Mídias e arquivos
-
-Se upload ou sincronização de mídia for habilitado, implementar limites de tamanho e tipo, validação de conteúdo, armazenamento privado, URLs temporárias, antivírus/varredura quando apropriado e autorização em cada download. Nunca presumir que extensão do arquivo comprova seu tipo.
-
-## 10. Fornecedores e continuidade
-
-Avaliar segurança, contrato, localização, suboperadores, retenção, exclusão, incidentes e transferência internacional de cada fornecedor. Manter plano de backup, restauração, continuidade e encerramento de serviço.
-
-## 11. Pessoas e confidencialidade
-
-Funcionários e prestadores com acesso devem receber orientação, compromisso de confidencialidade e acesso mínimo. Acesso excepcional deve ser justificado, aprovado, registrado e revogado após a necessidade.
-
-## 12. Incidentes
-
-Seguir [Resposta a Incidentes](INCIDENT-RESPONSE.md). Qualquer suspeita de exposição, acesso indevido, perda, alteração não autorizada ou comprometimento de sessão deve ser reportada imediatamente ao responsável.
-
-## 13. Exceções e revisão
-
-Exceções devem ter justificativa, responsável, prazo de validade, avaliação de risco e aprovação formal. Revisar esta política anualmente ou após mudança relevante.
-
-## Checklist de liberação
-
-- [ ] RLS e testes negativos de isolamento entre organizações.
-- [ ] Testes de autorização no servidor.
-- [ ] Segredos fora do frontend e repositório.
-- [ ] MFA para contas privilegiadas, quando disponível.
-- [ ] Logs sem conteúdo excessivo.
-- [ ] Backups e restauração testados.
-- [ ] Exportação e exclusão verificadas.
-- [ ] Integração WhatsApp formalmente avaliada antes de ativação.
-- [ ] Somente leitura garantido por arquitetura e testes.
+Falhas de segurança identificadas de boa-fé ou suspeitas de incidente devem ser reportadas imediatamente para **servicosdegestaoqradmin@gmail.com**, seguindo-se o [Plano de Resposta a Incidentes](INCIDENT-RESPONSE.md).

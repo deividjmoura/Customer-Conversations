@@ -50,7 +50,8 @@ ter **o mesmo valor**.
 - [ ] Deploy do Baileys com `WHATSAPP_CONNECTION_ID` e volume preservados.
 - [ ] `/health` e `/connections` respondendo no Baileys.
 - [ ] Deploy do web com variáveis atualizadas.
-- [ ] Login, lista de conversas e estados de conexão verificados no painel.
+- [ ] Login/cadastro por link mágico, páginas jurídicas públicas (`/privacidade`, `/termos`, `/uso-aceitavel`, `/seguranca`, `/dpa`, `/consentimento-whatsapp`, `/contato`), lista de conversas e estados de conexão verificados no painel.
+- [ ] Templates de `supabase/templates/` e SMTP personalizado verificados conforme [docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md).
 - [ ] `NEXT_PUBLIC_SITE_URL` apontando para o domínio real.
 
 ## Rollback

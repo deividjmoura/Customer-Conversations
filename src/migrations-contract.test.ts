@@ -299,3 +299,30 @@ describe("0033 — encaminhamento de mensagens com escopo de tenant (#61)", () =
   });
 });
 
+describe("0039 — provisionamento pós-confirmação de e-mail, convites e aceites legais", () => {
+  const sql0039 = readMigration("0039_email_auth_provisioning_and_consents.sql");
+  const provisionBody = functionBody(
+    sql0039,
+    "create or replace function private.provision_confirmed_user(",
+  );
+
+  it("bloqueia criação de organização/perfil antes de email_confirmed_at e registra owner_user_id + admin", () => {
+    expect(sql0039).toContain("add column if not exists owner_user_id uuid references auth.users");
+    expect(provisionBody).toContain("email_confirmed_at");
+    expect(provisionBody).toContain("'email_not_confirmed'");
+    expect(provisionBody).toContain("insert into public.organizations (name, slug, owner_user_id)");
+    expect(provisionBody).toContain("'admin'");
+    expect(sql0039).toContain("after insert or update of email_confirmed_at on auth.users");
+  });
+
+  it("oculta token_hash de clientes e isola convites e aceites legais por RLS", () => {
+    expect(sql0039).toContain("alter table public.organization_invitations enable row level security;");
+    expect(sql0039).toContain("revoke all on table public.organization_invitations from public, anon, authenticated;");
+    expect(sql0039).not.toMatch(/grant\s+select\s*\([^)]*token_hash/i);
+    expect(sql0039).toContain("alter table public.legal_acceptances enable row level security;");
+    expect(sql0039).toContain("revoke all on table public.legal_acceptances from public, anon, authenticated;");
+    expect(sql0039).toContain("grant execute on function public.provision_authenticated_account(text, text, text) to authenticated;");
+    expect(sql0039).toContain("grant execute on function public.record_legal_acceptance(text, text, text, uuid, jsonb) to authenticated;");
+  });
+});
+

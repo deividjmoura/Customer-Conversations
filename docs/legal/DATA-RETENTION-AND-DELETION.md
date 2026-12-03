@@ -1,74 +1,62 @@
-# Política de Retenção, Desconexão e Exclusão de Dados
+# Política de Retenção, Desconexão e Exclusão de Dados — Customer Conversations
 
-> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
->
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
->
-> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
->
-> **Neste documento, em especial:** os prazos seguem indefinidos (`[DEFINIR]`) e a matriz da Seção 2 descreve mídias com finalidade “Visualização autorizada” — o código atual já inclui mídia em bucket privado e exclusão de dados via RPC do serviço.
+> **Nota de transparência (minuta operacional e informativa):** descreve os mecanismos reais de desconexão, arquivamento e exclusão implementados no **Customer Conversations** e identifica os prazos de guarda que dependem de aprovação administrativa/jurídica (`[CONFIRMAR COM O TITULAR]`).
 
-**Status:** minuta operacional. Prazos abaixo não estão definidos e devem ser aprovados antes de dados reais entrarem no sistema.
+**Versão:** 0.2-draft  
+**Última atualização:** 2026-12-03  
+**Fornecedor:** 69.987.201 DEIVID DE JESUS DE MOURA (CNPJ 69.987.201/0001-20)  
+**Canal para solicitações:** servicosdegestaoqradmin@gmail.com
 
-## 1. Princípio
+---
 
-Manter dados pessoais apenas pelo tempo necessário para finalidades informadas, obrigações legais e exercício regular de direitos. Não manter histórico indefinidamente por conveniência.
+## 1. Princípio geral
 
-## 2. Matriz de retenção a aprovar
+Os dados pessoais e operacionais são mantidos apenas pelo tempo necessário para cumprir as finalidades legítimas informadas, executar o serviço para a organização cliente, resguardar o exercício regular de direitos e atender obrigações legais ou regulatórias.
 
-| Categoria | Finalidade | Prazo proposto | Evento inicial | Destino |
-|---|---|---|---|---|
-| Conta e perfil | Autenticação e gestão | [DEFINIR] | Encerramento da conta | Exclusão/anonimização, salvo obrigação |
-| Conversas e mensagens | Acompanhamento contratado | [DEFINIR] | Recepção/importação | Exclusão ou exportação ao fim do contrato |
-| Mídias | Visualização autorizada | [DEFINIR] | Importação | Exclusão conforme política específica |
-| Logs de auditoria | Segurança e responsabilização | [DEFINIR] | Geração do evento | Expurgo/anonimização |
-| Registros de consentimento/autorização | Evidenciar manifestação | [DEFINIR] | Registro | Guarda limitada e justificada |
-| Backups | Recuperação de desastre | [DEFINIR] | Backup | Expiração automática |
-| Faturamento/contratos | Obrigações legais | Conforme legislação aplicável | Documento emitido | Guarda legal |
+---
 
-Os prazos devem considerar necessidade, legislação aplicável, contratos, riscos e capacidade real de exclusão. Não preencher com prazo arbitrário.
+## 2. Diferença entre arquivar, desconectar, redefinir sessão e excluir
 
-## 3. Desconexão
+Para evitar perda acidental de histórico comercial ou falsa expectativa de apagamento imediato, a Plataforma separa quatro ações distintas:
 
-Desconectar uma conta deve:
-1. impedir novas coletas e sincronizações;
-2. revogar credenciais/sessões controladas pela aplicação;
-3. registrar data, ator e conta afetada;
-4. manter acesso administrativo apenas quando necessário e autorizado;
-5. iniciar o procedimento de exportação ou exclusão escolhido pelo controlador.
+1. **Arquivar conversa (`archived_at`):**  
+   Apenas retira a conversa da caixa de entrada principal e a move para a visão de Arquivadas da mesma conexão WhatsApp. **Nenhuma mensagem, mídia ou nota é apagada**, e a conversa pode ser restaurada a qualquer momento.
+2. **Desconectar número WhatsApp (`disconnect`):**  
+   Encerra a conexão ativa e desativa a reconexão automática (`auto_connect = false`, status `disconnected`), impedindo novas coletas ou envios. **Preserva integralmente** conversas, mensagens, contatos, mídias e notas já sincronizados na organização.
+3. **Redefinir credenciais de pareamento (`reset`):**  
+   Limpa apenas as chaves criptográficas da sessão Baileys no serviço conector para permitir um novo pareamento do mesmo número, **sem apagar** o histórico de conversas armazenado no banco.
+4. **Excluir conexão WhatsApp (`delete` administrativo confirmado):**  
+   Ação destrutiva protegida para administradores da organização que remove a conexão selecionada e os respectivos dados vinculados conforme a rotina segura de exclusão implementada no backend e no banco, além de acionar a limpeza da sessão correspondente no serviço conector.
 
-Desconexão não significa, por si só, exclusão imediata de dados já armazenados. A interface deve explicar isso claramente.
+---
 
-## 4. Solicitação de exclusão
+## 3. Matriz de retenção e prazos pendentes de confirmação
 
-O pedido deverá ser autenticado e registrado. O responsável deve:
-- identificar a organização e os dados envolvidos;
-- determinar se o solicitante é titular, representante ou controlador autorizado;
-- avaliar obrigações de retenção e exercício regular de direitos;
-- excluir ou anonimizar o que não precisar ser mantido;
-- documentar exceções, fundamento e prazo;
-- confirmar o resultado ao solicitante, sem revelar dados de terceiros.
+Os prazos numéricos definitivos abaixo não foram arbitrados por suposição e devem ser definidos pelo titular em conjunto com a revisão jurídica/comercial antes de operação comercial ampla:
 
-Quando o fornecedor for operador, a decisão e instrução serão do controlador, salvo obrigações próprias do fornecedor.
+| Categoria de registro | Finalidade | Regra técnica atual | Prazo máximo de retenção / expurgo |
+| --- | --- | --- | --- |
+| **Conta de usuário e perfil (`auth.users`, `profiles`)** | Autenticação por e-mail e controle de acesso ao tenant | Mantido enquanto a conta/organização estiver ativa | `[CONFIRMAR COM O TITULAR]` após pedido de encerramento |
+| **Convites de organização (`organization_invitations`)** | Ingresso seguro de membros por token `SHA-256` | Convite expira automaticamente em **7 dias** para uso; registro histórico permanece para auditoria do tenant | `[CONFIRMAR COM O TITULAR]` |
+| **Conversas, mensagens, contatos e notas (`conversations`, `messages`, `customers`, `customer_notes`)** | Operação de atendimento controlada pela Empresa Cliente | Mantidos sob controle da organização até exclusão da conexão/conta | `[CONFIRMAR COM O TITULAR]` (definir janela pós-encerramento contratual) |
+| **Mídias privadas (`whatsapp-media` no Supabase Storage)** | Exibição e envio de imagens, áudios, vídeos e documentos no atendimento | Armazenadas em bucket privado (`public = false`); rotina `list_orphaned_whatsapp_media` apoia higienização de órfãos | `[CONFIRMAR COM O TITULAR]` |
+| **Logs de acesso administrativo (`admin_conversation_access`)** | Segurança, rastreabilidade interna e prevenção a abuso | Vinculados à organização com `on delete cascade` ao remover organização | `[CONFIRMAR COM O TITULAR]` |
+| **Registros de aceite jurídico (`legal_acceptances`)** | Comprovação de aceite de Termos, Privacidade e Consentimento WhatsApp | Registro imutável com versão e carimbo UTC | Guarda pelo prazo prescricional legal aplicável (`[CONFIRMAR COM O TITULAR]`) |
+| **Cópias de segurança (backups de infraestrutura)** | Recuperação de desastres no provedor de banco/volume | Gerenciados conforme plano ativo no Supabase e na Railway | `[CONFIRMAR COM O TITULAR]` *(verificar ciclo real do plano contratado)* |
 
-## 5. Backups
+---
 
-Dados excluídos de bases ativas podem permanecer temporariamente em backups protegidos até o ciclo de expiração definido. Backups não devem ser usados para restaurar seletivamente dados já excluídos; após restauração, reaplicar a lista de exclusões quando tecnicamente possível. Definir e testar prazo de expiração [PREENCHER].
+## 4. Solicitação de encerramento de conta ou eliminação de dados
 
-## 6. Exportação e portabilidade
+1. **Solicitação pelo administrador da Empresa Cliente (Controladora):**  
+   O administrador autenticado pode excluir conexões pelo painel ou solicitar o encerramento integral da organização pelo e-mail **servicosdegestaoqradmin@gmail.com** a partir do endereço de e-mail administrativo cadastrado.
+2. **Solicitação por titular externo (cliente final ou contato de conversa):**  
+   Pedidos enviados para **servicosdegestaoqradmin@gmail.com** serão verificados quanto à identidade mínima do solicitante. Tratando-se de conversa sob controladoria de uma Empresa Cliente específica, o pedido será encaminhado à respectiva Controladora para deliberação, prestando o Fornecedor o suporte técnico cabível.
+3. **Exceções legais à eliminação imediata:**  
+   Poderão ser conservados os dados estritamente necessários para cumprimento de obrigação legal ou regulatória (art. 16, I, LGPD), exercício regular de direitos em processo judicial, administrativo ou arbitral e preservação de evidências de segurança.
 
-Oferecer exportação autenticada e limitada à organização solicitante, em formato documentado. Não incluir dados de outras organizações. Validar permissões e registrar exportações. Portabilidade legal deve seguir regulamentação aplicável e não ser confundida automaticamente com qualquer exportação administrativa.
+---
 
-## 7. Encerramento de contrato
+## 5. Tratamento em backups
 
-Definir no contrato:
-- janela para exportação;
-- prazo de eliminação em produção;
-- ciclo máximo de expiração de backups;
-- dados que precisam ser retidos por obrigação legal;
-- formato e confirmação de exclusão;
-- destino de logs e evidências de auditoria.
-
-## 8. Verificação
-
-Executar testes regulares de exclusão em tabelas, storage, índices, caches, filas e integrações. Uma exclusão na interface não comprova remoção de todas as cópias.
+Registros removidos das tabelas ativas podem permanecer temporariamente em snapshots automatizados de recuperação de desastres mantidos pelos provedores de infraestrutura até a sobrescrita natural do ciclo de backup (`[CONFIRMAR COM O TITULAR]`), permanecendo inacessíveis para uso operacional cotidiano.

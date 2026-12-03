@@ -17,6 +17,7 @@ import {
   UnplugIcon,
 } from "@/components/ui/icons";
 import { LivingHeadline } from "./living-headline";
+import { PublicLegalFooter } from "@/components/legal/public-legal-footer";
 
 interface LandingViewProps {
   demoMode: boolean;
@@ -75,6 +76,14 @@ export function LandingView({ demoMode }: LandingViewProps) {
             >
               Entrar
             </Link>
+            {!demoMode && (
+              <Link
+                href="/cadastro"
+                className="hidden h-10 items-center justify-center rounded-md bg-primary px-4 text-body font-semibold text-on-primary transition-colors duration-150 ease-emphasized hover:bg-primary-hover sm:inline-flex"
+              >
+                Criar conta
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -339,12 +348,7 @@ export function LandingView({ demoMode }: LandingViewProps) {
         </section>
       </main>
 
-      <footer className="border-t border-line bg-bg py-6">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-aux text-ink-3 sm:px-6">
-          <span>Customer Conversations · Atendimento via WhatsApp</span>
-          <span>Protegido por RLS por organização</span>
-        </div>
-      </footer>
+      <PublicLegalFooter />
     </div>
   );
 }

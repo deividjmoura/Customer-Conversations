@@ -8,6 +8,7 @@ import {
   shouldAutoForceResetPairing,
 } from "./dashboard-shell";
 import LoginPage from "@/app/login/page";
+import CadastroPage from "@/app/cadastro/page";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => undefined, push: () => undefined, replace: () => undefined }),
@@ -93,16 +94,46 @@ describe("LoginPage", () => {
     expect(html).not.toContain("var(--info-tint)");
   });
 
-  it("renderiza formulário com campos rotulados quando o Supabase está configurado", () => {
+  it("renderiza login exclusivamente por e-mail (sem senha ou login social) e rodapé jurídico quando o Supabase está configurado", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://exemplo.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "chave-publica");
     try {
       const html = renderToString(<LoginPage />);
       expect(html).toContain("E-mail");
-      expect(html).toContain("Senha");
       expect(html).toContain('id="login-email"');
-      expect(html).toContain('id="login-password"');
+      expect(html).toContain("Enviar link de acesso");
+      expect(html).not.toContain("Senha");
+      expect(html).not.toContain('id="login-password"');
+      expect(html).not.toContain('type="password"');
+      expect(html).not.toContain("Google");
       expect(html).not.toContain("Modo de demonstração");
+      expect(html).toContain("/privacidade");
+      expect(html).toContain("/termos");
+      expect(html).toContain("69.987.201/0001-20");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("CadastroPage", () => {
+  it("diferencia Criar conta de Entrar, exige aceite explícito desmarcado e exibe rodapé jurídico", () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://exemplo.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "chave-publica");
+    try {
+      const html = renderToString(<CadastroPage />);
+      expect((html.match(/<h1/g) ?? []).length).toBe(1);
+      expect(html).toMatch(/<h1[^>]*>Criar conta/);
+      expect(html).toContain('id="signup-email"');
+      expect(html).toContain('id="signup-legal-consent"');
+      expect(html).not.toContain("checked");
+      expect(html).not.toContain('type="password"');
+      expect(html).toContain("/termos");
+      expect(html).toContain("/privacidade");
+      expect(html).toContain("/uso-aceitavel");
+      expect(html).toContain("/seguranca");
+      expect(html).toContain("/contato");
+      expect(html).toContain("69.987.201 DEIVID DE JESUS DE MOURA");
     } finally {
       vi.unstubAllEnvs();
     }

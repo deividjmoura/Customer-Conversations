@@ -1,0 +1,22 @@
+Seu acesso ao Customer Conversations
+
+Olá,
+
+Recebemos uma solicitação de acesso à sua conta no Customer Conversations.
+
+Para autenticar seu endereço de e-mail e acessar minha conta, abra o link abaixo no mesmo navegador em que solicitou o acesso:
+
+Acessar minha conta:
+{{ .ConfirmationURL }}
+
+Aviso de segurança:
+Este link é pessoal, de uso único e expira automaticamente. Nunca compartilhe este link nem encaminhe este e-mail a terceiros.
+
+Não solicitou este acesso?
+Se você não pediu este e-mail, ignore esta mensagem. Nenhuma conta ou alteração será ativada sem a abertura do link acima.
+
+---
+Customer Conversations — Mensagem transacional de autenticação
+Fornecedor: 69.987.201 DEIVID DE JESUS DE MOURA
+CNPJ 69.987.201/0001-20
+Contato e privacidade: servicosdegestaoqradmin@gmail.com

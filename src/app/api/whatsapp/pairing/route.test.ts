@@ -13,11 +13,17 @@ const SITE = "https://customer-conversations.example";
 
 const supabase = { rpc: vi.fn() };
 
-function request(body: unknown) {
+const VALID_CONSENT = {
+  accountAuthorized: true,
+  baileysAcknowledged: true,
+};
+
+function request(body: Record<string, unknown>) {
+  const payload = "consent" in body ? body : { ...body, consent: VALID_CONSENT };
   return new NextRequest(`${SITE}/api/whatsapp/pairing`, {
     method: "POST",
     headers: { origin: SITE, "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -72,6 +78,17 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(supabase.rpc).toHaveBeenCalledWith("ensure_whatsapp_connection", {
       p_phone_number: "+5547992209877",
       p_account_type: "business",
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith("record_legal_acceptance", {
+      p_document_type: "whatsapp_connection_consent",
+      p_document_version: "0.2-draft",
+      p_acceptance_scope: "whatsapp_pairing",
+      p_whatsapp_connection_id: SECOND_ID,
+      p_metadata: {
+        account_authorized: true,
+        baileys_acknowledged: true,
+        account_type: "business",
+      },
     });
     // O registro do número principal jamais é usado para o segundo número.
     expect(supabase.rpc).not.toHaveBeenCalledWith("register_whatsapp_connection", expect.anything());
@@ -162,6 +179,22 @@ describe("POST /api/whatsapp/pairing", () => {
   it("rejeita telefone inválido antes de registrar", async () => {
     const response = await POST(request({ phone: "123" }));
     expect(response.status).toBe(400);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it("exige declarações explícitas de autorização e ciência sobre Baileys antes de registrar conexão", async () => {
+    const missingConsent = await POST(request({ phone: "5547992209877", consent: undefined }));
+    expect(missingConsent.status).toBe(400);
+    expect((await missingConsent.json()).code).toBe("consent_required");
+
+    const partialConsent = await POST(
+      request({
+        phone: "5547992209877",
+        consent: { accountAuthorized: true, baileysAcknowledged: false },
+      }),
+    );
+    expect(partialConsent.status).toBe(400);
+    expect((await partialConsent.json()).code).toBe("consent_required");
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
 

@@ -14,7 +14,7 @@ describe("middleware", () => {
     updateSessionMock.mockReset();
   });
 
-  it("permite acesso público a /bem-vindo e /login sem redirecionar", async () => {
+  it("permite acesso público a /bem-vindo, /login, /cadastro e rotas jurídicas sem redirecionar", async () => {
     const passthrough = NextResponse.next();
     updateSessionMock.mockResolvedValue({
       response: passthrough,
@@ -22,11 +22,40 @@ describe("middleware", () => {
       user: null,
     });
 
-    const welcomeRes = await middleware(new NextRequest("https://app.example.com/bem-vindo"));
-    expect(welcomeRes.headers.get("location")).toBeNull();
+    for (const publicPath of [
+      "/bem-vindo",
+      "/login",
+      "/cadastro",
+      "/privacidade",
+      "/termos",
+      "/uso-aceitavel",
+      "/seguranca",
+      "/dpa",
+      "/retencao-e-exclusao",
+      "/consentimento-whatsapp",
+      "/resposta-a-incidentes",
+      "/contato",
+    ]) {
+      const res = await middleware(new NextRequest(`https://app.example.com${publicPath}`));
+      expect(res.headers.get("location")).toBeNull();
+    }
+  });
+
+  it("redireciona usuário já autenticado de /login e /cadastro para /dashboard, mas mantém páginas jurídicas acessíveis", async () => {
+    updateSessionMock.mockResolvedValue({
+      response: NextResponse.next(),
+      supabase: {},
+      user: { id: "user-1" },
+    });
 
     const loginRes = await middleware(new NextRequest("https://app.example.com/login"));
-    expect(loginRes.headers.get("location")).toBeNull();
+    expect(loginRes.headers.get("location")).toBe("https://app.example.com/dashboard");
+
+    const signupRes = await middleware(new NextRequest("https://app.example.com/cadastro"));
+    expect(signupRes.headers.get("location")).toBe("https://app.example.com/dashboard");
+
+    const privacyRes = await middleware(new NextRequest("https://app.example.com/privacidade"));
+    expect(privacyRes.headers.get("location")).toBeNull();
   });
 
   it("não redireciona rotas /api/* para HTML de /login quando não autenticado", async () => {
