@@ -462,3 +462,21 @@ test("Storage: remoção usa a API remove do bucket privado e falha explicitamen
     stub.restore();
   }
 });
+
+test("purga: registra a principal via RPC service_role e mapeia a recusa de principal protegida", async () => {
+  let status = 200;
+  const stub = stubFetch(() => (status === 200
+    ? jsonResponse({ connection_id: PURGE_TARGET, protected: true })
+    : jsonResponse({ code: "42501", message: "primary_connection_protected" }, 403)));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.deepEqual(await rpc.protectPrimaryConnection(PURGE_TARGET), { connection_id: PURGE_TARGET, protected: true });
+    assert.match(stub.calls[0].url, /protect_whatsapp_primary_connection$/);
+    assert.deepEqual(stub.calls[0].body, { p_connection_id: PURGE_TARGET });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    status = 403;
+    await assert.rejects(() => rpc.purgeConnectionData(PURGE_TARGET, "+5547992209877"), (error) => error.code === "primary_connection_protected");
+  } finally {
+    stub.restore();
+  }
+});

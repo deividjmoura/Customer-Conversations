@@ -309,14 +309,50 @@ describe("0039 — exclusão definitiva de conexão com escopo por ID", () => {
   const targetBody = functionBody(sql0039, "create or replace function public.send_outbound_target(");
   const listBody = functionBody(sql0039, listSignature);
 
-  it("solicitação exige admin da mesma organização e telefone exato", () => {
-    expect(requestBody).toContain("if auth.uid() is null then");
+  it("solicitação é service_role only: authenticated/anon não executam e a assinatura antiga é removida", () => {
+    expect(sql0039).toContain("drop function if exists public.request_whatsapp_connection_purge(uuid, text);");
+    expect(sql0039).toContain(
+      "revoke all on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) from public, anon, authenticated;",
+    );
+    expect(sql0039).toContain(
+      "grant execute on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) to service_role;",
+    );
+    expect(sql0039).not.toMatch(/grant execute on function public\.request_whatsapp_connection_purge\([^)]*\) to [^;]*authenticated/);
+    expect(requestBody).toContain("current_setting('role', true), '') <> 'service_role'");
+    expect(requestBody).not.toContain("auth.uid()");
+  });
+
+  it("banco revalida solicitante admin da mesma organização e telefone exato", () => {
+    expect(requestBody).toContain("from public.profiles p where p.id = p_requested_by");
     expect(requestBody).toContain("v_role is distinct from 'admin'");
     expect(requestBody).toContain("wc.organization_id = v_org");
     expect(requestBody).toContain("for update");
     expect(requestBody).toContain("phone_confirmation_mismatch");
+  });
+
+  it("principal protegida no banco: falha fechada, registro privado e trigger em qualquer caminho", () => {
+    const triggerBody = functionBody(sql0039, "create or replace function private.guard_whatsapp_connection_deletion_state(");
+    expect(requestBody).toContain("raise exception 'primary_connection_unconfigured'");
+    expect(requestBody).toContain("p_connection_id = p_primary_connection_id");
+    expect(requestBody).toContain("raise exception 'primary_connection_protected'");
+    expect(purgeBody).toContain("raise exception 'primary_connection_protected'");
+    expect(triggerBody).toContain("private.whatsapp_purge_protected_connections");
+    expect(triggerBody).toContain("raise exception 'primary_connection_protected'");
     expect(sql0039).toContain(
-      "grant execute on function public.request_whatsapp_connection_purge(uuid, text) to authenticated;",
+      "revoke all on table private.whatsapp_purge_protected_connections from public, anon, authenticated, service_role;",
+    );
+    expect(sql0039).toContain(
+      "grant execute on function public.protect_whatsapp_primary_connection(uuid) to service_role;",
+    );
+    expect(sql0039).not.toMatch(/protect_whatsapp_primary_connection\(uuid\) to [^;]*authenticated/);
+  });
+
+  it("liberações internas usam autorização transacional privada, nunca GUC forjável", () => {
+    expect(sql0039).not.toMatch(/set_config\(\s*'app\.whatsapp_purge/);
+    expect(sql0039).not.toMatch(/current_setting\(\s*'app\.whatsapp_purge/);
+    expect(sql0039).toContain("a.txid = txid_current()");
+    expect(sql0039).toContain(
+      "revoke all on table private.whatsapp_purge_authorizations from public, anon, authenticated, service_role;",
     );
   });
 

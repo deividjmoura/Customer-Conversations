@@ -11,9 +11,18 @@ executar e o que ela ainda não cobre.
 ## Visão geral do fluxo
 
 ```
-Painel (admin) ──GET  /api/whatsapp/connections/:id/purge──▶ preflight (contagens + bloqueios)
-               ──POST /api/whatsapp/connections/:id/purge──▶ 1. request_whatsapp_connection_purge (marca "deleting")
-                                                             2. serviço Baileys POST /connections/:id/purge
+Painel (admin) ──GET  /api/whatsapp/connections/:id/purge──▶ preflight sob RLS (contagens + bloqueios)
+               ──POST /api/whatsapp/connections/:id/purge──▶ rota Next.js (servidor)
+                                                             ├─ sessão + papel admin + mesma origem
+                                                             ├─ principal = WHATSAPP_CONNECTION_ID do servidor
+                                                             ├─ ciência de irreversibilidade + telefone
+                                                             ├─ organização e telefone sob RLS (cliente do usuário)
+                                                             ├─ serviço WhatsApp alcançável
+                                                             └─ cliente administrativo server-only:
+                                                                request_whatsapp_connection_purge (service_role)
+                                                                → marca "deleting"
+                                                             serviço Baileys POST /connections/:id/purge
+                                                                ├─ reafirma a principal protegida no banco
                                                                 ├─ valida estado no banco
                                                                 ├─ trava local + para a sessão
                                                                 ├─ drena mídia, journal, receipts
@@ -23,14 +32,70 @@ Painel (admin) ──GET  /api/whatsapp/connections/:id/purge──▶ preflight
                                                                 └─ verificação final de todas as camadas
 ```
 
-São necessárias **duas chaves**:
+### Quem pode marcar uma conexão para exclusão
 
-1. O **admin** autenticado (mesma organização) confirma o telefone completo e
-   marca a conexão como *em exclusão* (`deletion_requested_at`). Só a RPC
-   `request_whatsapp_connection_purge` consegue gravar essa marca.
-2. O **serviço** (service_role) só apaga dados de uma conexão que já tenha a
-   marca e cujo telefone confira de novo. Sem a marca, todas as RPCs
-   destrutivas recusam (`connection_not_deleting`).
+**Somente o servidor.** A RPC `request_whatsapp_connection_purge` é
+executável apenas por `service_role`. Usuários `authenticated` e `anon` não
+têm `EXECUTE`: um administrador que chame a RPC diretamente pelo Supabase
+(SDK, REST ou SQL) recebe `permission denied` e nada muda. A versão antiga da
+RPC, executável por `authenticated`, foi removida da migration.
+
+A rota Next.js é o único caminho e valida, nesta ordem, antes de usar o
+cliente administrativo (`src/lib/supabase/admin.ts`, server-only, com
+`SUPABASE_SERVICE_ROLE_KEY` sem prefixo `NEXT_PUBLIC_`):
+
+1. mesma origem, sessão autenticada e papel `admin`;
+2. conexão principal, lida **só** da configuração do servidor
+   (`WHATSAPP_CONNECTION_ID`). Nada que o navegador envie é usado para isso, e
+   sem a configuração a rota recusa (falha fechada);
+3. ciência explícita de irreversibilidade e telefone completo válido;
+4. organização e papel admin **sob RLS**, pelo preflight com o cliente do
+   próprio usuário, e telefone igual ao cadastrado;
+5. serviço WhatsApp alcançável e responsável pela conexão;
+6. só então a RPC é chamada, com o ID da rota, o telefone conferido, o ID do
+   usuário da sessão (`p_requested_by`) e a principal do servidor
+   (`p_primary_connection_id`).
+
+O banco **revalida tudo** dentro da RPC: o solicitante precisa ser admin da
+mesma organização da conexão, o telefone precisa conferir, os bloqueios de
+atribuição não podem existir e a conexão não pode ser a principal.
+
+O serviço Baileys, por sua vez, só apaga dados de uma conexão que já tenha a
+marca e cujo telefone confira de novo. Sem a marca, todas as RPCs destrutivas
+recusam (`connection_not_deleting`).
+
+### Proteção da conexão principal no banco
+
+A principal fica registrada em `private.whatsapp_purge_protected_connections`.
+É uma tabela sem nenhum grant: nem `authenticated`, nem `anon`, nem
+`service_role` a acessam diretamente. Ela é preenchida por dois caminhos
+idempotentes:
+
+- o serviço Baileys, no boot e antes de cada purga, chama
+  `protect_whatsapp_primary_connection(WHATSAPP_CONNECTION_ID)`
+  (somente `service_role`);
+- cada solicitação bem-sucedida registra a principal informada pelo servidor.
+
+Uma conexão registrada:
+
+- não pode receber a marca de exclusão: o trigger da própria tabela
+  `whatsapp_connections` recusa com `primary_connection_protected`, por
+  qualquer caminho, inclusive SQL privilegiado com autorização interna;
+- é recusada pela RPC de solicitação, pelo preflight e por
+  `purge_whatsapp_connection_data`;
+- é recusada pelo serviço antes de qualquer trava, parada de sessão ou
+  remoção (`purge_protected` no estado).
+
+Além disso, a RPC recusa quando a principal informada é igual ao alvo ou não
+foi informada (`primary_connection_unconfigured`).
+
+### Liberações internas não forjáveis
+
+A gravação da marca e as escritas da própria purga são liberadas por
+autorizações em `private.whatsapp_purge_authorizations`. Elas são vinculadas
+ao `txid_current()` da transação e escritas apenas pelas funções `SECURITY
+DEFINER` da migration. Variáveis de sessão (`set_config`), que qualquer
+cliente consegue definir, não liberam mais nada.
 
 Uma vez marcada, a conexão **nunca volta sozinha**: qualquer `UPDATE` na linha
 falha com `connection_deleting`, ela some da restauração no boot e o serviço
@@ -49,10 +114,12 @@ recusa reconectar, parear, enviar ou ingerir mensagens dela.
    com todas as camadas verificadas. Em falha parcial, o diálogo mostra a
    camada que falhou, o estado de cada camada e oferece *Tentar novamente*.
 
-A conexão principal (`WHATSAPP_CONNECTION_ID` / `defaultConnectionId`) é
-recusada no servidor antes de qualquer consulta ao banco (`409
-primary_connection_protected`). Se a conexão principal não estiver
-configurada, a rota também recusa (falha fechada).
+A conexão principal é recusada no servidor antes de qualquer consulta ao
+banco (`409 primary_connection_protected`). Ela é identificada por
+`WHATSAPP_CONNECTION_ID` da configuração do servidor, nunca por dado do
+navegador. Se não estiver configurada, a rota também recusa (falha fechada).
+Uma principal registrada no banco é recusada mesmo que a configuração do
+servidor aponte para outra conexão.
 
 Conexões com exclusão pendente aparecem com a etiqueta **"Exclusão pendente"**;
 *Excluir conexão* e *Resetar sessão* ficam desabilitados e o menu passa a
@@ -110,19 +177,26 @@ purga (um registro legado que apareça depois da marca também bloqueia).
 
 ## Autorização e isolamento
 
-- Rotas Next.js exigem sessão de **admin** (`requireAdminRequest`).
-- Preflight e solicitação filtram por `organization_id` do perfil; conexão de
-  outra organização responde `connection_not_found` (não revela existência).
-- RPCs destrutivas e de estado são `service_role` only; `authenticated` e
-  `anon` não têm `EXECUTE`.
-- A trava de banco (`guard_whatsapp_connection_not_deleting`) bloqueia
-  `INSERT/UPDATE` em `conversations`, `messages` e nas tabelas de envio da
-  conexão marcada; `send_outbound_message` / `send_outbound_target` recusam
-  com `connection_deleting`. Somente a transação de purga, com a variável de
-  sessão `app.whatsapp_purge_connection` igual ao UUID, passa.
-- Todo caminho de Storage é validado (`isConnectionMediaPath`): primeiro
-  segmento igual ao UUID, sem segmentos vazios, `.` ou `..`. Um caminho
-  inválido aborta o lote inteiro antes de chamar o Storage.
+| Camada | Garantia |
+| --- | --- |
+| Navegador | nunca recebe a chave de serviço nem a URL/token do serviço Baileys; a principal e o solicitante nunca vêm do corpo da requisição |
+| Rota Next.js | mesma origem, sessão, papel admin, principal pela configuração, confirmação dupla, organização e telefone sob RLS, e só então o cliente administrativo |
+| `request_whatsapp_connection_purge` | `service_role` only; revalida admin da mesma organização (`p_requested_by`), telefone, bloqueios e principal; idempotente |
+| `get_whatsapp_connection_purge_preflight` | `authenticated`, somente leitura, admin da mesma organização; outra organização ou inexistente responde `connection_not_found`; principal registrada responde `primary_connection_protected` |
+| Trigger de `whatsapp_connections` | marca só com autorização transacional interna; nunca em conexão protegida; depois da marca, nenhum `UPDATE` |
+| Triggers de dados | `INSERT/UPDATE` em `conversations`, `messages` e nas tabelas de envio da conexão marcada falham com `connection_deleting`, exceto dentro da transação de purga |
+| RPCs de envio | `send_outbound_message` / `send_outbound_target` recusam a conexão marcada |
+| RPCs do serviço | estado, listagem de mídia, purga e registro da principal são `service_role` only |
+| Storage | cada caminho é validado (`isConnectionMediaPath`): primeiro segmento igual ao UUID, sem segmentos vazios, `.` ou `..`; um caminho inválido aborta o lote inteiro |
+| Serviço Baileys | recusa a principal configurada e a registrada no banco antes de qualquer alteração |
+
+### Configuração necessária
+
+| Onde | Variável | Uso |
+| --- | --- | --- |
+| App Next.js (servidor) | `SUPABASE_SERVICE_ROLE_KEY` | cliente administrativo da rota de purga. Sem ela, a rota responde `503 purge_admin_unavailable` e nada é marcado |
+| App Next.js (servidor) | `WHATSAPP_CONNECTION_ID` | conexão principal. Sem ela, a exclusão é recusada |
+| Serviço Baileys | `WHATSAPP_CONNECTION_ID` | registra a principal como protegida no banco no boot |
 
 ## Falhas, resultado e retry
 
@@ -149,6 +223,8 @@ Em falha:
 | `purge_database_failed` | banco | transação revertida; arquivos já removidos |
 | `purge_verification_failed` | verificação | algo permaneceu; nada é declarado concluído |
 | `purge_unconfirmed` (rota) | — | serviço não confirmou `complete: true` |
+| `primary_connection_protected` | validação | nada foi travado nem apagado |
+| `purge_admin_unavailable` (rota) | — | servidor sem chave de serviço; nada foi marcado |
 
 Em qualquer falha a conexão **continua marcada e travada**; repetir a ação
 (*Tentar novamente* / *Retomar exclusão permanente*) é seguro: cada camada é
@@ -170,10 +246,10 @@ journal (que só reprocessa com backoff e nunca descarta) até a nova execução
   `ingestionJournal.unattributedFiles`.
 - **Histórico legado sem `origin_connection_id`** bloqueia a exclusão até ser
   atribuído com evidência.
-- **Conexão principal** não pode ser excluída por esta ação. O banco não sabe
-  qual conexão é a principal: um admin que chame a RPC de solicitação
-  diretamente pode marcá-la, o que trava ingestão/envio dela, mas o serviço
-  recusa purgá-la. Reverter a marca exige intervenção manual de banco.
+- **Conexão principal**: protegida em todas as camadas, inclusive contra
+  chamada direta à RPC (ver "Proteção da conexão principal no banco"). O
+  registro de protegidas só cresce; tirar uma conexão desse registro exige
+  intervenção manual de banco, de propósito.
 - **Uma réplica do serviço**: a trava local é em memória; a trava de banco
   cobre outras instâncias, mas a purga em si assume uma réplica do serviço
   Baileys (o modelo atual de deploy).
@@ -182,20 +258,38 @@ journal (que só reprocessa com backoff e nunca descarta) até a nova execução
 
 ## Testes
 
-- `whatsapp-service/src/connection-purge.test.js` — runtime real com volume
-  temporário: caminho feliz com mídia/journal/receipts/credenciais, número
-  errado, sem solicitação, principal, histórico sem origem, falhas de Storage,
-  banco e sessão, drenagem de mídia, retry idempotente, purgas simultâneas,
-  e a outra conexão intacta e funcionando.
-- `whatsapp-service/src/http-app.test.js` e `supabase.test.js` — contrato
-  HTTP, dupla confirmação, mapeamento de erros e escopo do Storage.
-- `src/app/api/whatsapp/connections/[id]/purge/route.test.ts` — admin,
-  cross-org, principal, confirmação, bloqueios, falhas do serviço e retry.
-- `src/components/dashboard/connection-purge-dialog.test.tsx` — fluxo de UI.
-- `src/migrations-contract.test.ts` — contrato estático da 0039.
-- `supabase/rls-audit/connection-purge-audit.mjs` — PostgreSQL descartável
-  (CI `rls-audit` e `npm run test:db`): RLS, cross-org, não-admin, marca,
-  travas, Storage não vazio, histórico sem origem, purga atômica, retry e
-  isolamento da outra conexão. Roda numa transação revertida.
+- `whatsapp-service/src/connection-purge.test.js`: runtime real com volume
+  temporário. Cobre o caminho feliz com mídia, journal, receipts e
+  credenciais; número errado; purga não solicitada; principal configurada e
+  principal registrada no banco; histórico sem origem; falhas de Storage,
+  banco e sessão; drenagem de mídia; retry idempotente; purgas simultâneas; e
+  a outra conexão intacta e funcionando.
+- `whatsapp-service/src/multi-session-runtime.test.js`: registro da principal
+  no boot, sem derrubar o serviço se falhar.
+- `whatsapp-service/src/http-app.test.js` e `supabase.test.js`: contrato
+  HTTP, dupla confirmação, mapeamento de erros, escopo do Storage e RPC de
+  registro da principal.
+- `src/app/api/whatsapp/connections/[id]/purge/route.test.ts`: o cliente do
+  usuário nunca chama a RPC de solicitação, e o administrativo só é criado
+  depois de todas as validações. Também cobre corpo do navegador ignorado para
+  principal/solicitante, não-admin, outra organização, principal configurada e
+  registrada, chave de serviço ausente, bloqueios, falhas do serviço e retry.
+- `src/lib/supabase/admin.test.ts`: o cliente administrativo exige a chave de
+  serviço e não é importado por componentes cliente. A chave nunca é
+  `NEXT_PUBLIC_`, e a rota de purga é o único consumidor.
+- `src/components/dashboard/connection-purge-dialog.test.tsx`: fluxo de UI.
+- `src/migrations-contract.test.ts`: contrato estático da 0039.
+- `supabase/rls-audit/connection-purge-audit.mjs`: PostgreSQL descartável
+  (CI `rls-audit` e `npm run test:db`), numa transação revertida. Cobre:
+  - privilégios (`has_function_privilege`/`has_table_privilege`);
+  - admin autenticado chamando a RPC diretamente, para a secundária e para a
+    principal, e pela assinatura antiga;
+  - escrita direta e com GUC forjada;
+  - acesso às tabelas privadas;
+  - registro da principal, recusa de marca e purga da principal, inclusive
+    com autorização interna;
+  - revalidação do solicitante (outra organização, não-admin, inexistente);
+  - purga atômica e retry;
+  - isolamento da outra conexão, de clientes e da principal.
 
 Nenhum teste toca Supabase real ou dados de produção.

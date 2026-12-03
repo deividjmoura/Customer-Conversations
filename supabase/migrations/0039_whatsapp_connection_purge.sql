@@ -2,10 +2,27 @@
 -- Exclusão definitiva e coordenada de UMA conexão WhatsApp.
 --
 -- Modelo de duas chaves:
---   1. `request_whatsapp_connection_purge` (authenticated, admin, mesma org,
---      telefone exato) valida que todo o histórico é atribuível à conexão e
---      marca a conexão como "em exclusão" (`deletion_requested_at`). A marca é
---      irreversível: nenhum UPDATE posterior é aceito (sem reativação).
+--   1. `request_whatsapp_connection_purge` é EXCLUSIVA do `service_role`.
+--      Usuários `authenticated`/`anon` não têm EXECUTE: a única forma de marcar
+--      é a rota do servidor Next.js, que autentica, exige admin, confirma a
+--      organização, bloqueia a conexão principal e valida telefone + ciência
+--      de irreversibilidade antes de chamar a RPC com um cliente administrativo
+--      server-only. A RPC revalida tudo no banco: o solicitante
+--      (`p_requested_by`) precisa ser admin da MESMA organização da conexão,
+--      o telefone precisa conferir e a conexão não pode estar protegida.
+--      A marca (`deletion_requested_at`) é irreversível: nenhum UPDATE
+--      posterior é aceito (sem reativação).
+--
+-- Conexão principal: `private.whatsapp_purge_protected_connections` (sem
+-- nenhum grant) registra as conexões protegidas. O serviço Baileys registra a
+-- sua principal no boot e cada solicitação registra a principal informada
+-- pelo servidor. Conexão registrada nunca é marcada nem purgada — o bloqueio
+-- está no trigger da própria tabela, valendo para qualquer caminho.
+--
+-- Liberações internas (marcar / escrever durante a purga) usam autorizações
+-- transacionais em `private.whatsapp_purge_authorizations`, vinculadas ao
+-- `txid_current()`. Diferente de `set_config`, não podem ser forjadas por um
+-- cliente.
 --   2. O serviço Baileys (service_role) só purga conexões marcadas. Ele para a
 --      sessão, drena filas, remove credenciais/journals/receipts, apaga os
 --      objetos do Storage pelo prefixo exato `<connection_id>/` e, por último,
@@ -66,6 +83,25 @@ create policy whatsapp_connection_purges_admin_select
 revoke all on table public.whatsapp_connection_purges from public, anon, authenticated;
 grant select on table public.whatsapp_connection_purges to authenticated;
 
+-- Conexões protegidas contra exclusão definitiva (a principal). Schema
+-- private e nenhum grant: clientes não leem, inserem nem removem.
+create table if not exists private.whatsapp_purge_protected_connections (
+  connection_id uuid primary key,
+  source        text not null check (source in ('service_boot', 'purge_request', 'manual')),
+  protected_at  timestamptz not null default now()
+);
+revoke all on table private.whatsapp_purge_protected_connections from public, anon, authenticated, service_role;
+
+-- Autorizações transacionais: só funções SECURITY DEFINER desta migration
+-- escrevem aqui, e só valem dentro da transação que as criou.
+create table if not exists private.whatsapp_purge_authorizations (
+  connection_id uuid not null,
+  purpose       text not null check (purpose in ('request', 'purge')),
+  txid          bigint not null,
+  primary key (connection_id, purpose)
+);
+revoke all on table private.whatsapp_purge_authorizations from public, anon, authenticated, service_role;
+
 commit;
 
 -- ---------------------------------------------------------------------
@@ -77,15 +113,29 @@ commit;
 create or replace function private.guard_whatsapp_connection_deletion_state()
 returns trigger
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
   if old.deletion_requested_at is not null then
     raise exception 'connection_deleting' using errcode = '55000';
   end if;
-  if (new.deletion_requested_at is not null or new.deletion_requested_by is not null)
-     and coalesce(current_setting('app.whatsapp_purge_request', true), '') <> old.id::text then
-    raise exception 'purge_request_required' using errcode = '42501';
+  if new.deletion_requested_at is not null or new.deletion_requested_by is not null then
+    -- Conexão protegida (principal) nunca recebe a marca, por nenhum caminho.
+    if exists (
+      select 1 from private.whatsapp_purge_protected_connections p
+      where p.connection_id = old.id
+    ) then
+      raise exception 'primary_connection_protected' using errcode = '42501';
+    end if;
+    if not exists (
+      select 1 from private.whatsapp_purge_authorizations a
+      where a.connection_id = old.id
+        and a.purpose = 'request'
+        and a.txid = txid_current()
+    ) then
+      raise exception 'purge_request_required' using errcode = '42501';
+    end if;
   end if;
   return new;
 end;
@@ -117,7 +167,7 @@ create trigger whatsapp_connections_insert_deletion_state
   for each row execute function private.guard_whatsapp_connection_insert_deletion_state();
 
 -- Novas escritas em dados da conexão em exclusão são recusadas. Exceção:
--- a própria RPC de purga (marca transacional `app.whatsapp_purge_connection`).
+-- a própria RPC de purga (autorização transacional privada, não forjável).
 create or replace function private.guard_whatsapp_connection_not_deleting()
 returns trigger
 language plpgsql
@@ -140,7 +190,12 @@ begin
   if v_connection is null then
     return new;
   end if;
-  if coalesce(current_setting('app.whatsapp_purge_connection', true), '') = v_connection::text then
+  if exists (
+    select 1 from private.whatsapp_purge_authorizations a
+    where a.connection_id = v_connection
+      and a.purpose = 'purge'
+      and a.txid = txid_current()
+  ) then
     return new;
   end if;
   if exists (
@@ -338,6 +393,11 @@ begin
     -- Mesmo erro para "não existe" e "outra organização".
     raise exception 'connection_not_found' using errcode = 'P0002';
   end if;
+  if exists (
+    select 1 from private.whatsapp_purge_protected_connections p where p.connection_id = v_row.id
+  ) then
+    raise exception 'primary_connection_protected' using errcode = '42501';
+  end if;
 
   return jsonb_build_object(
     'connection_id', v_row.id,
@@ -351,12 +411,49 @@ revoke all on function public.get_whatsapp_connection_purge_preflight(uuid) from
 grant execute on function public.get_whatsapp_connection_purge_preflight(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
--- Chave 1: solicitação administrativa. Idempotente: uma conexão já marcada
--- devolve o estado atual (permite retomar após falha parcial).
+-- Registro da conexão principal (service_role). Chamado pelo serviço Baileys
+-- no boot com o seu `WHATSAPP_CONNECTION_ID`. Idempotente; nunca remove.
 -- ---------------------------------------------------------------------
+create or replace function public.protect_whatsapp_primary_connection(p_connection_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+  if p_connection_id is null then
+    raise exception 'invalid_purge_request' using errcode = '22023';
+  end if;
+  insert into private.whatsapp_purge_protected_connections (connection_id, source)
+  values (p_connection_id, 'service_boot')
+  on conflict (connection_id) do nothing;
+  return jsonb_build_object('connection_id', p_connection_id, 'protected', true);
+end;
+$$;
+revoke all on function public.protect_whatsapp_primary_connection(uuid) from public, anon, authenticated;
+grant execute on function public.protect_whatsapp_primary_connection(uuid) to service_role;
+
+-- ---------------------------------------------------------------------
+-- Chave 1: solicitação administrativa — SOMENTE service_role.
+--
+-- A versão anterior desta RPC (uuid, text) era executável por
+-- `authenticated`; ela é removida. Agora só o servidor (cliente
+-- administrativo server-only) chama, depois de autenticar, exigir admin,
+-- confirmar organização, bloquear a principal e validar a confirmação. O
+-- banco revalida: solicitante admin da MESMA organização, principal
+-- informada pelo servidor e registrada, telefone exato e bloqueios.
+-- Idempotente: conexão já marcada devolve o estado atual.
+-- ---------------------------------------------------------------------
+drop function if exists public.request_whatsapp_connection_purge(uuid, text);
+
 create or replace function public.request_whatsapp_connection_purge(
   p_connection_id uuid,
-  p_expected_phone text
+  p_expected_phone text,
+  p_requested_by uuid,
+  p_primary_connection_id uuid
 )
 returns jsonb
 language plpgsql
@@ -369,18 +466,39 @@ declare
   v_row public.whatsapp_connections%rowtype;
   v_report jsonb;
 begin
-  if auth.uid() is null then
-    raise exception 'not_authenticated' using errcode = '42501';
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
   end if;
+  if p_connection_id is null or p_requested_by is null
+     or p_expected_phone is null or btrim(p_expected_phone) = '' then
+    raise exception 'invalid_purge_request' using errcode = '22023';
+  end if;
+  -- Sem a principal informada pelo servidor não há como provar que o alvo
+  -- não é ela: falha fechada.
+  if p_primary_connection_id is null then
+    raise exception 'primary_connection_unconfigured' using errcode = '42501';
+  end if;
+
+  -- Persiste a principal informada pelo servidor (proteção duradoura).
+  insert into private.whatsapp_purge_protected_connections (connection_id, source)
+  values (p_primary_connection_id, 'purge_request')
+  on conflict (connection_id) do nothing;
+
+  if p_connection_id = p_primary_connection_id or exists (
+    select 1 from private.whatsapp_purge_protected_connections p
+    where p.connection_id = p_connection_id
+  ) then
+    raise exception 'primary_connection_protected' using errcode = '42501';
+  end if;
+
+  -- Revalidação do solicitante no banco: admin com organização definida.
   select p.organization_id, p.role into v_org, v_role
-  from public.profiles p where p.id = auth.uid();
+  from public.profiles p where p.id = p_requested_by;
   if v_org is null or v_role is distinct from 'admin' then
     raise exception 'admin_required' using errcode = '42501';
   end if;
-  if p_connection_id is null or p_expected_phone is null or btrim(p_expected_phone) = '' then
-    raise exception 'invalid_purge_request' using errcode = '22023';
-  end if;
 
+  -- Mesma organização; "não existe" e "outra organização" são indistinguíveis.
   select wc.* into v_row
   from public.whatsapp_connections wc
   where wc.id = p_connection_id and wc.organization_id = v_org
@@ -409,20 +527,25 @@ begin
       using errcode = '55000', detail = v_report::text;
   end if;
 
-  perform set_config('app.whatsapp_purge_request', v_row.id::text, true);
+  insert into private.whatsapp_purge_authorizations (connection_id, purpose, txid)
+  values (v_row.id, 'request', txid_current())
+  on conflict (connection_id, purpose) do update set txid = excluded.txid;
+
   update public.whatsapp_connections
     set deletion_requested_at = now(),
-        deletion_requested_by = auth.uid(),
+        deletion_requested_by = p_requested_by,
         auto_connect = false,
         connection_status = 'disconnected',
         disconnected_at = coalesce(disconnected_at, now()),
         updated_at = now()
   where id = v_row.id
   returning * into v_row;
-  perform set_config('app.whatsapp_purge_request', '', true);
+
+  delete from private.whatsapp_purge_authorizations a
+  where a.connection_id = v_row.id and a.purpose = 'request';
 
   insert into public.whatsapp_connection_purges (connection_id, organization_id, requested_by, requested_at)
-  values (v_row.id, v_row.organization_id, auth.uid(), v_row.deletion_requested_at)
+  values (v_row.id, v_row.organization_id, p_requested_by, v_row.deletion_requested_at)
   on conflict (connection_id) do nothing;
 
   return jsonb_build_object(
@@ -434,8 +557,8 @@ begin
   );
 end;
 $$;
-revoke all on function public.request_whatsapp_connection_purge(uuid, text) from public, anon, authenticated;
-grant execute on function public.request_whatsapp_connection_purge(uuid, text) to authenticated;
+revoke all on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.request_whatsapp_connection_purge(uuid, text, uuid, uuid) to service_role;
 
 -- ---------------------------------------------------------------------
 -- Estado para o serviço (service_role). Também responde para conexões já
@@ -469,6 +592,9 @@ begin
     'deletion_requested', v_row.deletion_requested_at is not null,
     'deletion_requested_at', v_row.deletion_requested_at,
     'purge_recorded', v_audit.connection_id is not null,
+    'purge_protected', exists (
+      select 1 from private.whatsapp_purge_protected_connections p where p.connection_id = p_connection_id
+    ),
     'purged_at', v_audit.purged_at,
     'report', private.whatsapp_connection_purge_report(p_connection_id)
   );
@@ -573,6 +699,11 @@ begin
     end if;
     raise exception 'connection_not_found' using errcode = 'P0002';
   end if;
+  if exists (
+    select 1 from private.whatsapp_purge_protected_connections p where p.connection_id = v_row.id
+  ) then
+    raise exception 'primary_connection_protected' using errcode = '42501';
+  end if;
   if v_row.deletion_requested_at is null then
     raise exception 'connection_not_deleting' using errcode = '55000';
   end if;
@@ -588,7 +719,9 @@ begin
     raise exception 'storage_not_empty' using errcode = '55000', detail = v_report::text;
   end if;
 
-  perform set_config('app.whatsapp_purge_connection', v_row.id::text, true);
+  insert into private.whatsapp_purge_authorizations (connection_id, purpose, txid)
+  values (v_row.id, 'purge', txid_current())
+  on conflict (connection_id, purpose) do update set txid = excluded.txid;
 
   delete from public.messages m
   using public.conversations c
@@ -616,7 +749,8 @@ begin
     raise exception 'purge_verification_failed' using errcode = '55000';
   end if;
 
-  perform set_config('app.whatsapp_purge_connection', '', true);
+  delete from private.whatsapp_purge_authorizations a
+  where a.connection_id = v_row.id and a.purpose = 'purge';
 
   v_counts := jsonb_build_object(
     'messages', v_messages,

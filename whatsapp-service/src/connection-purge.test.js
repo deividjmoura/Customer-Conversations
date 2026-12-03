@@ -49,7 +49,8 @@ function createDatabase() {
     ],
     storage: new Set([`${TARGET_ID}/aaa.jpg`, `${TARGET_ID}/bbb.ogg`, `${TARGET_ID}/orphan.pdf`, `${OTHER_ID}/ccc.jpg`]),
     purges: new Map(),
-    failures: { storageDelete: 0, purgeRpc: 0, stateRpc: 0 },
+    protectedConnections: new Set(),
+    failures: { storageDelete: 0, purgeRpc: 0, stateRpc: 0, protectRpc: 0 },
     calls: [],
   };
 
@@ -88,6 +89,15 @@ function createDatabase() {
   }
 
   const supabase = {
+    async protectPrimaryConnection(connectionId) {
+      db.calls.push({ op: "protect", connectionId });
+      if (db.failures.protectRpc > 0) {
+        db.failures.protectRpc -= 1;
+        throw Object.assign(new Error("Supabase RPC failed (503)"), { status: 503 });
+      }
+      db.protectedConnections.add(connectionId);
+      return { connection_id: connectionId, protected: true };
+    },
     async getConnectionPurgeState(connectionId) {
       db.calls.push({ op: "state", connectionId });
       if (db.failures.stateRpc > 0) {
@@ -101,6 +111,7 @@ function createDatabase() {
         phone_number: row?.phone ?? null,
         deletion_requested: Boolean(row?.deletionRequested),
         purge_recorded: db.purges.has(connectionId),
+        purge_protected: db.protectedConnections.has(connectionId),
         report: report(connectionId),
       };
     },
@@ -129,6 +140,9 @@ function createDatabase() {
     async purgeConnectionData(connectionId, expectedPhone) {
       db.calls.push({ op: "purgeData", connectionId, expectedPhone });
       const row = db.connections.get(connectionId);
+      if (row && db.protectedConnections.has(connectionId)) {
+        throw Object.assign(new Error("primary_connection_protected"), { code: "primary_connection_protected" });
+      }
       if (!row) {
         if (db.purges.get(connectionId)?.purgedAt) return { connection_id: connectionId, deleted: true, already_deleted: true };
         throw Object.assign(new Error("connection_not_found"), { code: "connection_not_found" });
@@ -167,6 +181,7 @@ function createDatabase() {
   /** Equivalente a `request_whatsapp_connection_purge` (admin, mesma org). */
   db.request = (connectionId) => {
     const row = db.connections.get(connectionId);
+    if (db.protectedConnections.has(connectionId)) throw Object.assign(new Error("primary_connection_protected"), { code: "primary_connection_protected" });
     const r = report(connectionId);
     if (r.blockers.length) throw Object.assign(new Error("purge_blocked"), { report: r });
     row.deletionRequested = true;
@@ -505,4 +520,60 @@ test("unreadable/temporários sem dono comprovável são mantidos e reportados",
   assert.equal(result.complete, true);
   assert.equal(result.layers.ingestionJournal.unattributedFiles >= 1, true);
   assert.ok((await readdir(dir)).includes(`${"f".repeat(64)}.wal.0011.tmp`), "nunca apaga por suposição");
+});
+
+test("principal é registrada como protegida no banco antes de qualquer purga", async () => {
+  const ctx = await setup();
+  ctx.db.request(TARGET_ID);
+  await ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE);
+  const ops = ctx.db.calls.map((call) => call.op);
+  assert.ok(ops.indexOf("protect") >= 0 && ops.indexOf("protect") < ops.indexOf("state"), "registro antes da validação");
+  assert.deepEqual([...ctx.db.protectedConnections], [PRIMARY_ID]);
+  assert.equal(await ctx.runtime.ensurePrimaryProtected(), true, "registro idempotente");
+});
+
+test("conexão protegida no banco nunca é travada, parada ou apagada pelo serviço", async () => {
+  const ctx = await setup();
+  const { db, runtime, target } = ctx;
+  db.request(TARGET_ID);
+  // Proteção registrada depois da marca (ex.: servidor com outra principal configurada).
+  db.protectedConnections.add(TARGET_ID);
+  await assert.rejects(() => runtime.purgeConnection(TARGET_ID, TARGET_PHONE), (error) => error.code === "primary_connection_protected" && error.status === 409);
+  assert.equal(runtime.isPurgeLocked(TARGET_ID), false);
+  assert.equal(target.socket?.ended, false, "sessão não foi encerrada");
+  assert.equal(await exists(join(ctx.targetDir, "creds.json")), true, "credenciais preservadas");
+  assert.ok(await runtime.journal.read(ctx.ingestionIds.target), "journal preservado");
+  assert.equal(db.storage.size, 4);
+  assert.equal(db.connections.has(TARGET_ID), true);
+  assert.equal(db.calls.some((call) => ["listMedia", "deleteMedia", "purgeData"].includes(call.op)), false);
+});
+
+test("banco também recusa purgar conexão protegida na etapa relacional", async () => {
+  const db = createDatabase();
+  db.request(TARGET_ID);
+  const original = db.supabase.getConnectionPurgeState;
+  // Simula proteção registrada entre a validação e a RPC final.
+  db.supabase.getConnectionPurgeState = async (id) => {
+    const state = await original(id);
+    db.protectedConnections.add(TARGET_ID);
+    return { ...state, purge_protected: false };
+  };
+  const ctx = await setup({ db });
+  await assert.rejects(() => ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE), (error) => {
+    assert.equal(error.code, "primary_connection_protected");
+    assert.equal(error.details.failedLayer, "database");
+    return true;
+  });
+  assert.equal(db.connections.has(TARGET_ID), true, "nenhum dado relacional removido");
+  assert.equal(db.conversations.filter((c) => c.connectionId === TARGET_ID).length, 2);
+});
+
+test("falha ao registrar a principal não impede excluir uma secundária (recusa local continua valendo)", async () => {
+  const ctx = await setup();
+  ctx.db.request(TARGET_ID);
+  ctx.db.failures.protectRpc = 1;
+  const result = await ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE);
+  assert.equal(result.complete, true);
+  await assert.rejects(() => ctx.runtime.purgeConnection(PRIMARY_ID, "+5547996162721"), (error) => error.code === "primary_connection_protected");
+  await assertOtherConnectionIntact(ctx);
 });

@@ -36,11 +36,13 @@ function mediaExtension(mimeType) {
 
 // RPCs da exclusão definitiva (0039) e os códigos de erro que elas emitem.
 const PURGE_RPCS = new Set([
+  "protect_whatsapp_primary_connection",
   "get_whatsapp_connection_purge_state",
   "list_whatsapp_connection_media_objects",
   "purge_whatsapp_connection_data",
 ]);
 const PURGE_ERROR_CODES = [
+  "primary_connection_protected",
   "purge_verification_failed",
   "connection_not_deleting",
   "phone_confirmation_mismatch",
@@ -234,6 +236,10 @@ export function createSupabaseRpc(config) {
         p_connection_id: connectionId,
         p_expected_phone: expectedPhone,
       });
+    },
+    /** Registra a conexão principal como protegida no banco (idempotente). */
+    protectPrimaryConnection(connectionId) {
+      return rpc("protect_whatsapp_primary_connection", { p_connection_id: connectionId });
     },
     getConnectionPurgeState(connectionId) {
       return rpc("get_whatsapp_connection_purge_state", { p_connection_id: connectionId });

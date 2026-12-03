@@ -2185,7 +2185,26 @@ export class MultiSessionRuntime {
     });
   }
 
+  /**
+   * Registra a conexão principal (`WHATSAPP_CONNECTION_ID`) como protegida no
+   * banco. Com isso nem a RPC de solicitação nem a de purga aceitam a
+   * principal, por qualquer caminho. Idempotente e não bloqueia o boot: a
+   * recusa local em `purgeConnection` continua valendo de qualquer forma.
+   */
+  async ensurePrimaryProtected() {
+    const primary = this.config.connectionId;
+    if (!isConnectionId(primary) || typeof this.supabase?.protectPrimaryConnection !== "function") return false;
+    try {
+      await this.supabase.protectPrimaryConnection(primary);
+      return true;
+    } catch {
+      this.logger.warn("Could not register the primary WhatsApp connection as purge-protected.");
+      return false;
+    }
+  }
+
   async init() {
+    await this.ensurePrimaryProtected();
     await this.journal.init();
     // Recover a crash between the durable WhatsApp receipt and WAL staging.
     await this.recoverDeliveredOutboundReceipts();
@@ -2849,6 +2868,10 @@ export class MultiSessionRuntime {
       return error;
     };
 
+    // 0. Reafirma a proteção da principal no banco (idempotente). Fica aqui,
+    //    depois de `purgeRuns.set`, para não abrir janela de concorrência.
+    await this.ensurePrimaryProtected();
+
     // 1. Validação (nenhuma alteração ainda).
     let state;
     try {
@@ -2858,6 +2881,10 @@ export class MultiSessionRuntime {
     }
     const report = state?.report ?? {};
     const blockers = Array.isArray(report.blockers) ? report.blockers : [];
+    if (state?.purge_protected === true) {
+      // Registrada como principal no banco: nunca trava, para ou apaga.
+      throw new PairingError("primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
+    }
     if (!state?.exists && !state?.purge_recorded) {
       throw new PairingError("connection_not_found", "Conexão não encontrada.", 404);
     }
@@ -2987,6 +3014,9 @@ export class MultiSessionRuntime {
     } catch (error) {
       const code = typeof error?.code === "string" ? error.code : "purge_rpc_failed";
       layers.database = { status: "failed", reason: code };
+      if (code === "primary_connection_protected") {
+        throw fail("database", "primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
+      }
       const blocked = code === "purge_blocked";
       throw fail(
         "database",
