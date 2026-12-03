@@ -1076,7 +1076,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const groups = useMemo(() => groupIntoBoard(conversations, filters), [conversations, filters]);
   const summary = useMemo(() => summarizeBoard(conversations), [conversations]);
   const connectionAlerts = useMemo(
-    () => connections.filter((connection) => connection.id === connectionId && connection.connection_status === "error").length,
+    () => connections.filter((connection) => isConnectionInPhoneScope(phoneScope, connection.id, authorizedIds) && connection.connection_status === "error").length,
     [connections, connectionId],
   );
 

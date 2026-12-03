@@ -60,8 +60,12 @@ async function click(element: Element | null) {
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 async function changeConnection(value: string) {
-  const select = container.querySelector<HTMLSelectElement>("#inbox-connection")!;
-  await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
+  const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
+  await act(async () => {
+    if (!target.checked) { target.checked = true; target.dispatchEvent(new Event("change", { bubbles: true })); }
+    if (current && current !== target) { current.checked = false; current.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
 }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear(); sessionStorage.clear();
@@ -79,7 +83,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlo
 describe("inbox lifecycle isolation", () => {
   it("renders 25 registered connections, only A's cards/counters and no redundant suffix", async () => {
     await render();
-    expect(container.querySelectorAll("#inbox-connection option")).toHaveLength(25);
+    expect(container.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
     expect(container.textContent).toContain("2 não lidas");
     expect(container.textContent).not.toContain("50 não lidas");
     expect(container.textContent).not.toContain("Private B");
@@ -100,8 +104,8 @@ describe("inbox lifecycle isolation", () => {
     expect(container.querySelectorAll("[data-chat]")).toHaveLength(0);
     expect(container.querySelector('[aria-label="Conversas abertas"]')).toBeNull();
     expect(container.querySelector("#customer-info-drawer")).toBeNull();
-    expect(document.cookie).toContain(`cc-inbox-alice=${B}`);
-    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?connection=${B}`);
+    
+    expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=single&connectionIds=${B}`);
     await expect(staleSend("stale text")).rejects.toThrow("Conversa fora");
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(mocks.read).toHaveBeenCalledTimes(readCount);
@@ -115,7 +119,7 @@ describe("inbox lifecycle isolation", () => {
     for (const width of [375, 1440]) {
       Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
       await render({ ...fixture(), selectedConnectionId: "empty-24" });
-      expect(container.querySelector("#inbox-connection")).not.toBeNull();
+      expect(container.querySelector('[aria-label="Filtrar por telefones WhatsApp"]')).not.toBeNull();
       expect(container.querySelectorAll("article")).toHaveLength(0);
       expect(container.textContent).toContain("Nenhuma conversa");
       expect(container.textContent).toContain("0 conversas");

@@ -120,7 +120,7 @@ export function TopBar({
               {connections.map((connection, index) => {
                 const checked = phoneScope.mode !== "all" && phoneScope.connectionIds.includes(connection.id);
                 return <label key={connection.id} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-surface-2">
-                  <input type="checkbox" checked={checked} onChange={(event) => {
+                  <input type="checkbox" data-connection-id={connection.id} checked={checked} onChange={(event) => {
                     const next = event.target.checked ? [...(phoneScope.mode === "all" ? [] : phoneScope.connectionIds), connection.id] : phoneScope.connectionIds.filter((id) => id !== connection.id);
                     if (next.length) onPhoneScopeChange({ mode: next.length === 1 ? "single" : "multiple", connectionIds: next });
                   }} />
