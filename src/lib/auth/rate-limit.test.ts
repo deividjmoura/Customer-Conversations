@@ -163,6 +163,24 @@ describe("rate-limit compartilhado e extração segura de IP", () => {
     expect(keys.ipKey).toBeNull();
   });
 
+  it("usa X-Real-IP sanitizado pela borda pública Railway somente com opt-in explícito", () => {
+    vi.stubEnv("RAILWAY_ENVIRONMENT", "production");
+    vi.stubEnv("TRUST_RAILWAY_EDGE_HEADERS", "1");
+    const headers = new Headers({
+      "x-real-ip": "::ffff:203.0.113.77",
+      "x-forwarded-for": "198.51.100.1, 198.51.100.2",
+    });
+    expect(extractTrustedClientIp(headers)).toBe("203.0.113.77");
+
+    // Sem o opt-in, cabeçalhos Railway não são presumidos confiáveis.
+    vi.stubEnv("TRUST_RAILWAY_EDGE_HEADERS", "0");
+    expect(extractTrustedClientIp(headers)).toBeNull();
+
+    // Um X-Real-IP inválido nunca vira chave de rate limit.
+    vi.stubEnv("TRUST_RAILWAY_EDGE_HEADERS", "1");
+    expect(extractTrustedClientIp(new Headers({ "x-real-ip": "not-an-ip" }))).toBeNull();
+  });
+
   it("lê o salto confiável da direita para a esquerda em TRUSTED_PROXY_DEPTH=1 e =2, ignorando prefixos falsos ou cadeias curtas", () => {
     vi.stubEnv("TRUSTED_PROXY_DEPTH", "1");
     const directEdgeHeaders = new Headers({
