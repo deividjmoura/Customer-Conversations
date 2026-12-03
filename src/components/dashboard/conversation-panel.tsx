@@ -826,7 +826,7 @@ export function ConversationPanel({
   };
 
   const hasTags = (conversation.tag_ids?.length ?? 0) > 0;
-  const chatType = chatType;
+  const chatType = conversation.chat_type ?? "direct";
 
   return (
     <section

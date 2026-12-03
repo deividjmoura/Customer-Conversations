@@ -95,7 +95,7 @@ function extractPayload(message) {
 function phoneFromJid(jid) {
   if (typeof jid !== "string" || !jid.endsWith("@s.whatsapp.net")) return null;
   const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
-  return /^[1-9]\d{7,14}$/.test(digits) ? \`+\${digits}\` : null;
+  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
 }
 
 function classifyChat(key) {
