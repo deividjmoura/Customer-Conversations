@@ -1,7 +1,7 @@
 "use client";
 
 import { inboxUrl, resolveConnectionId } from "@/lib/inbox-scope";
-import { createPhoneEventGate, isConnectionInPhoneScope, type PhoneScope } from "@/lib/phone-scope";
+import { createPhoneEventGate, isConnectionInPhoneScope, normalizePhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -137,7 +137,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
   // Estado sincronizado com o servidor (router.refresh após escritas).
   const connectionId = data.selectedConnectionId ?? resolveConnectionId(data.connections);
-  const phoneScope = controlledScope ?? data.phoneScope ?? { mode: "single", connectionIds: connectionId ? [connectionId] : [] };
+  const initialPhoneScope = controlledScope ?? data.phoneScope ?? { mode: "single", connectionIds: connectionId ? [connectionId] : [] };
+  const [phoneScope, setPhoneScope] = useState<PhoneScope>(() => normalizePhoneScope(initialPhoneScope));
   const authorizedIds = data.connections.map((connection) => connection.id);
   const ownerKey = `${data.organizationId ?? "demo"}:${data.preferenceKey ?? data.userEmail ?? "anonymous"}`;
   const gateRef = useRef<{ owner: string; gate: ReturnType<typeof createPhoneEventGate> } | null>(null);
@@ -183,6 +184,19 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     }
     router.push(inboxUrl(nextId, conversationId, archived));
   }, [data.preferenceKey, data.archived, connectionId, router, eventGate]);
+  const navigatePhoneScope = useCallback((nextScope: PhoneScope, archived = Boolean(data.archived)) => {
+    const normalized = normalizePhoneScope(nextScope);
+    if (normalized.mode !== "all" && normalized.connectionIds.length === 0) return;
+    setPhoneScope(normalized);
+    eventGate.update(normalized, authorizedIds);
+    setSwitching(true);
+    const params = new URLSearchParams();
+    params.set("mode", normalized.mode);
+    if (normalized.mode !== "all") params.set("connectionIds", normalized.connectionIds.join(","));
+    if (archived) params.set("archived", "1");
+    router.push("/dashboard?" + params.toString());
+  }, [data.archived, eventGate, router, authorizedIds.join(",")]);
+
   const [tags, setTags] = useState(data.tags);
   const [quickReplies, setQuickReplies] = useState(data.quickReplies);
   const [connections, setConnections] = useState(data.connections);
@@ -1287,9 +1301,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           sellers={data.sellers}
           connections={connections}
           connectionId={connectionId}
-          onConnectionChange={(id) => navigateInbox(id)}
+          phoneScope={phoneScope}
+          onPhoneScopeChange={(next) => navigatePhoneScope(next)}
           archived={Boolean(data.archived)}
-          onArchivedChange={(archived) => { if (connectionId) navigateInbox(connectionId, archived); }}
+          onArchivedChange={(archived) => navigatePhoneScope(phoneScope, archived)}
           tags={tags}
           mode={data.mode}
           notificationPreferences={notificationPreferences}
