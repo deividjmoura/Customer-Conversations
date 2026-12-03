@@ -576,7 +576,7 @@ export function MessageComposer({
             placeholder={
               selectedFile
                 ? "Adicione uma legenda opcional..."
-  : "Sua mensagem..."
+                : "Sua mensagem..."
             }
             aria-label={canSend ? "Mensagem" : "Rascunho de mensagem"}
             onChange={(event) => {
