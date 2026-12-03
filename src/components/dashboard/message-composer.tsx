@@ -358,8 +358,12 @@ export function MessageComposer({
                     ]);
                     const mimeType = file.type.split(";")[0].toLowerCase();
                     if (file.size > 25 * 1024 * 1024) {
+                      setSelectedFile(null);
+                      setMediaRequestId(null);
                       setRecordingError("O arquivo excede o limite de 25 MB.");
                     } else if (!allowedTypes.has(mimeType)) {
+                      setSelectedFile(null);
+                      setMediaRequestId(null);
                       setRecordingError("Este formato de arquivo não é suportado.");
                     } else {
                       setSelectedFile(file);
