@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync as fsExistsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -109,6 +110,7 @@ async function createRuntime({
   config = {},
   connectionId = null,
   multiSession = true,
+  fsOps = undefined,
   downloadMedia = async () => Readable.from([Buffer.from("media")]),
   logger = silentLogger,
 } = {}) {
@@ -117,9 +119,10 @@ async function createRuntime({
   const socketOptions = [];
   const supabase = createFakeSupabase({ connections, phones });
   const runtime = new MultiSessionRuntime({
-    config: { authDir, connectionId, multiSession, enabled: true },
+    config: { authDir, connectionId, multiSession, enabled: true, ...config },
     supabase,
     logger,
+    fsOps,
     resolveVersion: async () => null,
     makeSocket: (options) => {
       const socket = createFakeSocket();
@@ -1405,14 +1408,67 @@ test("parear diretamente após disconnect em memória funciona sem exigir reconn
   assert.equal((await runtime.status(SECOND_ID)).explicitlyDisconnected, false);
 });
 
-test("forceReset permite gerar novo código em sessão desconectada registrada, mas protege sessão ativa", async () => {
+test("forceReset preserva sessão secundária registrada válida mesmo quando desconectada", async () => {
   const { runtime, authDir, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
     phones: { [SECOND_ID]: SECOND_PHONE },
   });
-  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+  const secondDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(secondDir, { registered: true });
+  await runtime.disconnect(SECOND_ID);
 
-  // Com forceReset em sessão NÃO conectada: limpa credencial antiga e gera código em um único passo.
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: true }),
+    (error) => error.code === "session_already_registered" && error.status === 409,
+  );
+
+  const preserved = JSON.parse(await readFile(join(secondDir, "creds.json"), "utf8"));
+  assert.equal(preserved.registered, true, "sessão registrada desconectada válida nunca deve ser apagada por forceReset");
+  assert.equal(sockets.length, 0);
+});
+
+test("forceReset nunca apaga a sessão principal (legacy), mesmo desconectada e marcada com loggedOut", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+  });
+  await writeCreds(authDir, { registered: true });
+  await writeFile(join(authDir, SESSION_MARKERS.loggedOut), new Date().toISOString(), "utf8");
+  await runtime.disconnect(LEGACY_ID);
+
+  await assert.rejects(
+    () => runtime.requestPairing(LEGACY_ID, MAIN_PHONE, { forceReset: true }),
+    (error) => error.code === "session_already_registered" && error.status === 409,
+  );
+
+  const preserved = JSON.parse(await readFile(join(authDir, "creds.json"), "utf8"));
+  assert.equal(preserved.registered, true, "sessão principal nunca pode ser limpa automaticamente no pareamento");
+  assert.equal(sockets.length, 0);
+});
+
+test("forceReset só limpa sessão secundária invalidada após validar telefone, e protege sessão ativa", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const secondDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(secondDir, { registered: true });
+  await writeFile(join(secondDir, SESSION_MARKERS.loggedOut), new Date().toISOString(), "utf8");
+
+  // Telefone divergente não pode apagar nem mesmo credenciais invalidadas.
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, MAIN_PHONE, { forceReset: true }),
+    (error) => error.code === "phone_mismatch" && error.status === 400,
+  );
+  assert.ok(await stat(join(secondDir, "creds.json")).catch(() => null));
+
+  // Sem forceReset explícito, sessão registrada invalidada exige decisão explícita.
+  await assert.rejects(
+    () => runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: false }),
+    (error) => error.code === "session_already_registered" && error.status === 409,
+  );
+
+  // Com forceReset explícito em sessão secundária desconectada E invalidada: limpa e gera código.
   const pairing = runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: true });
   assert.equal(await waitFor(() => sockets.length === 1), true);
   await sockets[0].emit("connection.update", { connection: "connecting" });
@@ -1427,6 +1483,61 @@ test("forceReset permite gerar novo código em sessão desconectada registrada, 
     () => runtime.requestPairing(SECOND_ID, SECOND_PHONE, { forceReset: true }),
     (error) => error.code === "session_already_registered" && error.status === 409,
   );
+});
+
+test("falha na redefinição de sessão propaga auth_reset_failed (500) e preserva estado registrado em disco", async () => {
+  let failRm = true;
+  const { runtime, authDir } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    fsOps: {
+      mkdir,
+      readdir,
+      readFile,
+      stat,
+      writeFile,
+      existsSync: fsExistsSync,
+      async rm(target, options) {
+        if (failRm) {
+          throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        }
+        return rm(target, options);
+      },
+    },
+  });
+  const secondDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(secondDir, { registered: true });
+
+  await assert.rejects(
+    () => runtime.reset(SECOND_ID, true),
+    (error) => error.code === "auth_reset_failed" && error.status === 500,
+  );
+
+  const statusAfterFailure = await runtime.status(SECOND_ID);
+  assert.equal(statusAfterFailure.registered, true, "estado registrado deve permanecer consistente após falha de I/O");
+  assert.equal(runtime.getSession(SECOND_ID).authResetInProgress, false);
+
+  failRm = false;
+  const recovered = await runtime.reset(SECOND_ID, true);
+  assert.equal(recovered.accepted, true);
+  await runtime.shutdown();
+});
+
+test("redefinição confirmada da sessão principal preserva diretórios de conexões secundárias", async () => {
+  const { runtime, authDir } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE, [SECOND_ID]: SECOND_PHONE },
+  });
+  await writeCreds(authDir, { registered: true });
+  const secondDir = join(authDir, "connections", SECOND_ID);
+  await writeCreds(secondDir, { registered: true });
+
+  const result = await runtime.reset(LEGACY_ID, true);
+  assert.equal(result.accepted, true);
+  assert.equal(await stat(join(authDir, "creds.json")).catch(() => null), null);
+  const secondCreds = JSON.parse(await readFile(join(secondDir, "creds.json"), "utf8"));
+  assert.equal(secondCreds.registered, true, "reset da sessão principal nunca deve apagar conexões secundárias");
+  await runtime.shutdown();
 });
 
 test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolvendo LIDs", async () => {
@@ -1512,7 +1623,6 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   assert.equal(runtime.metrics.contactSyncFailed, 0);
   await runtime.shutdown();
 });
-
 
 test("ingere mensagens de grupos e listas de transmissão sem criar clientes fictícios", async () => {
   const { runtime, authDir, sockets, supabase } = await createRuntime({
