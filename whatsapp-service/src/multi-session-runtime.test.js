@@ -883,6 +883,7 @@ test("divergência de identidade grava marcador só em conexão secundária", as
 
   const foreign = { user: { id: "5547911112222@s.whatsapp.net" }, end() {} };
   const secondary = runtime.getSession(SECOND_ID);
+  secondary.socket = foreign;
   await secondary.handleOpen(foreign);
 
   assert.equal(
@@ -894,7 +895,8 @@ test("divergência de identidade grava marcador só em conexão secundária", as
   assert.equal(secondaryStatus.identityRejected, true);
 
   const legacy = runtime.getSession(LEGACY_ID);
-  await legacy.handleOpen({ user: { id: "5547911112223@s.whatsapp.net" }, end() {} });
+  legacy.socket = { user: { id: "5547911112223@s.whatsapp.net" }, end() {} };
+  await legacy.handleOpen(legacy.socket);
   const legacyMarker = await stat(join(authDir, SESSION_MARKERS.identityRejected)).catch(() => null);
   assert.equal(legacyMarker, null, "o número principal nunca deixa de ser restaurado por cadastro divergente");
 });

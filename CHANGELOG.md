@@ -12,6 +12,7 @@
 - Relatório SQL somente leitura para auditoria de origem histórica e testes PostgreSQL 16 de isolamento, reconexão e arquivamento.
 
 ### Changed
+- Serviço WhatsApp reutiliza a identidade cadastrada por conexão/sessão, com promise compartilhada, TTL de 60 segundos e invalidação no ciclo de vida; replay deixa de consultar a RPC por registro.
 - Retirados os controles fora do escopo: novo atendimento, bloqueio, exclusão e exportação parcial.
 - Conflitos com a `main` resolvidos preservando os ajustes aprovados de mídia, o refresh não bloqueante do envio e as proteções de identidade/conexão; fixtures de mídia declaram a conta observada.
 - Paleta WhatsApp com escopo exclusivo do workspace/diálogos; rail modular, quadro, dock/split, mídia privada e pipeline de envio/reconciliação preservados.
@@ -20,6 +21,7 @@
 - Cartões deixam de repetir o sufixo do telefone; ações de arquivamento usam ícones compactos com rótulo acessível.
 
 ### Security
+- Cache de identidade descarta falhas/timeouts e respostas de gerações antigas; cada registro bruto continua exigindo `ownerJids` originais e confirmação antes do envio à ingestão, sem herdar o dono do socket atual.
 - Recursos não expostos pelo backend (presença, digitando, QR, bloqueio e exclusão) ficam fora do escopo; nenhum indicador ou capacidade de backend é simulado.
 - Preview embutido exige flag explícita em desenvolvimento; CSP e bloqueio de iframe de produção permanecem ativos.
 - Ações da caixa de entrada informam a conexão esperada e são verificadas com RLS antes de leitura/envio; autorizações existentes continuam obrigatórias.
