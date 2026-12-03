@@ -227,17 +227,18 @@ test("envia mídia para bucket privado e associa o objeto à mensagem", async ()
       CONFIG.connectionId,
       "MSG:123",
       Buffer.from("fake-image-bytes"),
-      { mimeType: "image/jpeg", filename: "foto.jpg", isGif: false },
+      { mimeType: "image/jpeg", filename: "foto.jpg", isGif: false, chatJid: "120363012345678901@g.us" },
     );
     assert.match(result.storagePath, new RegExp(`^${CONFIG.connectionId}/`));
     assert.match(stub.calls[0].url, /\/storage\/v1\/object\/whatsapp-media\//);
     assert.equal(stub.calls[0].init.method, "POST");
     assert.equal(stub.calls[0].init.headers["Content-Type"], "image/jpeg");
     assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
-    assert.match(stub.calls[1].url, /attach_baileys_message_media$/);
+    assert.match(stub.calls[1].url, /attach_baileys_message_media_v2$/);
     assert.equal(stub.calls[1].body.p_status, "ready");
     assert.equal(stub.calls[1].body.p_storage_path, result.storagePath);
     assert.equal(stub.calls[1].body.p_external_message_id, "MSG:123");
+    assert.equal(stub.calls[1].body.p_chat_jid, "120363012345678901@g.us");
   } finally {
     stub.restore();
   }
