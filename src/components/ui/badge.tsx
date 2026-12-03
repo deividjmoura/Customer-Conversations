@@ -64,7 +64,7 @@ export function Badge({ children, variant = "default", tone, dot, icon, classNam
   );
 }
 
-/** Selo de estado com ponto colorido (ou ícone contextual) e texto explícito. */
+/** Estado operacional em texto; ícone contextual quando necessário, sem ponto decorativo. */
 export function StatusPill({
   tone,
   label,
@@ -92,9 +92,7 @@ export function StatusPill({
         <span className="shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>
       ) : offline ? (
         <WifiOffIcon className="h-3.5 w-3.5 shrink-0" />
-      ) : (
-        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_CLASSES[tone])} aria-hidden />
-      )}
+      ) : null}
       {label}
     </span>
   );

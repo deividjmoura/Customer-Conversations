@@ -10,17 +10,15 @@ interface AvatarProps {
   src?: string | null;
   size?: AvatarSize;
   className?: string;
-  /** Ponto de presença: verde quando a conexão está ativa. */
-  statusDot?: "online" | "offline" | null;
 }
 
-const SIZES: Record<AvatarSize, { box: string; text: string; dot: string }> = {
-  xs: { box: "h-6 w-6", text: "text-[10px]", dot: "h-2 w-2" },
-  sm: { box: "h-9 w-9", text: "text-caption", dot: "h-2.5 w-2.5" },
-  md: { box: "h-10 w-10", text: "text-aux", dot: "h-2.5 w-2.5" },
-  lg: { box: "h-12 w-12", text: "text-body", dot: "h-3 w-3" },
-  xl: { box: "h-16 w-16", text: "text-lg", dot: "h-3.5 w-3.5" },
-  "2xl": { box: "h-[72px] w-[72px]", text: "text-xl", dot: "h-3.5 w-3.5" },
+const SIZES: Record<AvatarSize, { box: string; text: string }> = {
+  xs: { box: "h-6 w-6", text: "text-[10px]" },
+  sm: { box: "h-9 w-9", text: "text-caption" },
+  md: { box: "h-10 w-10", text: "text-aux" },
+  lg: { box: "h-12 w-12", text: "text-body" },
+  xl: { box: "h-16 w-16", text: "text-lg" },
+  "2xl": { box: "h-[72px] w-[72px]", text: "text-xl" },
 };
 
 const AVATAR_TINT_CLASSES = [
@@ -55,7 +53,7 @@ function extractDisplayGlyph(name: string | null | undefined): { text: string; i
  * Avatar circular determinístico (24, 32, 40, 48, 64px) sobre os 5 tints
  * da paleta Lagom Fjord, preservando fotos e emojis iniciais.
  */
-export function Avatar({ name, src, size = "md", className, statusDot }: AvatarProps) {
+export function Avatar({ name, src, size = "md", className }: AvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const scale = SIZES[size];
   const tintClass = AVATAR_TINT_CLASSES[avatarTintIndex(name)];
@@ -90,15 +88,6 @@ export function Avatar({ name, src, size = "md", className, statusDot }: AvatarP
         >
           {glyph.text}
         </span>
-      )}
-      {statusDot === "online" && (
-        <span
-          className={cn(
-            "absolute -bottom-0.5 -right-0.5 rounded-full bg-ok ring-2 ring-surface",
-            scale.dot,
-          )}
-          title="Sessão ativa"
-        />
       )}
     </span>
   );

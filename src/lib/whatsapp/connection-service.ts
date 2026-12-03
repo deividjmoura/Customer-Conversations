@@ -94,43 +94,51 @@ const TLS_CODES = new Set([
   "ERR_SSL_WRONG_VERSION_NUMBER",
 ]);
 
-function collectCauseChain(error: unknown): unknown[] {
-  const chain: unknown[] = [];
-  let current = error;
-  for (let depth = 0; current instanceof Error && depth < 5; depth += 1) {
-    chain.push(current);
-    current = (current as Error & { cause?: unknown }).cause;
+// Nunca registre nomes/códigos arbitrários: bibliotecas podem colocar dados
+// privados nesses campos (inclusive quando a exceção nem é um Error).
+const SAFE_ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "SyntaxError", "DOMException",
+  "TimeoutError", "AbortError", "AggregateError",
+]);
+const TIMEOUT_CODES = new Set(["ETIMEDOUT", "ESOCKETTIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+const SAFE_CAUSE_CODES = new Set([
+  ...DNS_CODES, ...REFUSED_CODES, ...RESET_CODES, ...UNREACHABLE_CODES,
+  ...TLS_CODES, ...TIMEOUT_CODES,
+]);
+
+function collectCauseChain(error: unknown): Record<string, unknown>[] {
+  const chain: Record<string, unknown>[] = [];
+  const pending: unknown[] = [error];
+  const seen = new Set<unknown>();
+  // Node/undici pode usar AggregateError em conexões IPv4/IPv6. Percorra
+  // ambas as formas, com limite e detecção de ciclos.
+  while (pending.length && chain.length < 16) {
+    const current = pending.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const entry = current as Record<string, unknown>;
+    chain.push(entry);
+    if (entry.cause) pending.push(entry.cause);
+    if (Array.isArray(entry.errors)) pending.push(...entry.errors.slice(0, 16));
   }
   return chain;
 }
 
 export function classifyNetworkError(error: unknown): NetworkFailureClassification {
   const chain = collectCauseChain(error);
-  const errorName = error instanceof Error ? error.name : typeof error === "string" ? error : "Unknown";
+  const name = chain[0]?.name;
+  const errorName = typeof name === "string" && SAFE_ERROR_NAMES.has(name) ? name : "Unknown";
 
-  // `AbortSignal.timeout()` rejeita com DOMException TimeoutError (Node ≥17.3).
-  const timedOut =
-    error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
-  if (timedOut) return { code: "timeout", errorName: error.name, causeCode: "" };
-
-  let causeCode = "";
-  for (const candidate of chain) {
-    const code = (candidate as NodeJS.ErrnoException)?.code;
-    if (typeof code === "string" && code) {
-      causeCode = code;
-      break;
-    }
-  }
-
+  const timedOut = chain.some((entry) => entry.name === "TimeoutError" || entry.name === "AbortError");
+  const rawCode = chain.find((entry) => typeof entry.code === "string" && SAFE_CAUSE_CODES.has(entry.code))?.code;
+  const causeCode = typeof rawCode === "string" ? rawCode : "";
   let code: NetworkFailureCode = "network_error";
-  if (causeCode) {
-    if (DNS_CODES.has(causeCode)) code = "dns_failure";
-    else if (REFUSED_CODES.has(causeCode)) code = "connection_refused";
-    else if (RESET_CODES.has(causeCode)) code = "connection_reset";
-    else if (UNREACHABLE_CODES.has(causeCode)) code = "network_unreachable";
-    else if (TLS_CODES.has(causeCode) || causeCode.startsWith("ERR_TLS") || causeCode.startsWith("CERT_"))
-      code = "tls_error";
-  }
+  if (timedOut || TIMEOUT_CODES.has(causeCode)) code = "timeout";
+  else if (DNS_CODES.has(causeCode)) code = "dns_failure";
+  else if (REFUSED_CODES.has(causeCode)) code = "connection_refused";
+  else if (RESET_CODES.has(causeCode)) code = "connection_reset";
+  else if (UNREACHABLE_CODES.has(causeCode)) code = "network_unreachable";
+  else if (TLS_CODES.has(causeCode)) code = "tls_error";
 
   return { code, errorName, causeCode };
 }
@@ -285,9 +293,9 @@ export async function callConnectionService(
     const scoped = await call(`/connections/${connectionId}/${action}`);
     if (scoped.status === 404 && allowLegacyFallback && connectionId === defaultConnectionId) {
       const legacy = await call(`/${action}`);
-      return finish(legacy);
+      return await finish(legacy);
     }
-    return finish(scoped);
+    return await finish(scoped);
   } catch (error) {
     // Issue #27: a exceção original nunca é descartada sem diagnóstico.
     // DNS (ENOTFOUND/EAI_AGAIN), recusa (ECONNREFUSED), timeout e erros HTTP

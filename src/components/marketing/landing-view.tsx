@@ -180,7 +180,7 @@ export function LandingView({ demoMode }: LandingViewProps) {
                   {/* Cabeçalho clicável da conversa */}
                   <div className="flex items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-3">
-                      <Avatar name="Marina Costa" size="md" statusDot="online" />
+                      <Avatar name="Marina Costa" size="md" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-body font-semibold text-ink">Marina Costa</span>
