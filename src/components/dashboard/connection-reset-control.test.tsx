@@ -223,7 +223,7 @@ describe("ConnectionResetControl e ConnectionDeleteControl", () => {
     });
 
     const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
-    expect(menuItems.map((item) => item.textContent?.trim())).toEqual(["Excluir conexão"]);
+    expect(menuItems.map((item) => item.textContent?.trim())).toEqual(["Excluir conexão", "Excluir permanentemente"]);
     expect(document.body.textContent).not.toContain("Redefinir sessão");
 
     act(() => {

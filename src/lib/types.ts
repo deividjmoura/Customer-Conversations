@@ -157,6 +157,8 @@ export interface ConnectionOverview {
   service_registered: boolean | null;
   service_pairing_pending: boolean | null;
   service_last_close_code: number | null;
+  /** Exclusão definitiva solicitada (0039): conexão bloqueada até concluir. */
+  deletion_requested_at?: string | null;
 }
 
 export interface DashboardData {

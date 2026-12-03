@@ -53,7 +53,7 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
       <Button
         size="sm"
         variant="danger"
-        disabled={busy || connection.service_connected === true}
+        disabled={busy || connection.service_connected === true || Boolean(connection.deletion_requested_at)}
         onClick={() => { setOpen(true); setError(null); }}
       >
         {connection.service_connected === true ? "Desconecte para redefinir" : "Redefinir sessão"}

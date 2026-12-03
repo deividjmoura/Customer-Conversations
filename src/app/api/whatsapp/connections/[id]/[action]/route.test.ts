@@ -12,7 +12,7 @@ const SITE = "https://customer-conversations.example";
 
 // Supabase client mock: `rpc` (disconnect/reconnect) + `from()` (verificação
 // de pertencimento RLS-scoped usada pelo reset).
-let ownedRow: { id: string } | null = { id: CONNECTION_ID };
+let ownedRow: { id: string; deletion_requested_at?: string | null } | null = { id: CONNECTION_ID };
 let ownershipError: { message: string } | null = null;
 const supabase = {
   rpc: vi.fn(),
@@ -209,5 +209,24 @@ describe("POST /api/whatsapp/connections/[id]/[action]", () => {
     expect(payload.error).toContain("não encontrada nesta organização");
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
+  });
+  it("reconexão de conexão em exclusão definitiva é recusada pelo banco e não chega ao serviço", async () => {
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: "connection_deleting" } });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+    const response = await call("reconnect");
+    const payload = await response.json();
+    expect(response.status).toBe(409);
+    expect(payload.code).toBe("connection_deleting");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("redefinição de sessão de conexão em exclusão definitiva é bloqueada antes do serviço", async () => {
+    ownedRow = { id: CONNECTION_ID, deletion_requested_at: "2026-12-03T10:00:00Z" };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+    const response = await call("reset", { confirm: true });
+    const payload = await response.json();
+    expect(response.status).toBe(409);
+    expect(payload.code).toBe("connection_deleting");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

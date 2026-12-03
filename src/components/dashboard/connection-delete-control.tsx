@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/overlay";
 import { Alert } from "@/components/ui/feedback";
 import { DropdownMenu } from "@/components/ui/menu";
 import { TrashIcon } from "@/components/ui/icons";
+import { ConnectionPurgeDialog } from "./connection-purge-dialog";
 
 interface ConnectionDeleteControlProps {
   connection: ConnectionOverview;
@@ -23,6 +24,7 @@ export function ConnectionDeleteControl({
   onDeleted,
 }: ConnectionDeleteControlProps) {
   const [open, setOpen] = useState(false);
+  const [purgeOpen, setPurgeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,15 +55,23 @@ export function ConnectionDeleteControl({
     }
   };
 
+  const deleting = Boolean(connection.deletion_requested_at);
   const menuItems = [
     {
       label: "Excluir conexão",
       icon: <TrashIcon />,
       tone: "danger" as const,
+      disabled: deleting,
       onSelect: () => {
         setOpen(true);
         setError(null);
       },
+    },
+    {
+      label: deleting ? "Retomar exclusão permanente" : "Excluir permanentemente",
+      icon: <TrashIcon />,
+      tone: "danger" as const,
+      onSelect: () => setPurgeOpen(true),
     },
   ];
 
@@ -116,6 +126,14 @@ export function ConnectionDeleteControl({
           </Alert>
         )}
       </Dialog>
+
+      <ConnectionPurgeDialog
+        connection={connection}
+        open={purgeOpen}
+        onClose={() => setPurgeOpen(false)}
+        onPurged={onDeleted}
+        onChanged={onDeleted}
+      />
     </>
   );
 }

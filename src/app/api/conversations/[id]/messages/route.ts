@@ -142,6 +142,12 @@ export async function POST(
     if (message.includes("invalid_outbound_target")) {
       return NextResponse.json({ error: "Destino de envio inválido para esta conversa." }, { status: 422 });
     }
+    if (message.includes("connection_deleting")) {
+      return NextResponse.json(
+        { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
+        { status: 409 },
+      );
+    }
     // Função ausente (migração 0037 ainda não aplicada): cai no contrato
     // individual legado apenas se o erro não for de autorização.
     const functionMissing =
@@ -161,6 +167,12 @@ export async function POST(
       }
       if (legacyMessage.includes("customer_not_found")) {
         return NextResponse.json({ error: "O telefone do cliente não está em um formato válido para envio." }, { status: 422 });
+      }
+      if (legacyMessage.includes("connection_deleting")) {
+        return NextResponse.json(
+          { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
+          { status: 409 },
+        );
       }
       return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
     }

@@ -34,7 +34,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   // cadastro pertence ao tenant do administrador que iniciou a operação.
   const { data: connection, error: connectionError } = await guard.supabase
     .from("whatsapp_connections")
-    .select("id")
+    .select("id, deletion_requested_at")
     .eq("id", id)
     .maybeSingle();
   if (connectionError) {
@@ -43,6 +43,13 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   }
   if (!connection) {
     return NextResponse.json({ error: "Conexão não encontrada nesta organização." }, { status: 404 });
+  }
+
+  if ((connection as { deletion_requested_at?: string | null }).deletion_requested_at) {
+    return NextResponse.json(
+      { error: "Esta conexão está em exclusão definitiva. Use \"Excluir permanentemente\" para concluir.", code: "connection_deleting" },
+      { status: 409 },
+    );
   }
 
   let body: { expectedPhone?: unknown };

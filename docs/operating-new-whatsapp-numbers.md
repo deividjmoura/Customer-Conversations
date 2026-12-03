@@ -28,7 +28,9 @@ Antes de cadastrar qualquer número, o serviço Railway deve estar configurado:
 | `WHATSAPP_AUTH_DIR` | não | Padrão `/app/data/whatsapp-auth`. |
 
 No **app** (`.env.local` / produção): `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`
-e (opcional) `WHATSAPP_CONNECTION_ID`. O navegador **nunca** fala com o serviço —
+e (opcional) `WHATSAPP_CONNECTION_ID`. A exclusão definitiva de conexão exige
+também `WHATSAPP_CONNECTION_ID` e `SUPABASE_SERVICE_ROLE_KEY` (somente servidor) no app;
+ver `docs/whatsapp-connection-purge.md`. O navegador **nunca** fala com o serviço —
 token e URL ficam só no servidor.
 
 ## 2. Cadastrar e parear um novo número (painel)

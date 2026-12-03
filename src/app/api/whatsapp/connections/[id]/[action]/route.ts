@@ -52,6 +52,12 @@ export async function POST(
       if (message.includes("connection_not_found")) {
         return NextResponse.json({ error: "Conexão não encontrada nesta organização." }, { status: 404 });
       }
+      if (message.includes("connection_deleting")) {
+        return NextResponse.json(
+          { error: "Esta conexão está em exclusão definitiva e não pode ser reativada.", code: "connection_deleting" },
+          { status: 409 },
+        );
+      }
       if (message.includes("admin_required") || message.includes("not_authenticated")) {
         return NextResponse.json(
           { error: "Somente administradores podem gerenciar as conexões do WhatsApp." },
@@ -103,7 +109,7 @@ export async function POST(
   // organização, igual ao que disconnect/reconnect já garantem via RPC.
   const { data: owned, error: ownershipError } = await supabase
     .from("whatsapp_connections")
-    .select("id")
+    .select("id, deletion_requested_at")
     .eq("id", id)
     .maybeSingle();
   if (ownershipError) {
@@ -116,6 +122,20 @@ export async function POST(
     return NextResponse.json(
       { ok: false, action, connectionId: id, error: "Conexão não encontrada nesta organização." },
       { status: 404 },
+    );
+  }
+
+  if ((owned as { deletion_requested_at?: string | null }).deletion_requested_at) {
+    // Uma conexão em exclusão definitiva nunca volta a parear sozinha.
+    return NextResponse.json(
+      {
+        ok: false,
+        action,
+        connectionId: id,
+        error: "Esta conexão está em exclusão definitiva. Conclua a exclusão em vez de redefinir a sessão.",
+        code: "connection_deleting",
+      },
+      { status: 409 },
     );
   }
 
