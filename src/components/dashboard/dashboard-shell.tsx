@@ -700,38 +700,55 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
   } | null>(null);
 
   const handleForwardMessage = useCallback(
-    async (targetConversationId: string, requestId: string) => {
-      if (!forwardingState) return;
-      const response = await fetch(
-        `/api/conversations/${forwardingState.conversationId}/messages/${forwardingState.message.id}/forward`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ targetConversationId, requestId }),
-          cache: "no-store",
-        },
-      );
-      const result = (await response.json().catch(() => ({}))) as {
-        accepted?: boolean;
-        error?: string;
-      };
-      if (!response.ok || result.accepted !== true) {
-        throw new Error(result.error || "Não foi possível confirmar o encaminhamento.");
+    async (targetConversationIds: string[], requestIds: Record<string, string>) => {
+      if (!forwardingState) return { succeededIds: [], failed: targetConversationIds.map((targetId) => ({ targetId, error: "A conversa de origem não está mais disponível." })) };
+      const succeededIds: string[] = [];
+      const failed: Array<{ targetId: string; error: string }> = [];
+
+      for (const targetConversationId of targetConversationIds) {
+        const requestId = requestIds[targetConversationId];
+        if (!requestId) {
+          failed.push({ targetId: targetConversationId, error: "Identificador da tentativa não encontrado. Remova e selecione o contato novamente." });
+          continue;
+        }
+        try {
+          const response = await fetch(
+            `/api/conversations/${forwardingState.conversationId}/messages/${forwardingState.message.id}/forward`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ targetConversationId, requestId }),
+              cache: "no-store",
+            },
+          );
+          const result = (await response.json().catch(() => ({}))) as { accepted?: boolean; error?: string };
+          if (!response.ok || result.accepted !== true) {
+            failed.push({ targetId: targetConversationId, error: result.error || "Não foi possível confirmar o encaminhamento." });
+            continue;
+          }
+          succeededIds.push(targetConversationId);
+          if (messagesRef.current[targetConversationId]) {
+            await fetchMessages(targetConversationId, { force: true });
+          }
+        } catch (err) {
+          failed.push({ targetId: targetConversationId, error: err instanceof Error ? err.message : "Falha de comunicação ao encaminhar." });
+        }
       }
 
-      if (messagesRef.current[targetConversationId]) {
-        await fetchMessages(targetConversationId, { force: true });
+      if (succeededIds.length > 0) {
+        const names = conversations
+          .filter((item) => succeededIds.includes(item.id))
+          .map((item) => item.customer_name);
+        setToast({
+          id: `forwarded-${requestIds[succeededIds[0]] ?? crypto.randomUUID()}`,
+          tone: "success",
+          message: succeededIds.length === 1
+            ? `Mensagem encaminhada para ${names[0] ?? "o contato"}.`
+            : `Mensagem encaminhada para ${succeededIds.length} contatos.`,
+        });
+        router.refresh();
       }
-      router.refresh();
-
-      const targetConv = conversations.find((item) => item.id === targetConversationId);
-      setToast({
-        id: `forwarded-${requestId}`,
-        tone: "success",
-        message: targetConv
-          ? `Mensagem encaminhada para ${targetConv.customer_name}.`
-          : "Mensagem encaminhada com sucesso.",
-      });
+      return { succeededIds, failed };
     },
     [conversations, fetchMessages, forwardingState, router],
   );

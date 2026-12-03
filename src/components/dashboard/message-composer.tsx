@@ -325,20 +325,6 @@ export function MessageComposer({
     }
   };
 
-  const openSuggestions = () => {
-    const separator = text.length > 0 && !/\s$/.test(text) ? " " : "";
-    const next = `${text}${separator}/`;
-    setText(next);
-    setTrigger(detectQuickReplyTrigger(next, next.length));
-    setActiveIndex(0);
-    window.requestAnimationFrame(() => {
-      const element = textareaRef.current;
-      if (!element) return;
-      element.focus({ preventScroll: true });
-      element.setSelectionRange(next.length, next.length);
-    });
-  };
-
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!popoverOpen) {
       if (event.key === "Escape") setTrigger(null);
@@ -582,16 +568,6 @@ export function MessageComposer({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={openSuggestions}
-            title="Respostas rápidas (/)"
-            aria-label="Inserir resposta rápida"
-            className="mb-1 inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-xs border border-line bg-surface-2 px-2 font-mono text-aux font-semibold text-ink-2 transition-colors hover:border-line-strong hover:text-primary"
-          >
-            /
-          </button>
-
           <textarea
             ref={textareaRef}
             value={text}
@@ -600,9 +576,7 @@ export function MessageComposer({
             placeholder={
               selectedFile
                 ? "Adicione uma legenda opcional..."
-                : canSend
-                  ? "Escreva uma mensagem... use / para respostas rápidas"
-                  : "Escreva um rascunho... use / para respostas rápidas"
+                : "Sua mensagem..."
             }
             aria-label={canSend ? "Mensagem" : "Rascunho de mensagem"}
             onChange={(event) => {

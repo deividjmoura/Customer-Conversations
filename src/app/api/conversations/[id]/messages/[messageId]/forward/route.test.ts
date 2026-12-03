@@ -119,6 +119,19 @@ describe("POST /api/conversations/[id]/messages/[messageId]/forward", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("bloqueia a própria conversa como destino antes de consultar a autorização", async () => {
+    const response = await makeForwardRequest({
+      targetConversationId: SOURCE_CONV_ID,
+      requestId: REQ_ID,
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "Escolha outra conversa: esta é a conversa atual.",
+    });
+    expect(supabaseMock.rpc).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("encaminha mensagem de texto validando escopo no banco e enviando requestId + isForwarded", async () => {
     const response = await makeForwardRequest({
       targetConversationId: TARGET_CONV_ID,
@@ -211,8 +224,16 @@ describe("POST /api/conversations/[id]/messages/[messageId]/forward", () => {
       ["source_message_not_found", 404],
       ["target_conversation_not_found", 404],
       ["target_chat_not_supported", 422],
+      ["target_chat_unsupported", 422],
+      ["unsupported_forward_type", 422],
       ["target_connection_not_connected", 409],
+      ["target_connection_inactive", 409],
       ["source_media_not_ready", 409],
+      ["source_media_unavailable", 409],
+      ["same_conversation_forward", 422],
+      ["empty_forward_message", 422],
+      ["customer_not_found", 422],
+      ["conversation_not_found", 404],
       ["Could not find the function public.authorize_message_forward", 503],
     ];
     for (const [rpcError, expectedStatus] of cases) {
