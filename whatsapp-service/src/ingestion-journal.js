@@ -46,7 +46,7 @@ export class IngestionJournal {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("invalid_journal_id");
     return join(this.directory, `${id}.wal`);
   }
-  async read(id) {
+  async read(id, { silent = false } = {}) {
     try {
       const bytes = await readFile(this.path(id));
       const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12));
@@ -57,8 +57,8 @@ export class IngestionJournal {
       });
     } catch (error) {
       if (error.code === "ENOENT") return null;
-      this.healthy = false;
-      this.unreadable += 1;
+      // A scan (e.g. GC) must not flip health; an operational read must.
+      if (!silent) { this.healthy = false; this.unreadable += 1; }
       throw error;
     }
   }
@@ -132,6 +132,32 @@ export class IngestionJournal {
     if (this.flushing) return this.flushing;
     this.flushing = this.flushOnce().finally(() => { this.flushing = null; });
     return this.flushing;
+  }
+  /**
+   * Remove records accepted by `predicate`. Used to bound disk growth of
+   * receipts whose outcome is already authoritative elsewhere (e.g. an outbound
+   * send whose DB row is durable). Unreadable/corrupt records are left for
+   * investigation and do NOT flip health (silent scan).
+   */
+  async prune(predicate) {
+    await this.init();
+    let removed = 0;
+    for (const file of (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))) {
+      const id = file.slice(0, -4);
+      let record;
+      try { record = await this.read(id, { silent: true }); } catch { continue; }
+      if (!record || !predicate(record)) continue;
+      await this.locked(id, async () => {
+        try {
+          await unlink(this.path(id));
+          await this.syncDirectory();
+          removed += 1;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+      });
+    }
+    return removed;
   }
   async flushOnce() {
     await this.init();

@@ -11,6 +11,7 @@ import {
   baileysCompatibleLogger,
   resolveWhatsAppVersion,
 } from "./multi-session-runtime.js";
+import { journalId } from "./ingestion-journal.js";
 import { SESSION_MARKERS } from "./multi-session-helpers.js";
 
 const LEGACY_ID = "11111111-1111-4111-8111-111111111111";
@@ -2274,4 +2275,99 @@ test("preflight de encaminhamento falho antes de sendMessage não prende UUID co
     assert.equal(result.messageId, "outbound-1");
     assert.equal(socket.sentMessages.length, 1);
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("gcOutboundReceipts descarta confirmação persistida antigo e preserva envio pendente", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  const receipts = runtime.outboundReceipts;
+  await receipts.init();
+  const persistedId = journalId(LEGACY_ID, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  await receipts.write(persistedId, {
+    hash: "h", state: "persisted",
+    event: { chat_jid: "5547991112222@s.whatsapp.net", external_message_id: "persisted-1", is_forwarded: false },
+    completion: null,
+    createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+  });
+  const sendingId = journalId(LEGACY_ID, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+  await receipts.write(sendingId, { hash: "h", state: "sending", createdAt: new Date().toISOString() });
+  await receipts.syncDirectory();
+  assert.equal((await readdir(`${authDir}/.outbound`)).filter((s) => s.endsWith(".wal")).length, 2);
+
+  const pruned = await runtime.gcOutboundReceipts({ graceMs: 5 * 60 * 1000 });
+  assert.equal(pruned, 1);
+  assert.equal(await receipts.read(persistedId, { silent: true }), null);
+  assert.notEqual(await receipts.read(sendingId, { silent: true }), null);
+  assert.equal((await readdir(`${authDir}/.outbound`)).filter((s) => s.endsWith(".wal")).length, 1);
+
+  await runtime.shutdown();
+  await removeRecoveryFiles(authDir);
+});
+
+test("envio tipado para grupo e lista de transmissão dispara ao JID canônico", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  const GROUP_JID = "120363000000000@g.us";
+  const BROADCAST_JID = "5547991234567@broadcast";
+
+  // Grupo: destino tipado via options.target.
+  const groupOutcome = await runtime.send(LEGACY_ID, null, "Olá grupo", {
+    requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f641",
+    target: { type: "group", jid: GROUP_JID },
+  });
+  assert.equal(groupOutcome.messageId, "outbound-1");
+  assert.equal(socket.sentMessages[0].jid, GROUP_JID);
+  assert.equal(groupOutcome.conversationPhone, null, "grupo não tem telefone de cliente");
+
+  // Lista de transmissão.
+  const broadcastOutcome = await runtime.send(LEGACY_ID, null, "Olá lista", {
+    requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f642",
+    target: { type: "broadcast", jid: BROADCAST_JID },
+  });
+  assert.equal(broadcastOutcome.messageId, "outbound-2");
+  assert.equal(socket.sentMessages[1].jid, BROADCAST_JID);
+  assert.equal(broadcastOutcome.conversationPhone, null);
+
+  // Destino inválido (tipo incoerente com JID) é rejeitado antes do disparo.
+  const socketCount = socket.sentMessages.length;
+  await assert.rejects(
+    () => runtime.send(LEGACY_ID, null, "x", {
+      requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f643",
+      target: { type: "group", jid: "5547991234567@s.whatsapp.net" },
+    }),
+    (error) => error.status === 400 && error.code === "invalid_send_request",
+  );
+  assert.equal(socket.sentMessages.length, socketCount, "nenhum disparo para destino inválido");
+
+  // Retry com a mesma chave e destino não reenvia (recibo durável #87).
+  const retry = await runtime.send(LEGACY_ID, null, "Olá grupo", {
+    requestId: "403311c6-34d2-49d0-a2f7-b8cd9b22f641",
+    target: { type: "group", jid: GROUP_JID },
+  });
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.messageId, "outbound-1");
+  assert.equal(socket.sentMessages.length, 2, "retry não dispara mensagem duplicada");
+
+  await runtime.shutdown();
+  await removeRecoveryFiles(authDir);
 });

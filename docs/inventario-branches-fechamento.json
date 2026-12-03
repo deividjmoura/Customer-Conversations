@@ -1,0 +1,191 @@
+{
+  "baseMain": "8153ac4cf85442c2ee8096fb3eb93fab7c4f2303",
+  "observedAtUTC": "2026-12-03T04:06:53.913755+00:00",
+  "note": "No branch deleted. Ancestry is not patch equivalence. Active sessions and exclusive work must be preserved.",
+  "branches": [
+    {
+      "branch": "arena/6f149502-customer-conversations",
+      "sha": "726e7c89cff1ab3a95a17345dafdf6c5fdaad839",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 15,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "arena/a542c8de-customer-conversations",
+      "sha": "dc25e52c5bf6433714d32a06e708bff024ba2536",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 200,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "arena/c18c7c5f-customer-conversations",
+      "sha": "14241ee7458df3acedda8c0e472c1dd8e6871627",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 164,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "arena/c247ac84-customer-conversations",
+      "sha": "8153ac4cf85442c2ee8096fb3eb93fab7c4f2303",
+      "behindMain": 0,
+      "exclusiveCommitsByAncestry": 0,
+      "ancestorOfMain": true,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "arena/d22e72ab-customer-conversations",
+      "sha": "d4990c8d63fbb9512cd3b11ea6bfc31924a4e1db",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 133,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "arena/da5e2f76-customer-conversations",
+      "sha": "669d8d17cd2a347da2e93c4d43d462a1a82a3feb",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 23,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "chore/77-remove-decorative-avatar-status-dot",
+      "sha": "f44f2fcb5167c221ed30092a147786a41858b5a9",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 123,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "chore/composer-placeholder-and-shortcuts",
+      "sha": "b76e8547f691ba9ddcf2ed260e3bd6e90b3e8c7c",
+      "behindMain": 0,
+      "exclusiveCommitsByAncestry": 5,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "docs/whatsapp-readonly-privacy",
+      "sha": "9ac17bfb42ef5d7e71a0c33f328c65ad2c8238d7",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 12,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "feat/62-outbound-media-and-audio",
+      "sha": "9f06fa2c50ef1581180c70b2acef5ee4313fb5b6",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 220,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "feat/63-whatsapp-profile-avatars",
+      "sha": "80ee972095ec98572640eef2241a02992d75f01e",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 127,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "feat/63-whatsapp-profile-avatars-mainline",
+      "sha": "7a5e5aa49453f67428aa97c7c74f9e07455e4961",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 126,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "feat/chat-list-customer-names-avatars",
+      "sha": "d01e3cafad364102d13302699fbfefc457367280",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 112,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "feat/multi-whatsapp-accounts-and-conversations-features",
+      "sha": "0a2d6bc18c5944af4254985faf7ee4cfb0e29ea7",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 173,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/0028-tenant-scoped-send-and-docs",
+      "sha": "5b2375c02b6373f65f929018f746da363218fda0",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 99,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/align-profile-migration-history",
+      "sha": "aa4fd363ec87c80b467a9441f4bfad6edfbdaed9",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 118,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/align-profile-migration-history-v2",
+      "sha": "bef0451675c8deea6999ecec8af77d538d983c07",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 120,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/clean-ui-and-group-broadcast-inbox",
+      "sha": "f6afd8fd7e6fef596033883508601cf9f26c7aa4",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 154,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/pairing-new-numbers",
+      "sha": "b12a8aa700ad65c12563d3bf86d5316241cd3368",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 163,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/scroll-and-outbound-origin",
+      "sha": "755fa45055b86ceacf4f048b48099cda57b645ab",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 168,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/tenant-guard-connection-reset-delete",
+      "sha": "50af66e3d95c61c46e8122e8e5c30ea69decf681",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 167,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "fix/whatsapp-session-reset-ui",
+      "sha": "6f1854c4d6d6f3b715d4140e147a9fffe8e46559",
+      "behindMain": 1,
+      "exclusiveCommitsByAncestry": 121,
+      "ancestorOfMain": false,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    },
+    {
+      "branch": "main",
+      "sha": "8153ac4cf85442c2ee8096fb3eb93fab7c4f2303",
+      "behindMain": 0,
+      "exclusiveCommitsByAncestry": 0,
+      "ancestorOfMain": true,
+      "decision": "preserve_pending_patch_and_active_session_review"
+    }
+  ]
+}

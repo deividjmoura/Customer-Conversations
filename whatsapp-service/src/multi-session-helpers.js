@@ -221,3 +221,74 @@ export function pairingErrorPayload(error) {
     payload: { error: "Não foi possível concluir a operação de pareamento.", code: "pairing_failed" },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Destinos de envio tipados (individual | group | broadcast).
+// Regras puras portadas da branch #88 (outbox), sem dependência de outbox,
+// socket, banco ou timers — o runtime #87 (WAL/recibos) usa estas funções para
+// validar e normalizar o destino antes do disparo. `status@broadcast` nunca é
+// um destino de envio.
+// ---------------------------------------------------------------------------
+
+/** Tipos de destino de envio aceitos (contrato compartilhado com a RPC). */
+export const SEND_TARGET_TYPES = Object.freeze(["individual", "group", "broadcast"]);
+
+const DIRECT_JID = /^[1-9][0-9]{7,14}@s\.whatsapp\.net$/;
+const GROUP_JID = /^[0-9-]+@g\.us$/;
+const BROADCAST_JID = /^[0-9-]+@broadcast$/;
+
+/** Classifica um JID canônico no tipo de conversa correspondente. */
+export function classifyJid(jid) {
+  if (typeof jid !== "string") return null;
+  if (DIRECT_JID.test(jid)) return "individual";
+  if (GROUP_JID.test(jid)) return "group";
+  if (BROADCAST_JID.test(jid)) return "broadcast";
+  return null;
+}
+
+/** Tipo de conversa (contrato de ingestão) derivado do JID de destino. */
+export function chatTypeForJid(jid) {
+  const type = classifyJid(jid);
+  if (type === "group") return "group";
+  if (type === "broadcast") return "broadcast";
+  return "direct";
+}
+
+/**
+ * Normaliza o destino de envio recebido do HTTP para a forma canônica
+ * `{ type, jid, phone? }` ou devolve `null` quando inválido.
+ *
+ * Aceita: string de telefone (individual), objeto `{ jid }` (qualquer tipo)
+ * ou objeto `{ type, phone }` (individual). O tipo declarado deve ser
+ * coerente com o JID — um "group" com JID de telefone é manipulação de
+ * payload e é rejeitado.
+ */
+export function normalizeSendTarget(target) {
+  if (typeof target === "string") {
+    const digits = target.replace(/\D/g, "");
+    if (!/^[1-9][0-9]{9,14}$/.test(digits)) return null;
+    return { type: "individual", jid: `${digits}@s.whatsapp.net`, phone: digits };
+  }
+  if (!target || typeof target !== "object") return null;
+
+  const jid = typeof target.jid === "string" ? target.jid.trim() : "";
+  if (jid) {
+    const derived = classifyJid(jid);
+    if (!derived) return null;
+    const type = target.type ?? derived;
+    if (!SEND_TARGET_TYPES.includes(type)) return null;
+    // O tipo declarado precisa ser coerente com o JID.
+    if (type !== derived) return null;
+    if (type === "individual") {
+      return { type, jid, phone: jid.split("@")[0] };
+    }
+    return { type, jid };
+  }
+
+  if (target.type === "individual") {
+    const digits = String(target.phone ?? "").replace(/\D/g, "");
+    if (!/^[1-9][0-9]{9,14}$/.test(digits)) return null;
+    return { type: "individual", jid: `${digits}@s.whatsapp.net`, phone: digits };
+  }
+  return null;
+}

@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {
   PairingError,
   SESSION_MARKERS,
+  chatTypeForJid,
+  classifyJid,
   decideRestore,
   isConnectionId,
   legacyActionForPath,
   normalizePairingPhone,
+  normalizeSendTarget,
   pairingCodeReusable,
   pairingErrorPayload,
   parseConnectionPath,
@@ -250,3 +253,52 @@ test("parseConnectionPath reconhece a rota send-media por conexão", () => {
   });
 });
 
+
+test("classifyJid classifica destinos canônicos e rejeita status@broadcast", () => {
+  assert.equal(classifyJid("5547991234567@s.whatsapp.net"), "individual");
+  assert.equal(classifyJid("120363000000000@g.us"), "group");
+  assert.equal(classifyJid("5547991234567@broadcast"), "broadcast");
+  assert.equal(classifyJid("status@broadcast"), null);
+  assert.equal(classifyJid("nao-é-jid"), null);
+  assert.equal(classifyJid(""), null);
+  assert.equal(classifyJid(123), null);
+});
+
+test("chatTypeForJid mapeia para o contrato de ingestão (direct/group/broadcast)", () => {
+  assert.equal(chatTypeForJid("5547991234567@s.whatsapp.net"), "direct");
+  assert.equal(chatTypeForJid("120363000000000@g.us"), "group");
+  assert.equal(chatTypeForJid("5547991234567@broadcast"), "broadcast");
+});
+
+test("normalizeSendTarget aceita telefone, JID tipado e rejeita inconsistências", () => {
+  // Telefone individual (legado).
+  assert.deepEqual(normalizeSendTarget("5547991234567"), {
+    type: "individual",
+    jid: "5547991234567@s.whatsapp.net",
+    phone: "5547991234567",
+  });
+  // Objeto com JID de grupo.
+  assert.deepEqual(normalizeSendTarget({ jid: "120363000000000@g.us" }), {
+    type: "group",
+    jid: "120363000000000@g.us",
+  });
+  // Objeto com JID de lista de transmissão.
+  assert.deepEqual(normalizeSendTarget({ jid: "5547991234567@broadcast" }), {
+    type: "broadcast",
+    jid: "5547991234567@broadcast",
+  });
+  // Objeto individual com telefone.
+  assert.deepEqual(normalizeSendTarget({ type: "individual", phone: "5547991234567" }), {
+    type: "individual",
+    jid: "5547991234567@s.whatsapp.net",
+    phone: "5547991234567",
+  });
+  // Tipo declarado incoerente com o JID: manipulação de payload.
+  assert.equal(normalizeSendTarget({ type: "group", jid: "5547991234567@s.whatsapp.net" }), null);
+  // status@broadcast não é destino de envio.
+  assert.equal(normalizeSendTarget({ jid: "status@broadcast" }), null);
+  // Telefone inválido.
+  assert.equal(normalizeSendTarget("123"), null);
+  assert.equal(normalizeSendTarget({}), null);
+  assert.equal(normalizeSendTarget(null), null);
+});

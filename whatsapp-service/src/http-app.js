@@ -150,7 +150,9 @@ export function createWhatsAppApp({ config, runtime, logger }) {
    *
    * Contrato esperado pelo app (rota autenticada do Next.js):
    *   { connectionId: UUID, phone: "5511999999999", text: "Mensagem" }
-   * Resposta de sucesso: { accepted: true, messageId: "<id Baileys>" }.
+   *   { connectionId: UUID, target: { type, jid, phone? }, text: "Mensagem" }
+   * Destino tipado: `phone` (individual legado) ou `target` (individual |
+   * group | broadcast). Resposta de sucesso: { accepted: true, messageId }.
    * A mensagem é persistida (direction outbound, source live) ANTES do aceite;
    * falhas de envio/persistência viram respostas de erro específicas.
    */
@@ -160,11 +162,14 @@ export function createWhatsAppApp({ config, runtime, logger }) {
       const hasSendOptions = Boolean(
         body?.requestId !== undefined || body?.isForwarded === true || body?.forwardedFromMessageId,
       );
-      const result = hasSendOptions
+      // Destino tipado explícito (group/broadcast) ou telefone individual.
+      const target = body?.target !== undefined ? body.target : undefined;
+      const result = hasSendOptions || target !== undefined
         ? await runtime.send(connectionId, body?.phone, body?.text, {
             requestId: body?.requestId,
             isForwarded: body?.isForwarded === true,
             forwardedFromMessageId: body?.forwardedFromMessageId ?? null,
+            ...(target !== undefined ? { target } : {}),
           })
         : await runtime.send(connectionId, body?.phone, body?.text);
       return sendJson(response, 200, {
@@ -190,6 +195,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         ...(body?.isGif === true ? { isGif: true } : {}),
         ...(body?.isForwarded === true ? { isForwarded: true } : {}),
         ...(body?.forwardedFromMessageId ? { forwardedFromMessageId: body.forwardedFromMessageId } : {}),
+        ...(body?.target !== undefined ? { target: body.target } : {}),
       };
       const result = await runtime.sendMedia(connectionId, body?.phone, payload);
       return sendJson(response, 200, {

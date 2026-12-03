@@ -92,3 +92,39 @@ test("eco upsert não elimina conclusão/bytes da entrega outbound já confirmad
     assert.equal(journal.pending, 0);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("prune remove somente registros aceitos e preserva corrompidos sem degradar saúde", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-prune-"));
+  const keep = journalId("conn", "keep");
+  const drop = journalId("conn", "drop");
+  const journal = new IngestionJournal({ directory, process: async () => {} });
+  try {
+    await journal.init();
+    await journal.write(keep, { hash: "h", state: "sending", createdAt: new Date().toISOString() });
+    await journal.write(drop, { hash: "h", state: "persisted", createdAt: new Date(0).toISOString() });
+    // corrupt file must be left alone and must NOT flip health during the scan.
+    const corrupt = journalId("conn", "corrupt");
+    await writeFile(join(directory, `${corrupt}.wal`), "not-valid-aes-gcm");
+    const removed = await journal.prune((record) => record.state === "persisted");
+    assert.equal(removed, 1);
+    assert.equal(await journal.read(keep, { silent: true }) !== null, true);
+    assert.equal(await journal.read(drop, { silent: true }), null);
+    assert((await readdir(directory)).includes(`${corrupt}.wal`));
+    assert.equal(journal.healthy, true);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("leitura silenciosa não incrementa contador de ilegíveis nem marca insalubre", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-silent-"));
+  const journal = new IngestionJournal({ directory, process: async () => {} });
+  try {
+    const corrupt = journalId("conn", "corrupt");
+    await writeFile(join(directory, `${corrupt}.wal`), "not-valid-aes-gcm");
+    await assert.rejects(journal.read(corrupt, { silent: true }));
+    assert.equal(journal.healthy, true);
+    assert.equal(journal.unreadable, 0);
+    await assert.rejects(journal.read(corrupt));
+    assert.equal(journal.healthy, false);
+    assert.equal(journal.unreadable, 1);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

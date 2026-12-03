@@ -31,8 +31,10 @@ import {
 import {
   PairingError,
   SESSION_MARKERS,
+  chatTypeForJid,
   decideRestore,
   isConnectionId,
+  normalizeSendTarget,
   pairingCodeReusable,
   parseCredsRegistered,
   resolveAuthDir,
@@ -1208,8 +1210,12 @@ export class WhatsAppSession {
    * A persistência é idempotente: o listener messages.upsert também recebe o
    * evento com requestId e a RPC deduplica por (conversation_id,
    * external_message_id).
+   *
+   * Destino tipado: aceita string de telefone (individual, contrato legado) ou
+   * objeto `{ type, jid, phone? }` (individual | group | broadcast). O JID
+   * canônico é o usado no disparo; grupos/listas não têm telefone de cliente.
    */
-  async sendText(phone, text, options = {}, onDelivered, onSendInvoked) {
+  async sendText(destination, text, options = {}, onDelivered, onSendInvoked) {
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
@@ -1228,10 +1234,20 @@ export class WhatsAppSession {
       );
     }
 
+    const target = normalizeSendTarget(destination);
+    if (!target) {
+      throw new PairingError(
+        "invalid_send_request",
+        "Informe um destinatário válido: telefone individual, JID de grupo (@g.us) ou de lista de transmissão (@broadcast).",
+        400,
+      );
+    }
+    const phone = target.phone ?? null;
+    const jid = target.jid;
+
     const requestId = options?.requestId ?? null;
     const isForwarded = options?.isForwarded === true;
     const forwardedFromMessageId = options?.forwardedFromMessageId ?? null;
-    const jid = `${phone}@s.whatsapp.net`;
 
     if (requestId !== null) {
       if (
@@ -1248,8 +1264,10 @@ export class WhatsAppSession {
         throw new PairingError("invalid_text_request", "Identificador de origem inválido.", 400);
       }
       if (typeof this.supabase?.claimOutboundTextRequest === "function") {
+        // O JID canônico é a identidade do destino para todos os tipos
+        // (individual/group/broadcast); telefone só existe para individual.
         const requestHash = createHash("sha256")
-          .update(phone)
+          .update(jid)
           .update(Buffer.from([0]))
           .update(text)
           .update(Buffer.from([0]))
@@ -1283,7 +1301,7 @@ export class WhatsAppSession {
           }
           return {
             messageId: claim.messageId,
-            conversationPhone: `+${phone}`,
+            conversationPhone: phone ? `+${phone}` : null,
             duplicate: true,
           };
         }
@@ -1373,7 +1391,7 @@ export class WhatsAppSession {
     return { messageId, conversationPhone: event.customer_phone };
   }
 
-  async sendMedia(phone, media) {
+  async sendMedia(destination, media) {
     if (this.stopping || this.disabled || !this.socket?.user) {
       throw new PairingError(
         this.stopping ? "service_stopping" : this.disabled ? "connection_disabled" : "session_not_connected",
@@ -1393,7 +1411,16 @@ export class WhatsAppSession {
       throw new PairingError("invalid_media_request", "Identificador de envio inválido.", 400);
     }
 
-    const jid = `${phone}@s.whatsapp.net`;
+    const target = normalizeSendTarget(destination);
+    if (!target) {
+      throw new PairingError(
+        "invalid_send_request",
+        "Informe um destinatário válido: telefone individual, JID de grupo (@g.us) ou de lista de transmissão (@broadcast).",
+        400,
+      );
+    }
+    const phone = target.phone ?? null;
+    const jid = target.jid;
     const isForwarded = media.isForwarded === true;
     const forwardedFromMessageId = media.forwardedFromMessageId ?? null;
 
@@ -1453,7 +1480,7 @@ export class WhatsAppSession {
       }
       return {
         messageId: claim.messageId,
-        conversationPhone: `+${phone}`,
+        conversationPhone: phone ? `+${phone}` : null,
         mediaStored,
         duplicate: true,
       };
@@ -1663,6 +1690,7 @@ export class MultiSessionRuntime {
       mediaDownloadSkipped: 0,
     };
     this.mediaCleanupTimer = null;
+    this.outboundReceiptsTimer = null;
   }
 
   async resolveVersion() {
@@ -1701,16 +1729,23 @@ export class MultiSessionRuntime {
    *
    * `getSession` já impede IDs inválidos, conexões fora do escopo do
    * deployment e cria a sessão isolada quando necessário — nunca uma sessão
-   * emprestada de outra conexão. A validação do telefone/texto acontece aqui
+   * emprestada de outra conexão. A validação do destino/texto acontece aqui
    * para que tanto `/send` quanto `/connections/<id>/send` compartilhem o
    * mesmo contrato.
+   *
+   * Destino tipado: `phone` (string, individual legado) ou `options.target`
+   * (`{ type, jid, phone? }`, individual | group | broadcast). O destino
+   * normalizado é repassado à sessão.
    */
   async send(connectionId, phone, text, options = {}) {
-    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
     const message = typeof text === "string" ? text.replace(/\u0000/g, "").trim() : "";
+    // Destino tipado explícito (grupos/listas) ou telefone individual legado.
+    const target = options.target !== undefined
+      ? normalizeSendTarget(options.target)
+      : normalizeSendTarget(phone);
     if (
       !isConnectionId(connectionId) ||
-      !/^[1-9]\d{9,14}$/.test(normalizedPhone) ||
+      !target ||
       !message ||
       message.length > 4096
     ) {
@@ -1727,11 +1762,13 @@ export class MultiSessionRuntime {
     // Legacy clients without a request ID keep their existing contract. New
     // web clients ALWAYS supply a stable key, retained on ambiguous failures.
     if (!options.requestId) {
-      const outcome = await session.sendText(normalizedPhone, message, options);
+      const outcome = await session.sendText(target, message, options);
       return { connectionId: session.connectionId, ...outcome };
     }
     const id = journalId(connectionId, options.requestId);
-    const hash = journalId(connectionId, normalizedPhone, message, options.isForwarded === true, options.forwardedFromMessageId ?? null);
+    // O JID canônico identifica o destino para todos os tipos; telefone só
+    // existe para individual. A chave do recibo nunca depende de telefone.
+    const hash = journalId(connectionId, target.jid, message, options.isForwarded === true, options.forwardedFromMessageId ?? null);
     const receipts = this.outboundReceipts;
     await receipts.init();
     return receipts.locked(id, async () => {
@@ -1759,7 +1796,7 @@ export class MultiSessionRuntime {
       let outcome;
       let invoked = false;
       try {
-        outcome = await session.sendText(normalizedPhone, message, sendOptions, async (event) => {
+        outcome = await session.sendText(target, message, sendOptions, async (event) => {
         receipt = { ...receipt, state: "delivered", event: { ...event, is_forwarded: options.isForwarded === true || event.is_forwarded },
           completion: options.isForwarded === true ? { textRequestId: options.requestId, forwardedFromMessageId: options.forwardedFromMessageId ?? null } : null };
         await receipts.write(id, receipt);
@@ -1779,10 +1816,13 @@ export class MultiSessionRuntime {
   }
 
   async sendMedia(connectionId, phone, input) {
-    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+    // Destino tipado explícito (grupos/listas) ou telefone individual legado.
+    const target = input?.target !== undefined
+      ? normalizeSendTarget(input.target)
+      : normalizeSendTarget(phone);
     if (
       !isConnectionId(connectionId) ||
-      !/^[1-9]\d{9,14}$/.test(normalizedPhone) ||
+      !target ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         String(input?.requestId ?? ""),
       )
@@ -1829,7 +1869,7 @@ export class MultiSessionRuntime {
         throw new Error("invalid_forward_source");
       }
       const hashBuilder = createHash("sha256")
-        .update(normalizedPhone)
+        .update(target.jid)
         .update(Buffer.from([0]))
         .update(buffer)
         .update(Buffer.from([0]))
@@ -1865,7 +1905,7 @@ export class MultiSessionRuntime {
       ) {
         throw new Error("unsupported_voice_note_format");
       }
-      const outcome = await session.sendMedia(normalizedPhone, {
+      const outcome = await session.sendMedia(target, {
         ...metadata,
         buffer,
         caption,
@@ -2014,6 +2054,19 @@ export class MultiSessionRuntime {
     }
   }
 
+  // Bound disk growth: a successful outbound send keeps a durable local receipt
+  // only until its DB row is authoritative. After that the receipt is redundant,
+  // so we drop it once it has aged past a short grace window. Sending/ambiguous
+  // receipts are never pruned (they still guard against double delivery).
+  async gcOutboundReceipts({ graceMs = 5 * 60 * 1000, now = Date.now } = {}) {
+    return this.outboundReceipts.prune((record) => {
+      if (record.state !== "persisted") return false;
+      const created = typeof record.createdAt === "string" ? Date.parse(record.createdAt) : NaN;
+      if (!Number.isFinite(created)) return false;
+      return created <= now() - graceMs;
+    });
+  }
+
   async init() {
     await this.journal.init();
     this.journal.start();
@@ -2051,6 +2104,11 @@ export class MultiSessionRuntime {
       void this.cleanupOrphanedMedia();
       this.mediaCleanupTimer = setInterval(() => void this.cleanupOrphanedMedia(), 6 * 60 * 60 * 1000);
       this.mediaCleanupTimer.unref?.();
+    }
+    if (!this.outboundReceiptsTimer) {
+      void this.gcOutboundReceipts();
+      this.outboundReceiptsTimer = setInterval(() => void this.gcOutboundReceipts(), 15 * 60 * 1000);
+      this.outboundReceiptsTimer.unref?.();
     }
     return this.listStatus();
   }
@@ -2451,6 +2509,8 @@ export class MultiSessionRuntime {
     this.stopping = true;
     if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
     this.mediaCleanupTimer = null;
+    if (this.outboundReceiptsTimer) clearInterval(this.outboundReceiptsTimer);
+    this.outboundReceiptsTimer = null;
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
     await this.journal.stop();
     await this.outboundReceipts.stop();
