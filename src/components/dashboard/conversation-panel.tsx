@@ -1007,7 +1007,7 @@ export function ConversationPanel({
           aria-label="Histórico de mensagens"
           onScroll={handleScroll}
           data-testid="conversation-scroll"
-          className="h-full overflow-y-auto overscroll-contain"
+          className="h-full overflow-y-auto overscroll-contain pb-36 sm:pb-32"
         >
           {loading ? (
             <MessagesSkeleton centered={centered} />
@@ -1071,17 +1071,21 @@ export function ConversationPanel({
         )}
       </div>
 
-      <ConversationComposerFocus conversationId={conversation.id} active={active}>
-        <MessageComposer
-          quickReplies={quickReplies}
-          onSendMessage={chatType === "direct" ? onSendMessage : undefined}
-          onSendMedia={chatType === "direct" ? onSendMedia : undefined}
-          centered={centered}
-          disabledReason={chatType === "direct"
-            ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
-            : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
-        />
-      </ConversationComposerFocus>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+        <div className="pointer-events-auto">
+          <ConversationComposerFocus conversationId={conversation.id} active={active}>
+            <MessageComposer
+              quickReplies={quickReplies}
+              onSendMessage={chatType === "direct" ? onSendMessage : undefined}
+              onSendMedia={chatType === "direct" ? onSendMedia : undefined}
+              centered={centered}
+              disabledReason={chatType === "direct"
+                ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
+                : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
+            />
+          </ConversationComposerFocus>
+        </div>
+      </div>
     </section>
   );
 }
