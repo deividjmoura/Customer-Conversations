@@ -7,7 +7,7 @@ import { Button, IconButton } from "./button";
 import { AlertIcon, XIcon } from "./icons";
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], video[controls], audio[controls], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function useLockedDialog(open: boolean, onClose: () => void) {
   const panelRef = useRef<HTMLDivElement>(null);
