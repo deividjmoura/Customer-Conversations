@@ -379,6 +379,13 @@ export function MessageComposer({
                         event.preventDefault();
                         insertSuggestion(reply);
                       }}
+                      onClick={(event) => {
+                        // Cursor virtual de leitores de tela dispara click sem
+                        // mousedown; sem este handler a sugestão não era
+                        // selecionável por tecnologia assistiva.
+                        event.preventDefault();
+                        insertSuggestion(reply);
+                      }}
                       onMouseEnter={() => setActiveIndex(index)}
                       className={cn(
                         "flex h-10 w-full items-center gap-2.5 rounded-control px-3 text-left transition-colors duration-150",

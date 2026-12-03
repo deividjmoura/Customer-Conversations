@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/badge";
-import { Kbd } from "@/components/ui/kbd";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import {
   ArrowRightIcon,
@@ -190,7 +189,7 @@ export function LandingView({ demoMode }: LandingViewProps) {
                             Orçamento aprovado
                           </span>
                         </div>
-                        <p className="mt-0.5 whitespace-nowrap text-caption tabular-nums text-ink-2">
+                        <p className="mt-0.5 truncate whitespace-nowrap text-caption tabular-nums text-ink-2">
                           +55 47 99124-8830 · Business · +55 47 99616-2721
                         </p>
                       </div>
@@ -242,12 +241,12 @@ export function LandingView({ demoMode }: LandingViewProps) {
                     </div>
                   </div>
 
-                  {/* Compositor arredondado xl */}
+                  {/* Compositor arredondado xl (mock alinhado ao PR #89:
+                      sem botão dedicado de "/" e placeholder curto) */}
                   <div className="px-4 pb-4 sm:px-8">
                     <div className="flex h-12 items-center gap-2.5 rounded-xl border border-line-strong bg-surface px-3">
-                      <Kbd>/</Kbd>
                       <span className="flex-1 truncate text-body text-ink-3">
-                        Escreva uma mensagem... use / para respostas rápidas
+                        Sua mensagem...
                       </span>
                       <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-on-primary">
                         <SendIcon className="h-3.5 w-3.5" />

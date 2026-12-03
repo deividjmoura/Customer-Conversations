@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { IconButton } from "./button";
 import { MoreIcon } from "./icons";
@@ -47,12 +47,37 @@ export function DropdownMenu({
     }
   }, []);
 
+  // Índices navegáveis por teclado (ignora itens desabilitados: .focus() neles
+  // falha e o cursor "desaparecia" no menu de exclusão de conexões).
+  const enabledIndexes = items
+    .map((item, index) => (item.disabled ? -1 : index))
+    .filter((index) => index >= 0);
+
   useEffect(() => {
     if (!open) return;
-    setActiveIndex(0);
-    const timer = window.setTimeout(() => itemRefs.current[0]?.focus({ preventScroll: true }), 0);
+    const firstEnabled = items.findIndex((item) => !item.disabled);
+    const target = firstEnabled >= 0 ? firstEnabled : 0;
+    setActiveIndex(target);
+    const timer = window.setTimeout(
+      () => itemRefs.current[target]?.focus({ preventScroll: true }),
+      0,
+    );
     return () => window.clearTimeout(timer);
   }, [open]);
+
+  const moveActive = (startIndex: number, step: 1 | -1) => {
+    if (enabledIndexes.length === 0) return;
+    const position = enabledIndexes.indexOf(startIndex);
+    const nextPosition =
+      position === -1
+        ? step === 1
+          ? 0
+          : enabledIndexes.length - 1
+        : (position + step + enabledIndexes.length) % enabledIndexes.length;
+    const next = enabledIndexes[nextPosition];
+    setActiveIndex(next);
+    itemRefs.current[next]?.focus({ preventScroll: true });
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!open) {
@@ -64,25 +89,59 @@ export function DropdownMenu({
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next = (activeIndex + delta + items.length) % items.length;
-      setActiveIndex(next);
-      itemRefs.current[next]?.focus({ preventScroll: true });
+      moveActive(activeIndex, event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      const first = enabledIndexes[0];
+      if (typeof first === "number") {
+        setActiveIndex(first);
+        itemRefs.current[first]?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      const last = enabledIndexes[enabledIndexes.length - 1];
+      if (typeof last === "number") {
+        setActiveIndex(last);
+        itemRefs.current[last]?.focus({ preventScroll: true });
+      }
     }
   };
 
   if (items.length === 0) return null;
 
+  const toggle = () => setOpen((value) => !value);
+
   return (
     <div ref={containerRef} className={cn("relative inline-flex", className)} onKeyDown={handleKeyDown}>
-      {trigger ? (
-        <span onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="menu">
-          {trigger}
-        </span>
+      {trigger && isValidElement(trigger) ? (
+        // Gatilho customizado recebe o estado ARIA e o clique diretamente
+        // (antes ficavam em um <span> inválido para aria-haspopup/expanded),
+        // preservando o onClick original dele.
+        cloneElement(
+          trigger as React.ReactElement<{
+            onClick?: React.MouseEventHandler<HTMLElement>;
+            [key: string]: unknown;
+          }>,
+          {
+            onClick: (event: React.MouseEvent<HTMLElement>) => {
+              const original = (trigger.props as { onClick?: React.MouseEventHandler<HTMLElement> })
+                .onClick;
+              original?.(event);
+              toggle();
+            },
+            "aria-expanded": open,
+            "aria-haspopup": "menu" as const,
+          },
+        )
       ) : (
         <IconButton
+          ref={triggerRef}
           label={label}
-          onClick={() => setOpen((value) => !value)}
+          onClick={toggle}
           aria-expanded={open}
           aria-haspopup="menu"
           size="icon-md"

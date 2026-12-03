@@ -398,6 +398,33 @@ describe("MessageComposer — foco com preventScroll (C2)", () => {
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
   });
 
+  it("selecionar resposta rápida por click puro (cursor virtual de AT) também insere a sugestão", async () => {
+    await renderComposer();
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(textarea, "/");
+      textarea.setSelectionRange(1, 1);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const option = container.querySelector('[role="option"]') as HTMLElement | null;
+    expect(option).toBeTruthy();
+    // Sem mousedown: leitores de tela emulam apenas o click.
+    await act(async () => {
+      option!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(
+      (container.querySelector("textarea") as HTMLTextAreaElement).value.includes("Olá! Como posso ajudar?"),
+    ).toBe(true);
+  });
+
   it("renderiza selo 'Encaminhada', aciona encaminhamento em mensagens prontas e bloqueia anexos em grupos", async () => {
     const onForward = vi.fn();
     root = createRoot(container);

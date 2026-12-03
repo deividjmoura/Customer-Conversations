@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { LoaderIcon } from "./icons";
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 
 export type ButtonVariant =
   | "primary"
@@ -85,6 +85,8 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   variant?: ButtonVariant;
   size?: Extract<ButtonSize, "icon" | "icon-md" | "icon-sm">;
   className?: string;
+  /** Ref do elemento DOM (React 19): usado por menus/popovers para devolver o foco. */
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function IconButton({

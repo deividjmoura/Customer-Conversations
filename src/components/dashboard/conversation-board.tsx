@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { ConversationTag } from "@/lib/types";
 import { type LaneGroup, type LaneId } from "@/lib/design";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,40 @@ export function ConversationBoard({
 }: ConversationBoardProps) {
   const activeMobileGroup = groups.find((group) => group.lane.id === mobileLane) ?? groups[0];
 
+  // Roving tabIndex das abas mobile (< 768px): setas/Home/End movem o foco
+  // entre as colunas, que antes só eram alcançáveis por Tab Sequencial.
+  const [focusedLane, setFocusedLane] = useState<LaneId>(mobileLane);
+  useEffect(() => {
+    setFocusedLane(mobileLane);
+  }, [mobileLane]);
+
+  const moveLaneFocus = (laneId: LaneId) => {
+    setFocusedLane(laneId);
+    document.getElementById(`board-tab-${laneId}`)?.focus({ preventScroll: true });
+  };
+
+  const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const laneIds = groups.map((group) => group.lane.id);
+    const currentIdx = laneIds.indexOf(focusedLane);
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = laneIds[(currentIdx + delta + laneIds.length) % laneIds.length];
+      if (next) moveLaneFocus(next);
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      if (laneIds[0]) moveLaneFocus(laneIds[0]);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      const last = laneIds[laneIds.length - 1];
+      if (last) moveLaneFocus(last);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {/* Seletor de coluna em abas segmentadas (< 768px) */}
@@ -96,15 +131,20 @@ export function ConversationBoard({
         className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden"
         role="tablist"
         aria-label="Colunas do quadro"
+        onKeyDown={handleTabListKeyDown}
       >
         {groups.map(({ lane, conversations }) => {
           const active = lane.id === mobileLane;
           return (
             <button
               key={lane.id}
+              id={`board-tab-${lane.id}`}
               type="button"
               role="tab"
               aria-selected={active}
+              aria-controls={`board-panel-${lane.id}`}
+              tabIndex={lane.id === focusedLane ? 0 : -1}
+              onFocus={() => setFocusedLane(lane.id)}
               onClick={() => onMobileLaneChange(lane.id)}
               className={cn(
                 "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-aux font-medium transition-colors",
@@ -136,7 +176,13 @@ export function ConversationBoard({
 
       {/* Coluna ativa (< 768px): uma coluna por vez */}
       {activeMobileGroup && (
-        <div className="min-h-0 flex-1 p-3 md:hidden">
+        <div
+          id={`board-panel-${activeMobileGroup.lane.id}`}
+          role="tabpanel"
+          aria-labelledby={`board-tab-${activeMobileGroup.lane.id}`}
+          tabIndex={0}
+          className="min-h-0 flex-1 p-3 md:hidden"
+        >
           <LaneColumn
             group={activeMobileGroup}
             tags={tags}

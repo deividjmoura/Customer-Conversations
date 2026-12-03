@@ -83,7 +83,7 @@ export default function LoginPage() {
           className="pointer-events-none absolute inset-0"
           style={{
             backgroundImage:
-              "radial-gradient(circle at 18% 16%, var(--primary-tint), transparent 52%), radial-gradient(circle at 86% 84%, var(--info-tint), transparent 48%)",
+              "radial-gradient(circle at 18% 16%, var(--primary-tint), transparent 52%), radial-gradient(circle at 86% 84%, var(--ok-tint), transparent 48%)",
           }}
         />
 
@@ -100,9 +100,11 @@ export default function LoginPage() {
             </div>
           </Link>
 
-          <h1 className="mt-16 max-w-lg font-display text-[36px] font-semibold leading-[42px] tracking-[-0.022em] text-ink">
+          {/* Copia de marketing — não é o h1 da página (que fica no cartão de
+              login, visível também no mobile, onde esta coluna é escondida). */}
+          <p className="mt-16 max-w-lg font-display text-[36px] font-semibold leading-[42px] tracking-[-0.022em] text-ink">
             Todas as conversas do seu WhatsApp em um só lugar, com contexto real.
-          </h1>
+          </p>
           <p className="mt-4 max-w-md text-body leading-6 text-ink-2">
             Quadro por prioridade, dock de conversas abertas e conexões independentes por número —
             sem perder o histórico de quem está do outro lado.
@@ -159,9 +161,9 @@ export default function LoginPage() {
           </div>
 
           <div className="rounded-xl border border-line bg-surface p-6 shadow-e1 sm:p-8">
-            <h2 className="font-display text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-ink">
+            <h1 className="font-display text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-ink">
               Entrar na conta
-            </h2>
+            </h1>
             <p className="mt-1.5 text-body text-ink-2">
               Acesso da equipe ao painel de conversas.
             </p>
