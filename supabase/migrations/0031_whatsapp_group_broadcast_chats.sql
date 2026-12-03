@@ -166,8 +166,8 @@ begin
      or p_chat_type is null or p_chat_type not in ('direct', 'group', 'broadcast')
      or v_chat_jid is null
      or v_chat_jid = 'status@broadcast'
-     or (p_chat_type = 'direct' and (p_customer_phone is null or p_customer_phone !~ '^[+][1-9][0-9]{7,14}$' or v_chat_jid !~ '^[1-9][0-9]{7,14}(@s\\.whatsapp\\.net)$'))
-     or (p_chat_type = 'group' and v_chat_jid !~ '^[0-9-]+@g\.us$')
+     or (p_chat_type = 'direct' and (p_customer_phone is null or p_customer_phone !~ '^[+][1-9][0-9]{7,14}$' or v_chat_jid !~ '^[1-9][0-9]{7,14}(@s[.]whatsapp[.]net)$'))
+     or (p_chat_type = 'group' and v_chat_jid !~ '^[0-9-]+@g[.]us$')
      or (p_chat_type = 'broadcast' and v_chat_jid !~ '^[0-9-]+@broadcast$') then
     raise exception 'invalid_message' using errcode = '22023';
   end if;
