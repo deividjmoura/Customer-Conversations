@@ -1,4 +1,8 @@
-const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const HARD_MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const configuredMediaBytes = Number(process.env.WHATSAPP_MEDIA_MAX_BYTES);
+const MAX_MEDIA_BYTES = Number.isSafeInteger(configuredMediaBytes) && configuredMediaBytes > 0 && configuredMediaBytes <= HARD_MAX_MEDIA_BYTES
+  ? configuredMediaBytes
+  : HARD_MAX_MEDIA_BYTES;
 
 export const ALLOWED_MEDIA_TYPES = Object.freeze({
   "image/jpeg": { extension: "jpg", kind: "image" },
