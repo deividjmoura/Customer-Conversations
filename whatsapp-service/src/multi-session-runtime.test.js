@@ -84,7 +84,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     mediaRequests,
     async claimOutboundMediaRequest(connectionId, requestId) {
       const key = `${connectionId}:${requestId}`;
-      if (mediaRequests.has(key)) return mediaRequests.get(key);
+      if (mediaRequests.has(key)) return { ...mediaRequests.get(key), claimed: false };
       const claim = { claimed: true, status: "pending", messageId: null, mediaStored: false };
       mediaRequests.set(key, claim);
       return claim;
@@ -935,6 +935,21 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
   });
   assert.equal(retried.mediaStored, true);
   assert.equal(sockets[1].sentMessages.length, 2, "rejeição definitiva permite nova tentativa com a mesma chave");
+
+  const pendingRequestId = "d3f4c5e6-f708-4901-a345-6789abcdef01";
+  supabase.mediaRequests.set(`${SECOND_ID}:${pendingRequestId}`, {
+    claimed: true, status: "pending", messageId: null, mediaStored: false,
+  });
+  await assert.rejects(
+    () => runtime.sendMedia(SECOND_ID, "5547996162733", {
+      base64: pdf.toString("base64"),
+      mimeType: "application/pdf",
+      filename: "contrato.pdf",
+      requestId: pendingRequestId,
+    }),
+    (error) => error.status === 409 && error.code === "media_request_in_progress",
+  );
+  assert.equal(sockets[1].sentMessages.length, 2, "solicitação ambígua pendente nunca é reenviada");
 });
 
 test("envio exige sessão conectada e valida destinatário e texto", async () => {
