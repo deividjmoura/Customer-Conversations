@@ -91,7 +91,7 @@ describe("ConversationPanel — abertura e mídia", () => {
     const header = container.querySelector("header");
     const detailsButton = header?.querySelector('button[aria-controls="customer-info-drawer"]') as HTMLButtonElement | null;
     expect(detailsButton).toBeTruthy();
-    expect(detailsButton?.textContent?.trim()).toBe(conversation.customer_name);
+    expect(detailsButton?.querySelector(".text-base")?.textContent?.trim()).toBe(conversation.customer_name);
     if (conversation.customer_phone) expect(header?.textContent).not.toContain(conversation.customer_phone);
     expect(header?.textContent).not.toContain("Business");
     await act(async () => detailsButton?.click());
