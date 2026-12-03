@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getConversationMessages } from "@/lib/data/conversations";
@@ -90,8 +91,13 @@ export async function POST(
   }
 
   let text: string;
+  let requestId: string;
   try {
     const body = await request.json();
+    requestId = body.requestId ?? randomUUID();
+    if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+      return NextResponse.json({ error: "Identificador de envio inválido." }, { status: 400 });
+    }
     text = typeof body.text === "string" ? body.text.replace(/\u0000/g, "").trim() : "";
   } catch {
     return NextResponse.json({ error: "Corpo da mensagem inválido." }, { status: 400 });
@@ -156,6 +162,7 @@ export async function POST(
         connectionId,
         phone,
         text,
+        requestId,
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(35_000),

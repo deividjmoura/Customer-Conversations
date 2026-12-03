@@ -34,3 +34,7 @@ next-env.d.ts
 
 # supabase local (se usar supabase CLI local)
 /supabase/.temp
+
+# Encrypted local persistence journals and their keys (never source artifacts)
+**/.ingestion/
+**/.outbound/

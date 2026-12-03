@@ -5,7 +5,10 @@ function timestampToIso(value) {
   if (typeof value === "number") seconds = value;
   else if (typeof value === "string" && /^\d+$/.test(value)) seconds = Number(value);
   else if (value && typeof value.toNumber === "function") seconds = value.toNumber();
-  else if (value && typeof value === "object" && typeof value.low === "number") seconds = value.low;
+  else if (value && typeof value === "object" && typeof value.low === "number") {
+    const high = value.high ?? 0;
+    seconds = high * 0x100000000 + (value.low >>> 0);
+  }
   if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
   const date = new Date(seconds * 1000);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
@@ -93,9 +96,9 @@ function extractPayload(message) {
 }
 
 function phoneFromJid(jid) {
-  if (typeof jid !== "string" || !jid.endsWith("@s.whatsapp.net")) return null;
-  const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
-  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+  if (typeof jid !== "string") return null;
+  const match = /^([1-9][0-9]{7,14})(?::[0-9]+)?@(?:s\.whatsapp\.net|c\.us)$/.exec(jid);
+  return match ? `+${match[1]}` : null;
 }
 
 function classifyChat(key) {
@@ -105,15 +108,15 @@ function classifyChat(key) {
 
   const candidates = [remoteJid, remoteJidAlt].filter(Boolean);
   const groupJid = candidates.find((jid) => jid.endsWith("@g.us"));
-  if (groupJid) return { chat_jid: groupJid, chat_type: "group", customer_phone: null };
+  if (groupJid && /^[0-9-]+@g\.us$/.test(groupJid)) return { chat_jid: groupJid, chat_type: "group", customer_phone: null };
 
   const broadcastJid = candidates.find((jid) => jid.endsWith("@broadcast"));
-  if (broadcastJid) return { chat_jid: broadcastJid, chat_type: "broadcast", customer_phone: null };
+  if (broadcastJid && /^[0-9-]+@broadcast$/.test(broadcastJid)) return { chat_jid: broadcastJid, chat_type: "broadcast", customer_phone: null };
 
-  const phoneJid = candidates.find((jid) => jid.endsWith("@s.whatsapp.net"));
+  const phoneJid = candidates.find((jid) => phoneFromJid(jid));
   const customerPhone = phoneFromJid(phoneJid);
   if (!customerPhone) return null;
-  return { chat_jid: phoneJid.split(":")[0] + "@s.whatsapp.net", chat_type: "direct", customer_phone: customerPhone };
+  return { chat_jid: `${customerPhone.slice(1)}@s.whatsapp.net`, chat_type: "direct", customer_phone: customerPhone };
 }
 
 export function normalizeBaileysMessage(message) {
@@ -132,8 +135,10 @@ export function normalizeBaileysMessage(message) {
     : null;
   const isGroup = chat.chat_type === "group";
   const isBroadcast = chat.chat_type === "broadcast";
-  const participantJid = typeof key.participant === "string" ? key.participant
-    : typeof key.participantAlt === "string" ? key.participantAlt : null;
+  const participantJid = [key.participantAlt, key.participant]
+    .map((jid) => phoneFromJid(jid))
+    .find(Boolean)?.slice(1).concat("@s.whatsapp.net")
+    ?? (typeof key.participant === "string" && /^[0-9]+(?::[0-9]+)?@lid$/.test(key.participant) ? key.participant : null);
   const senderJid = isGroup || isBroadcast
     ? participantJid
     : (key.fromMe === true ? null : chat.chat_jid);
@@ -147,7 +152,7 @@ export function normalizeBaileysMessage(message) {
       : null;
 
   return {
-    external_message_id: key.id.slice(0, 200),
+    external_message_id: key.id,
     direction: key.fromMe === true ? "outbound" : "inbound",
     message_type: payload.type,
     content,
@@ -164,4 +169,10 @@ export function normalizeBaileysMessage(message) {
     media_size_bytes: payload.media?.size_bytes ?? null,
     media_is_gif: payload.media?.is_gif === true,
   };
+}
+
+// A valid payload without a PN mapping must be retained, not silently dropped.
+export function isRecoverableMessage(message) {
+  return typeof message?.key?.id === "string" && Boolean(message.key.id.trim())
+    && Boolean(timestampToIso(message.messageTimestamp)) && Boolean(extractPayload(message));
 }

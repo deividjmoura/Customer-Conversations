@@ -301,3 +301,17 @@ test("não chama a RPC de nomes quando não há contato válido", async () => {
     stub.restore();
   }
 });
+
+test("RPC preserva apenas SQLSTATE/código/detalhe allowlisted, nunca corpo sensível", async () => {
+  const stub = stubFetch(() => jsonResponse({ code: "22023", message: "invalid_message", details: '{"reason":"invalid_chat_jid","secret":"private-key"}', hint: "private-phone" }, 400));
+  try {
+    await assert.rejects(createSupabaseRpc(CONFIG).ingest(CONFIG.connectionId, EVENT), (error) => {
+      assert.equal(error.sqlstate, "22023");
+      assert.equal(error.code, "invalid_message");
+      assert.equal(error.reason, "invalid_chat_jid");
+      assert.equal(error.status, 400);
+      assert.doesNotMatch(JSON.stringify(error), /private-key|private-phone/);
+      return true;
+    });
+  } finally { stub.restore(); }
+});

@@ -1749,3 +1749,148 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
   );
   await runtime.shutdown();
 });
+
+async function removeRecoveryFiles(authDir) {
+  await Promise.all([authDir, `${authDir}/.ingestion`, `${authDir}/.outbound`].map((path) => rm(path, { recursive: true, force: true })));
+}
+function recoveryMessage(id, overrides = {}) {
+  return { key: { id, fromMe: false, remoteJid: "5511999999999@s.whatsapp.net", ...overrides.key },
+    message: { conversation: "synthetic recovery fixture" }, messageTimestamp: 1796256000, ...overrides };
+}
+
+test("batch inteiro é durável antes da primeira RPC; falha inbound/history recupera após reinício", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  session.socket = socket;
+  let first = true;
+  supabase.ingest = async () => {
+    if (first) {
+      first = false;
+      assert.equal((await readdir(`${authDir}/.ingestion`)).filter((name) => name.endsWith(".wal")).length, 3);
+    }
+    throw new Error("synthetic Supabase outage");
+  };
+  const rows = new Set();
+  let restarted;
+  try {
+    await runtime.ingest(session, [recoveryMessage("late", { messageTimestamp: 1796256010 }), recoveryMessage("early"), recoveryMessage("third")], "history");
+    assert.equal(runtime.journal.pending, 3);
+    await runtime.shutdown();
+    restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase: {
+      async ingest(id, event) {
+        assert.equal(id, SECOND_ID);
+        assert.equal(event.source, "history");
+        assert.equal(event.chat_jid, "5511999999999@s.whatsapp.net");
+        rows.add(event.external_message_id);
+      },
+    } });
+    restarted.journal.now = () => Date.now() + 400_000;
+    await restarted.journal.flush();
+    assert.equal(rows.size, 3);
+    assert.equal(restarted.journal.pending, 0);
+    assert.equal(restarted.journal.recovered, 3);
+  } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("requestId com conteúdo real inclui inbound e mensagens de outros dispositivos, sem perder IDs", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  session.socket = socket;
+  session.attach(socket, { creds: {} }, async () => {});
+  try {
+    const batch = [recoveryMessage("inbound-resend"), recoveryMessage("other-device", { key: { id: "other-device", fromMe: true, remoteJid: "5511999999999:7@s.whatsapp.net" } })];
+    await socket.emit("messages.upsert", { type: "notify", requestId: "synthetic-resend", messages: batch });
+    const events = supabase.calls.filter((call) => call.op === "ingest").map((call) => call.event);
+    assert.deepEqual(events.map((event) => event.external_message_id), ["inbound-resend", "other-device"]);
+    assert.deepEqual(events.map((event) => event.direction), ["inbound", "outbound"]);
+    assert(events.every((event) => event.chat_jid === "5511999999999@s.whatsapp.net"));
+    assert.equal(runtime.journal.pending, 0);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("LID sem PN permanece no journal até o mapping ficar disponível", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  try {
+    await runtime.ingest(session, [recoveryMessage("lid-pending", { key: { id: "lid-pending", remoteJid: "123456@lid", fromMe: false } })], "live");
+    assert.equal(runtime.journal.pending, 1);
+    session.socket.signalRepository.lidMapping = { async getPNForLID() { return "5511999999999:9@s.whatsapp.net"; } };
+    runtime.journal.now = () => Date.now() + 400_000;
+    await runtime.journal.flush();
+    assert.equal(runtime.journal.pending, 0);
+    const event = supabase.calls.find((call) => call.op === "ingest").event;
+    assert.equal(event.external_message_id, "lid-pending");
+    assert.equal(event.customer_phone, "+5511999999999");
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("WA confirmou e Supabase falhou: retry/reinício regrava evento, nunca reenvia no WhatsApp", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: "synthetic-owner" };
+  session.socket = socket;
+  supabase.ingest = async () => { throw new Error("synthetic DB outage"); };
+  const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  let restarted;
+  try {
+    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic outbound", options), (error) => error.code === "send_persist_failed");
+    assert.equal(socket.sentMessages.length, 1);
+    assert.equal(runtime.journal.pending, 1);
+    await runtime.shutdown();
+    const persisted = [];
+    restarted = new MultiSessionRuntime({ config: runtime.config, logger: silentLogger, supabase: { async ingest(id, event) { persisted.push(event.external_message_id); } } });
+    const next = restarted.getSession(SECOND_ID);
+    next.socket = createFakeSocket();
+    // A delivered receipt reconciles even while the WhatsApp socket is offline.
+    const result = await restarted.send(SECOND_ID, "5511999999999", "synthetic outbound", options);
+    assert.equal(result.messageId, "outbound-1");
+    assert.equal(next.socket.sentMessages, undefined);
+    assert.deepEqual(persisted, ["outbound-1"]);
+    assert.equal(restarted.journal.pending, 0);
+  } finally { await runtime.shutdown(); await restarted?.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("resultado outbound ambíguo mantém claim, mesmo erro não-timeout; outro payload é rejeitado", async () => {
+  const { runtime, authDir } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: "synthetic-owner" };
+  let sends = 0;
+  socket.sendMessage = async () => { sends += 1; throw new Error("connection lost after transmission"); };
+  session.socket = socket;
+  const options = { requestId: "303311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  try {
+    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic", options));
+    await assert.rejects(runtime.send(SECOND_ID, "5511999999999", "synthetic", options), (error) => error.code === "send_pending");
+    await assert.rejects(runtime.send(SECOND_ID, "5511888888888", "synthetic", options), (error) => error.code === "request_payload_mismatch");
+    assert.equal(sends, 1);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});
+
+test("reconciliação recente solicita histórico sem reenviar; resposta requestId entra como history", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  session.socket = socket;
+  session.attach(socket, { creds: {} }, async () => {});
+  const requests = [];
+  socket.fetchMessageHistory = async (...args) => { requests.push(args); return `history-${requests.length}`; };
+  try {
+    const latest = recoveryMessage("latest-after-reconnect");
+    await session.reconcileRecentHistory([latest]);
+    await session.reconcileRecentHistory([latest]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], 100);
+    assert.equal(requests[0][1].id, latest.key.id);
+    const missed = recoveryMessage("missed-while-disconnected", { messageTimestamp: 1796255900 });
+    await socket.emit("messages.upsert", { type: "append", requestId: "history-1", messages: [missed] });
+    const saved = supabase.calls.find((call) => call.op === "ingest");
+    assert.equal(saved.event.source, "history");
+    assert.equal(saved.event.external_message_id, "missed-while-disconnected");
+    assert.equal(socket.sentMessages, undefined);
+  } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
+});

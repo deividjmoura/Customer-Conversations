@@ -1,0 +1,153 @@
+// Durable encrypted WAL on the same persistent volume, OUTSIDE auth/session
+// reset paths (reserved subdirectories). Only confirmed DB writes remove
+// records. Never re-sends to WA.
+import { mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+
+export function journalId(...parts) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+export class IngestionJournal {
+  constructor({ directory, process, now = Date.now, onFailure = () => {}, managed = () => true }) {
+    this.directory = directory;
+    this.process = process;
+    this.now = now;
+    this.onFailure = onFailure;
+    this.managed = managed;
+    this.locks = new Map();
+    this.pending = 0;
+    this.recovered = 0;
+    this.unreadable = 0;
+    this.healthy = true;
+  }
+  async init() {
+    if (!this.ready) this.ready = this.initialize();
+    return this.ready;
+  }
+  async initialize() {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const files = await readdir(this.directory);
+    const path = join(this.directory, ".key");
+    if (!files.includes(".key") && files.some((file) => file.endsWith(".wal"))) {
+      this.healthy = false;
+      throw new Error("journal_key_missing"); // Never replace a lost key.
+    }
+    try {
+      const file = await open(path, "wx", 0o600);
+      try { await file.writeFile(randomBytes(32)); await file.sync(); } finally { await file.close(); }
+      await this.syncDirectory();
+    } catch (error) { if (error.code !== "EEXIST") throw error; }
+    this.key = await readFile(path);
+    if (this.key.length !== 32) throw new Error("journal_key_invalid");
+    this.pending = (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file)).length;
+  }
+  path(id) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("invalid_journal_id");
+    return join(this.directory, `${id}.wal`);
+  }
+  async read(id) {
+    try {
+      const bytes = await readFile(this.path(id));
+      const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12));
+      decipher.setAuthTag(bytes.subarray(12, 28));
+      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(), (_key, value) => value?.type === "Buffer" && Array.isArray(value.data) ? Buffer.from(value.data) : value);
+    } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  }
+  async write(id, record) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
+    const body = Buffer.concat([cipher.update(JSON.stringify(record)), cipher.final()]);
+    const bytes = Buffer.concat([iv, cipher.getAuthTag(), body]);
+    const temporary = `${this.path(id)}.${randomBytes(6).toString("hex")}.tmp`;
+    const file = await open(temporary, "wx", 0o600);
+    try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
+    await rename(temporary, this.path(id));
+    await this.syncDirectory();
+  }
+  async syncDirectory() {
+    const directory = await open(this.directory, "r");
+    try { await directory.sync(); } finally { await directory.close(); }
+  }
+  async locked(id, operation) {
+    const before = this.locks.get(id) ?? Promise.resolve();
+    const task = before.catch(() => {}).then(operation);
+    this.locks.set(id, task);
+    try { return await task; } finally { if (this.locks.get(id) === task) this.locks.delete(id); }
+  }
+  async stage(id, payload) {
+    await this.init();
+    return this.locked(id, async () => {
+      if (await this.read(id)) return;
+      await this.write(id, { version: 1, payload, attempts: 0, nextAttempt: 0 });
+      this.pending += 1;
+    });
+  }
+  async attempt(id) {
+    await this.init();
+    return this.locked(id, async () => {
+      const record = await this.read(id);
+      if (record) return this.deliver(id, record);
+    });
+  }
+  async submit(id, payload) {
+    await this.stage(id, payload);
+    return this.attempt(id);
+  }
+  async deliver(id, record) {
+    try {
+      const result = await this.process(record.payload);
+      await unlink(this.path(id));
+      await this.syncDirectory();
+      this.pending = Math.max(0, this.pending - 1);
+      if (record.attempts) this.recovered += 1;
+      return result;
+    } catch (error) {
+      record.attempts += 1;
+      record.nextAttempt = this.now() + Math.min(300_000, 1000 * 2 ** Math.min(record.attempts, 9));
+      await this.write(id, record);
+      this.onFailure(record.payload, error);
+      throw error;
+    }
+  }
+  async flush() {
+    if (this.flushing) return this.flushing;
+    this.flushing = this.flushOnce().finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+  async flushOnce() {
+    await this.init();
+    let attempts = 0;
+    let unavailable = false;
+    for (const file of (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))) {
+      if (attempts >= 100 || unavailable) break;
+      const id = file.slice(0, -4);
+      await this.locked(id, async () => {
+        let record;
+        try { record = await this.read(id); } catch {
+          this.unreadable += 1; this.healthy = false;
+          this.onFailure({}, Object.assign(new Error("journal_unreadable"), { code: "journal_unreadable" }));
+          return; // Preserve corrupt/encryption-key-mismatched records for investigation.
+        }
+        if (!record || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) return;
+        attempts += 1;
+        await this.deliver(id, record).catch((error) => {
+          // Circuit-break on outages; a poison validation record must NOT
+          // starve otherwise valid entries. Pending records are never dropped.
+          unavailable = error.status == null || error.status === 429 || error.status >= 500;
+        });
+      });
+    }
+  }
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.flush().catch(() => { this.healthy = false; }), 5000);
+    this.timer.unref();
+  }
+  async stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+    await this.flushing;
+    await Promise.allSettled([...this.locks.values()]);
+  }
+}
