@@ -84,6 +84,10 @@ export function getVisualViewportKeyboardInset(
   return Math.max(0, layoutHeight - viewportHeight - viewportOffsetTop);
 }
 
+export function getKeyboardAwareScrollPadding(keyboardInset: number): string | undefined {
+  return keyboardInset > 0 ? `calc(9rem + ${keyboardInset}px)` : undefined;
+}
+
 function formatPtBytes(bytes: number | null | undefined): string {
   const raw = formatBytes(bytes);
   return raw ? raw.replace(".", ",") : "";
@@ -924,6 +928,14 @@ export function ConversationPanel({
     return () => observer.disconnect();
   }, [conversation.id, loading, error, hasMessages]);
 
+  // When the virtual keyboard opens, reserve the obscured height in the history
+  // and keep the latest message visible above the composer.
+  useLayoutEffect(() => {
+    if (keyboardInset <= 0 || !atBottomRef.current) return;
+    const element = scrollRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [keyboardInset]);
+
   const handleScroll = () => {
     const element = scrollRef.current;
     if (!element) return;
@@ -1037,6 +1049,7 @@ export function ConversationPanel({
           onScroll={handleScroll}
           data-testid="conversation-scroll"
           className="h-full overflow-y-auto overscroll-contain pb-36 sm:pb-32"
+          style={{ paddingBottom: getKeyboardAwareScrollPadding(keyboardInset) }}
         >
           {loading ? (
             <MessagesSkeleton centered={centered} />
