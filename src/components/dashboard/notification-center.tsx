@@ -158,7 +158,7 @@ export function NotificationCenter({
         align="right"
         role="dialog"
         aria-label="Configurações de notificações"
-        className="w-[21.5rem] p-4"
+        className="w-[21.5rem] p-4 max-md:fixed max-md:right-2 max-md:left-auto max-md:top-[3.5rem] max-md:mt-0 max-md:w-[min(21.5rem,calc(100vw-1rem))] max-md:max-h-[calc(100dvh-4rem)] max-md:overflow-y-auto max-md:overscroll-contain"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
