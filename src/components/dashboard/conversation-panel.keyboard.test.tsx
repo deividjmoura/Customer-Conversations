@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getVisualViewportKeyboardInset } from "./conversation-panel";
+import { getKeyboardAwareScrollPadding, getVisualViewportKeyboardInset } from "./conversation-panel";
 
 describe("mobile composer visual viewport inset", () => {
   it("returns the obscured keyboard height when the visual viewport shrinks", () => {
@@ -12,5 +12,15 @@ describe("mobile composer visual viewport inset", () => {
 
   it("never returns a negative offset when the keyboard is closed", () => {
     expect(getVisualViewportKeyboardInset(800, 820, 0)).toBe(0);
+  });
+});
+
+describe("keyboard-aware message history", () => {
+  it("adds the keyboard inset to the history scroll area while the composer is lifted", () => {
+    expect(getKeyboardAwareScrollPadding(300)).toBe("calc(9rem + 300px)");
+  });
+
+  it("keeps the normal responsive padding when the keyboard is closed", () => {
+    expect(getKeyboardAwareScrollPadding(0)).toBeUndefined();
   });
 });
