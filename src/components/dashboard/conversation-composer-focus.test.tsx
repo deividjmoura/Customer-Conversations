@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConversationComposerFocus } from "./conversation-composer-focus";
+import { MessageComposer } from "./message-composer";
+
+describe("ConversationComposerFocus", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  function render(id = "chat-a", active = true) {
+    act(() => root.render(
+      <ConversationComposerFocus conversationId={id} active={active}>
+        <MessageComposer quickReplies={[]} onSendMessage={async () => undefined} />
+      </ConversationComposerFocus>,
+    ));
+  }
+
+  it("posiciona o cursor no compositor ao abrir e trocar de conversa, sem rolar a página", () => {
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+    render();
+    const textarea = container.querySelector("textarea")!;
+    expect(document.activeElement).toBe(textarea);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    (container.querySelector("button") as HTMLButtonElement).focus();
+    render("chat-b");
+    expect(document.activeElement).toBe(textarea);
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
+  it("não rouba o foco em atualizações da mesma conversa", () => {
+    render();
+    const button = container.querySelector("button")!;
+    button.focus();
+    render();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("não foca o painel secundário/inativo, mas foca quando ele é ativado", () => {
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+    render("chat-a", false);
+    expect(focus).not.toHaveBeenCalled();
+    render("chat-a", true);
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+});
