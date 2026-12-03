@@ -940,7 +940,7 @@ test("reset exige confirmação para sessão registrada e preserva credenciais s
     return !session.connecting && session.socket !== null;
   });
   // Sessão registrada E conectada: exige confirmação explícita.
-  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  runtime.getSession(LEGACY_ID).socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
 
   await assert.rejects(
     () => runtime.reset(LEGACY_ID),
