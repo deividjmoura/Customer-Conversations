@@ -215,6 +215,33 @@ test("sanitiza pushName e ignora nomes de mensagem que são apenas telefone", ()
   assert.equal(human.sender_name, "Ana Costa");
 });
 
+test("regressão invalid_message: PN simples e PN com dispositivo geram o mesmo JID canônico", () => {
+  for (const fromMe of [false, true]) {
+    for (const remoteJid of ["5511999999999@s.whatsapp.net", "5511999999999:17@s.whatsapp.net"]) {
+      const event = normalizeBaileysMessage({ ...base, key: { ...base.key, fromMe, remoteJid } });
+      assert.equal(event.chat_jid, "5511999999999@s.whatsapp.net");
+      assert.equal(event.direction, fromMe ? "outbound" : "inbound");
+      assert.equal(event.sender_jid, fromMe ? null : event.chat_jid);
+    }
+  }
+});
+
+test("participante PN alternativo é canônico e separado do grupo/LID", () => {
+  const event = normalizeBaileysMessage({ ...base, key: { ...base.key, remoteJid: "120363000000001@g.us", participant: "1234@lid", participantAlt: "5511999999999:4@s.whatsapp.net" } });
+  assert.equal(event.chat_jid, "120363000000001@g.us");
+  assert.equal(event.sender_jid, "5511999999999@s.whatsapp.net");
+  assert.equal(event.customer_phone, null);
+});
+
+test("Long serializado no WAL e PN legado são canônicos sem relaxar validação", () => {
+  const event = normalizeBaileysMessage({ ...base, key: { ...base.key, remoteJid: "5511999999999@c.us" }, messageTimestamp: { low: -2094967296, high: 0, unsigned: true } });
+  assert.equal(event.chat_jid, "5511999999999@s.whatsapp.net");
+  assert.equal(event.sent_at, new Date(2200000000 * 1000).toISOString());
+  for (const remoteJid of ["5511999999999@s.whatsapp.net@s.whatsapp.net", "5511a999999999@s.whatsapp.net", "true_status@broadcast"]) {
+    assert.equal(normalizeBaileysMessage({ ...base, key: { ...base.key, remoteJid } }), null);
+  }
+});
+
 test("detecta metadados de encaminhamento em texto estendido e mídia", () => {
   const forwardedText = normalizeBaileysMessage({
     ...base,
@@ -241,4 +268,3 @@ test("detecta metadados de encaminhamento em texto estendido e mídia", () => {
   assert.equal(forwardedPdf.message_type, "document");
   assert.equal(forwardedPdf.is_forwarded, true);
 });
-

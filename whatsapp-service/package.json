@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test",
-    "postinstall": "node scripts/patch-baileys-pairing-notification.mjs"
+    "postinstall": "node scripts/patch-baileys-pairing-notification.mjs && node scripts/patch-libsignal-logging.mjs"
   },
   "engines": {
     "node": ">=22.0.0"

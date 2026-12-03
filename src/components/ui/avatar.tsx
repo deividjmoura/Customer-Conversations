@@ -64,7 +64,6 @@ export function Avatar({ name, src, size = "md", className }: AvatarProps) {
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
       {showImage && trimmedSrc ? (
-        // eslint-disable-next-line @next/next/no-img-element
         <img
           src={trimmedSrc}
           alt={name}

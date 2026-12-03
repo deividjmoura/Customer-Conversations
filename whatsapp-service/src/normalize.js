@@ -105,14 +105,9 @@ function extractPayload(message) {
 }
 
 function phoneFromJid(jid) {
-  if (
-    typeof jid !== "string" ||
-    (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@c.us"))
-  ) {
-    return null;
-  }
-  const digits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
-  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+  if (typeof jid !== "string") return null;
+  const match = /^([1-9][0-9]{7,14})(?::[0-9]+)?@(?:s\.whatsapp\.net|c\.us)$/.exec(jid);
+  return match ? `+${match[1]}` : null;
 }
 
 function classifyChat(key) {
@@ -135,9 +130,7 @@ function classifyChat(key) {
     return { chat_jid: canonicalBroadcastJid, chat_type: "broadcast", customer_phone: null };
   }
 
-  const phoneJid = candidates.find(
-    (jid) => jid.endsWith("@s.whatsapp.net") || jid.endsWith("@c.us"),
-  );
+  const phoneJid = candidates.find((jid) => phoneFromJid(jid));
   const customerPhone = phoneFromJid(phoneJid);
   if (!customerPhone) return null;
   return {
@@ -163,8 +156,10 @@ export function normalizeBaileysMessage(message) {
     : null;
   const isGroup = chat.chat_type === "group";
   const isBroadcast = chat.chat_type === "broadcast";
-  const participantJid = typeof key.participant === "string" ? key.participant
-    : typeof key.participantAlt === "string" ? key.participantAlt : null;
+  const participantJid = [key.participantAlt, key.participant]
+    .map((jid) => phoneFromJid(jid))
+    .find(Boolean)?.slice(1).concat("@s.whatsapp.net")
+    ?? (typeof key.participant === "string" && /^[0-9]+(?::[0-9]+)?@lid$/.test(key.participant) ? key.participant : null);
   const senderJid = isGroup || isBroadcast
     ? participantJid
     : (key.fromMe === true ? null : chat.chat_jid);
@@ -178,7 +173,7 @@ export function normalizeBaileysMessage(message) {
       : null;
 
   return {
-    external_message_id: key.id.slice(0, 200),
+    external_message_id: key.id,
     direction: key.fromMe === true ? "outbound" : "inbound",
     message_type: payload.type,
     content,
@@ -196,4 +191,10 @@ export function normalizeBaileysMessage(message) {
     media_is_gif: payload.media?.is_gif === true,
     ...(payload.is_forwarded === true ? { is_forwarded: true } : {}),
   };
+}
+
+// A valid payload without a PN mapping must be retained, not silently dropped.
+export function isRecoverableMessage(message) {
+  return typeof message?.key?.id === "string" && Boolean(message.key.id.trim())
+    && Boolean(timestampToIso(message.messageTimestamp)) && Boolean(extractPayload(message));
 }

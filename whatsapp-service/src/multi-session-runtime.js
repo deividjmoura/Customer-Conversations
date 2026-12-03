@@ -1,4 +1,6 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { IngestionJournal, journalId } from "./ingestion-journal.js";
+import { persistenceDiagnostic } from "./ingestion-diagnostics.js";
+import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
@@ -11,7 +13,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { normalizeBaileysContactName, normalizeBaileysMessage, isRecoverableMessage } from "./normalize.js";
 import { validateOutboundMedia } from "./media-validation.js";
 import { transcodeWebmToOgg } from "./audio-transcode.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
@@ -141,6 +143,8 @@ export const defaultFsOps = {
   existsSync: fsExistsSync,
 };
 
+const PRIVATE_LIBRARY_LOGGER = pino({ level: "silent" });
+
 function naiveLogger() {
   return pino({ level: process.env.LOG_LEVEL || "warn" });
 }
@@ -257,6 +261,8 @@ export class WhatsAppSession {
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
     this.groupMetadataCache = new Map();
+    this.recentHistoryRequests = new Map();
+    this.recentHistorySeeded = new Set();
     this.historyMessages = 0;
     this.liveMessages = 0;
     this.ignoredHistoryEvents = 0;
@@ -349,7 +355,7 @@ export class WhatsAppSession {
       await this.fsOps.mkdir(this.authDir, { recursive: true });
       const entries = await this.fsOps.readdir(this.authDir);
       for (const entry of entries) {
-        if (entry === "connections") continue;
+        if (["connections", ".ingestion", ".outbound"].includes(String(entry))) continue;
         await this.fsOps.rm(this.authFile(String(entry)), { recursive: true, force: true });
       }
       return;
@@ -419,9 +425,9 @@ export class WhatsAppSession {
         // O store original continua responsável por persistir cada escrita no volume.
         auth: {
           creds: state.creds,
-          keys: makeCacheableSignalKeyStore(state.keys, this.logger),
+          keys: makeCacheableSignalKeyStore(state.keys, PRIVATE_LIBRARY_LOGGER),
         },
-        logger: this.logger,
+        logger: PRIVATE_LIBRARY_LOGGER,
         // O WhatsApp exige uma identidade de navegador reconhecível durante
         // o fluxo de vinculação por código. "Ubuntu/Desktop" funciona para
         // sessões já autenticadas, mas não é uma identidade de navegador
@@ -529,6 +535,7 @@ export class WhatsAppSession {
     });
 
     socket.ev.on("messages.upsert", async ({ messages, type, requestId }) => {
+      if (socket !== this.socket) return;
       const batch = Array.isArray(messages) ? messages : [];
       const fromMeCount = batch.filter((message) => message?.key?.fromMe === true).length;
       this.runtime.metrics.liveBatches += 1;
@@ -547,22 +554,48 @@ export class WhatsAppSession {
       // Placeholders sem conteúdo não viram mensagens: extractPayload falha e
       // o normalizador descarta. Mantém a mesma proteção do runtime legado.
       if (!["notify", "append"].includes(type) && !requestId) return;
-      if (requestId) {
-        // Upserts com requestId são resends solicitados pelo aparelho. Os
-        // placeholders devem ser ignorados, mas mensagens reais enviadas por
-        // esta conta (fromMe) precisam chegar ao banco — inclusive mensagens
-        // enviadas de outro dispositivo vinculado. A RPC de ingestão é
-        // idempotente pela chave (conversation_id, external_message_id), então
-        // a duplicidade com o caminho de confirmação de envio é inofensiva.
-        const ownMessages = batch.filter((message) => message?.key?.fromMe === true);
-        this.runtime.metrics.liveRequestIdFromMeMessages += ownMessages.length;
-        if (ownMessages.length) {
-          await this.runtime.ingest(this, ownMessages, "live");
-        }
+      if (requestId) this.runtime.metrics.liveRequestIdFromMeMessages += fromMeCount;
+      const recovery = requestId ? this.recentHistoryRequests.get(requestId) : null;
+      await this.runtime.ingest(this, batch, recovery ? "history" : "live");
+      void this.reconcileRecentHistory(batch, requestId).catch(() => {
+        this.logger.warn({ code: "recent_history_request_failed" }, "Recent history reconciliation deferred until next connection.");
+      });
+    });
+  }
+
+  async reconcileRecentHistory(messages, requestId) {
+    const socket = this.socket;
+    if (typeof socket?.fetchMessageHistory !== "function" || !Array.isArray(messages)) return;
+    const grouped = new Map();
+    if (!requestId) {
+      for (const message of messages) {
+        const jid = message?.key?.remoteJid;
+        if (!jid) continue;
+        if (!grouped.has(jid)) grouped.set(jid, []);
+        grouped.get(jid).push(message);
+      }
+      if (grouped.size > 1) {
+        for (const batch of grouped.values()) await this.reconcileRecentHistory(batch);
         return;
       }
-      await this.runtime.ingest(this, batch, "live");
-    });
+    }
+    const chat = messages[0]?.key?.remoteJid;
+    const prior = requestId ? this.recentHistoryRequests.get(requestId) : null;
+    if (requestId && !prior) return;
+    if (!prior && this.recentHistorySeeded.has(chat)) return;
+    if (requestId) this.recentHistoryRequests.delete(requestId);
+    if (prior && (prior.depth >= 3 || messages.length < 100)) return;
+    const candidates = messages.filter((message) => isRecoverableMessage(message)
+      && ![message.key?.remoteJid, message.key?.remoteJidAlt].includes("status@broadcast"));
+    const anchor = candidates.sort((a, b) => Number(a.messageTimestamp?.low ?? a.messageTimestamp) - Number(b.messageTimestamp?.low ?? b.messageTimestamp))[0];
+    if (!anchor || anchor.key.id === prior?.anchor) return;
+    this.recentHistorySeeded.add(chat);
+    if (this.recentHistorySeeded.size > 1000) this.recentHistorySeeded.delete(this.recentHistorySeeded.values().next().value);
+    // Read-only history request; never sends a customer message or resets auth.
+    const id = await promiseWithTimeout(socket.fetchMessageHistory(100, anchor.key, anchor.messageTimestamp), 15_000);
+    if (socket !== this.socket || typeof id !== "string") return;
+    this.recentHistoryRequests.set(id, { depth: (prior?.depth ?? 0) + 1, anchor: anchor.key.id });
+    this.runtime.metrics.historyRecoveryRequests += 1;
   }
 
   async handleOpen(socket) {
@@ -606,6 +639,8 @@ export class WhatsAppSession {
       this.lastConnectedAt = new Date().toISOString();
       this.runtime.metrics.lastConnectedAt = this.lastConnectedAt;
       await this.removeMarker(SESSION_MARKERS.loggedOut);
+      this.recentHistorySeeded = new Set();
+      this.recentHistoryRequests.clear();
       this.logger.info("WhatsApp session connected and identity verified.", {
         connectionId: this.connectionId,
       });
@@ -1174,7 +1209,7 @@ export class WhatsAppSession {
    * evento com requestId e a RPC deduplica por (conversation_id,
    * external_message_id).
    */
-  async sendText(phone, text, options = {}) {
+  async sendText(phone, text, options = {}, onDelivered, onSendInvoked) {
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
     }
@@ -1268,6 +1303,7 @@ export class WhatsAppSession {
 
     let result;
     try {
+      onSendInvoked?.();
       result = await promiseWithTimeout(
         this.socket.sendMessage(jid, messagePayload),
         30_000,
@@ -1311,51 +1347,27 @@ export class WhatsAppSession {
       );
     }
 
+    if (onDelivered) {
+      try { await onDelivered(event); } catch {
+        await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", null, "outbound", { textRequestId: requestId, forwardedFromMessageId }).catch(() => {});
+        throw new PairingError("receipt_write_failed", "A mensagem pode ter sido enviada; confirmação local pendente. Não reenvie.", 503);
+      }
+    }
+
     try {
       // Persistência síncrona antes do aceite. O listener messages.upsert
       // também pode ingerir este evento; a RPC deduplica IDs estáveis.
-      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
+      await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", null, "outbound", { textRequestId: requestId, forwardedFromMessageId });
       this.runtime.metrics.outboundSent += 1;
-    } catch {
+    } catch (error) {
       this.runtime.metrics.outboundPersistFailures += 1;
-      this.logger.warn("Outbound WhatsApp message persistence failed.", {
-        connectionId: this.connectionId,
-      });
+      this.logger.warn(persistenceDiagnostic(this.connectionId, { ...event, source: "live" }, error, "outbound"),
+        "Outbound WhatsApp message persistence failed; recovery pending.");
       throw new PairingError(
         "send_persist_failed",
         "A mensagem pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
         502,
       );
-    }
-
-    if (isForwarded && typeof this.supabase?.markMessageForwarded === "function") {
-      try {
-        await this.supabase.markMessageForwarded(
-          this.connectionId,
-          event.chat_jid ?? jid,
-          messageId,
-          forwardedFromMessageId,
-        );
-      } catch {
-        this.logger.warn("Outbound forwarded metadata persistence failed.", {
-          connectionId: this.connectionId,
-        });
-      }
-    }
-
-    if (requestId !== null && typeof this.supabase?.completeOutboundTextRequest === "function") {
-      try {
-        await this.supabase.completeOutboundTextRequest(this.connectionId, requestId, messageId);
-      } catch {
-        this.logger.warn("Outbound text idempotency completion failed.", {
-          connectionId: this.connectionId,
-        });
-        throw new PairingError(
-          "text_request_completion_pending",
-          "A mensagem foi enviada, mas a confirmação final ficou pendente. Confira a conversa antes de tentar novamente.",
-          502,
-        );
-      }
     }
 
     return { messageId, conversationPhone: event.customer_phone };
@@ -1528,95 +1540,18 @@ export class WhatsAppSession {
       );
     }
 
-    const chatJid = event.chat_jid ?? jid;
-
     try {
-      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
+      await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", {
+        buffer: media.buffer,
+        metadata: { mimeType: media.mimeType, filename: media.filename, isGif: media.isGif === true, chatJid: event.chat_jid ?? jid },
+      }, "outbound", { mediaRequestId: media.requestId, forwardedFromMessageId });
       this.runtime.metrics.outboundSent += 1;
-    } catch {
+    } catch (error) {
       this.runtime.metrics.outboundPersistFailures += 1;
-      this.logger.warn("Outbound WhatsApp media persistence failed.", {
-        connectionId: this.connectionId,
-        mediaType: media.kind,
-      });
-      throw new PairingError(
-        "send_media_persist_failed",
-        "A mídia pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
-        502,
-      );
+      this.logger.warn(persistenceDiagnostic(this.connectionId, event, error, "outbound"), "Delivered media awaiting durable reconciliation; never resend.");
+      throw new PairingError("send_media_persist_failed", "A mídia pode ter sido enviada; gravação/arquivo pendente de recuperação. Não reenvie.", 502);
     }
-
-    if (isForwarded && typeof this.supabase?.markMessageForwarded === "function") {
-      try {
-        await this.supabase.markMessageForwarded(
-          this.connectionId,
-          chatJid,
-          messageId,
-          forwardedFromMessageId,
-        );
-      } catch {
-        this.logger.warn("Outbound forwarded media metadata persistence failed.", {
-          connectionId: this.connectionId,
-          mediaType: media.kind,
-        });
-      }
-    }
-
-    let mediaStored = false;
-    try {
-      await this.supabase.uploadMedia(
-        this.connectionId,
-        messageId,
-        media.buffer,
-        {
-          mimeType: media.mimeType,
-          filename: media.filename,
-          isGif: media.isGif === true,
-          chatJid,
-        },
-      );
-      mediaStored = true;
-    } catch {
-      try {
-        await this.supabase.setMediaStatus(
-          this.connectionId,
-          messageId,
-          "failed",
-          {
-            mimeType: media.mimeType,
-            filename: media.filename,
-            sizeBytes: media.buffer.length,
-            isGif: media.isGif === true,
-            chatJid,
-          },
-        );
-      } catch {}
-      this.logger.warn("Outbound WhatsApp media archive failed after delivery.", {
-        connectionId: this.connectionId,
-        mediaType: media.kind,
-      });
-    }
-
-    try {
-      await this.supabase.completeOutboundMediaRequest(
-        this.connectionId,
-        media.requestId,
-        messageId,
-        mediaStored,
-      );
-    } catch {
-      this.logger.warn("Outbound media idempotency completion failed.", {
-        connectionId: this.connectionId,
-        mediaType: media.kind,
-      });
-      throw new PairingError(
-        "media_request_completion_pending",
-        "A mídia foi enviada, mas a confirmação final ficou pendente. Confira a conversa antes de tentar novamente.",
-        502,
-      );
-    }
-
-    return { messageId, conversationPhone: event.customer_phone, mediaStored };
+    return { messageId, conversationPhone: event.customer_phone, mediaStored: true };
   }
 
   status() {
@@ -1681,12 +1616,23 @@ export class MultiSessionRuntime {
     this.stopping = false;
     this.versionPromise = null;
     this.versionCachedAt = 0;
+    this.journal = new IngestionJournal({
+      directory: `${config.authDir}/.ingestion`,
+      managed: (id) => this.isManaged(id),
+      process: (payload) => this.processJournalRecord(payload),
+      onFailure: (payload, error) => this.logger.warn({
+        ...persistenceDiagnostic(payload.connectionId, payload.event, error, payload.origin),
+        durable: true,
+      }, "WhatsApp persistence deferred; original event retained."),
+    });
+    this.outboundReceipts = new IngestionJournal({ directory: `${config.authDir}/.outbound`, process: async () => {} });
     this.metrics = {
       reconnects: 0,
       ingestionSucceeded: 0,
       ingestionFailed: 0,
       ingestionSkipped: 0,
       historyBatches: 0,
+      historyRecoveryRequests: 0,
       historyMessagesReceived: 0,
       contactsReceived: 0,
       contactSyncBatches: 0,
@@ -1775,8 +1721,61 @@ export class MultiSessionRuntime {
       );
     }
     const session = this.getSession(connectionId);
-    const outcome = await session.sendText(normalizedPhone, message, options);
-    return { connectionId: session.connectionId, ...outcome };
+    if (options.requestId !== undefined && !isConnectionId(options.requestId)) {
+      throw new PairingError("invalid_request_id", "Identificador de envio inválido.", 400);
+    }
+    // Legacy clients without a request ID keep their existing contract. New
+    // web clients ALWAYS supply a stable key, retained on ambiguous failures.
+    if (!options.requestId) {
+      const outcome = await session.sendText(normalizedPhone, message, options);
+      return { connectionId: session.connectionId, ...outcome };
+    }
+    const id = journalId(connectionId, options.requestId);
+    const hash = journalId(connectionId, normalizedPhone, message, options.isForwarded === true, options.forwardedFromMessageId ?? null);
+    const receipts = this.outboundReceipts;
+    await receipts.init();
+    return receipts.locked(id, async () => {
+      let receipt = await receipts.read(id);
+      if (receipt && receipt.hash !== hash) throw new PairingError("request_payload_mismatch", "Esta chave já foi usada para outra mensagem.", 409);
+      if (receipt?.event) {
+        if (receipt.state !== "persisted") {
+          await this.persistEvent(session, receipt.event, "live", null, "outbound", receipt.completion);
+          await receipts.write(id, { ...receipt, state: "persisted" });
+        }
+        if (options.isForwarded === true && this.supabase.markMessageForwarded) {
+          await this.supabase.markMessageForwarded(connectionId, receipt.event.chat_jid, receipt.event.external_message_id, options.forwardedFromMessageId ?? null);
+        }
+        return { connectionId, messageId: receipt.event.external_message_id, conversationPhone: receipt.event.customer_phone, duplicate: true };
+      }
+      if (receipt) throw new PairingError("send_pending", "Envio pendente de confirmação. Não reenvie; confira o histórico.", 409);
+      if (session.stopping || session.disabled || !session.socket?.user) {
+        throw new PairingError("session_not_connected", "A conexão não está disponível para um novo envio.", 409);
+      }
+      receipt = { hash, state: "sending", createdAt: new Date().toISOString() };
+      await receipts.write(id, receipt); // Durable claim BEFORE contacting WhatsApp.
+      // Ordinary text works against 0031. Forwarding retains the 0033
+      // authorization/DB claim in addition to the local durable receipt.
+      const sendOptions = options.isForwarded === true ? options : { ...options, requestId: undefined };
+      let outcome;
+      let invoked = false;
+      try {
+        outcome = await session.sendText(normalizedPhone, message, sendOptions, async (event) => {
+        receipt = { ...receipt, state: "delivered", event: { ...event, is_forwarded: options.isForwarded === true || event.is_forwarded },
+          completion: options.isForwarded === true ? { textRequestId: options.requestId, forwardedFromMessageId: options.forwardedFromMessageId ?? null } : null };
+        await receipts.write(id, receipt);
+        }, () => { invoked = true; });
+      } catch (error) {
+        if (!invoked) {
+          // Preflight failed (e.g. 0033 missing) BEFORE socket.sendMessage.
+          // It is safe to release only this local claim and retry later.
+          await unlink(receipts.path(id));
+          await receipts.syncDirectory();
+        }
+        throw error;
+      }
+      await receipts.write(id, { ...receipt, state: "persisted" });
+      return { connectionId, ...outcome };
+    });
   }
 
   async sendMedia(connectionId, phone, input) {
@@ -1985,6 +1984,9 @@ export class MultiSessionRuntime {
   }
 
   async cleanupOrphanedMedia() {
+    // Unreferenced objects may belong to a committed-but-unacknowledged RPC
+    // or a delivered message still queued locally. Recovery wins over GC.
+    if (this.journal.pending > 0 || !this.journal.healthy) return 0;
     if (
       typeof this.supabase?.listOrphanedMedia !== "function" ||
       typeof this.supabase?.deleteMediaObject !== "function"
@@ -2013,6 +2015,9 @@ export class MultiSessionRuntime {
   }
 
   async init() {
+    await this.journal.init();
+    this.journal.start();
+    void this.journal.flush().catch(() => { this.journal.healthy = false; });
     const { targets } = await this.restoreTargets();
     for (const [connectionId, row] of targets) {
       const session = this.getSession(connectionId);
@@ -2116,107 +2121,94 @@ export class MultiSessionRuntime {
     return updatedTotal;
   }
 
+  async processJournalRecord(payload) {
+    const session = this.getSession(payload.connectionId);
+    let event = payload.event;
+    if (payload.raw) {
+      let candidate = payload.raw;
+      const key = candidate.key;
+      if (key.remoteJid?.endsWith("@lid") && !key.remoteJidAlt?.endsWith("@s.whatsapp.net")) {
+        const pn = await session.socket?.signalRepository?.lidMapping?.getPNForLID?.(key.remoteJid);
+        candidate = { ...candidate, key: { ...key, remoteJidAlt: pn } };
+      }
+      event = normalizeBaileysMessage(candidate);
+      if (!event) throw Object.assign(new Error("identity_mapping_pending"), { code: "identity_mapping_pending" });
+      event.source = payload.source;
+      payload.event = event; // Safe diagnostic shape; values never logged.
+      if (event.chat_type === "group" && typeof session.socket?.groupMetadata === "function") {
+        let name = session.groupMetadataCache.get(event.chat_jid);
+        if (!name) {
+          try {
+            const metadata = await promiseWithTimeout(session.socket.groupMetadata(event.chat_jid), 5000);
+            name = normalizeBaileysContactName({ name: metadata?.subject });
+            if (name) {
+              session.groupMetadataCache.set(event.chat_jid, name);
+              if (session.groupMetadataCache.size > 500) session.groupMetadataCache.delete(session.groupMetadataCache.keys().next().value);
+            }
+          } catch { /* Optional enrichment cannot block persistence. */ }
+        }
+        if (name) event.chat_name = name;
+      }
+    }
+    const result = await this.supabase.ingest(payload.connectionId, event);
+    const media = payload.media ?? (payload.raw && ["image", "audio", "video", "document"].includes(event.message_type) ? {
+      message: payload.raw,
+      metadata: { mimeType: event.media_mime_type, filename: event.media_filename,
+        sizeBytes: event.media_size_bytes, isGif: event.media_is_gif === true, chatJid: event.chat_jid },
+    } : null);
+    if (media && typeof this.supabase.uploadMedia === "function") {
+      if (media.buffer) await this.supabase.uploadMedia(payload.connectionId, event.external_message_id, media.buffer, media.metadata);
+      else await this.downloadAndStoreMedia({ session, event, ...media });
+    }
+    if (event.is_forwarded === true && this.supabase.markMessageForwarded) {
+      await this.supabase.markMessageForwarded(payload.connectionId, event.chat_jid, event.external_message_id, payload.completion?.forwardedFromMessageId ?? null);
+    }
+    if (payload.completion?.textRequestId && this.supabase.completeOutboundTextRequest) {
+      await this.supabase.completeOutboundTextRequest(payload.connectionId, payload.completion.textRequestId, event.external_message_id);
+    }
+    if (payload.completion?.mediaRequestId) {
+      await this.supabase.completeOutboundMediaRequest(payload.connectionId, payload.completion.mediaRequestId, event.external_message_id, true);
+    }
+    if (event.direction === "inbound") void this.syncCustomerProfile(session, event);
+    return result;
+  }
+
+  async persistEvent(session, event, source, media = null, origin = source, completion = null) {
+    this.journal.start();
+    return this.journal.submit(journalId(session.connectionId, event.chat_jid, event.external_message_id), {
+      connectionId: session.connectionId, event: { ...event, source }, media, origin, completion,
+    });
+  }
+
   async ingest(session, messages, source) {
     if (!this.supabase?.ingest || !Array.isArray(messages) || messages.length === 0) return;
-    const events = [];
-    const mediaCandidates = new Map();
-    const lidMapping = session.socket?.signalRepository?.lidMapping;
+    const staged = [];
+    // Journal the ENTIRE batch before any RPC, LID lookup or media download.
+    // Raw payloads are encrypted; replay can resolve PN mappings learned later.
     for (const message of messages) {
+      const key = message?.key;
+      if (!isRecoverableMessage(message) || [key?.remoteJid, key?.remoteJidAlt].includes("status@broadcast")
+        || ![key?.remoteJid, key?.remoteJidAlt].some((jid) => typeof jid === "string" && /@(s\.whatsapp\.net|c\.us|lid|g\.us|broadcast)$/.test(jid))) {
+        this.metrics.ingestionSkipped += 1;
+        continue;
+      }
+      const id = journalId(session.connectionId, key.remoteJid, key.id);
       try {
-        let candidate = message;
-        const key = message?.key;
-        const remoteJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
-        const remoteJidAlt = typeof key?.remoteJidAlt === "string" ? key.remoteJidAlt : "";
-
-        // Baileys v7 may deliver a direct conversation using only its LID.
-        // Resolve it through the session's own mapping store instead of
-        // dropping a valid customer message because remoteJidAlt is absent.
-        if (remoteJid.endsWith("@lid") && !remoteJidAlt && lidMapping?.getPNForLID) {
-          try {
-            const phoneJid = await lidMapping.getPNForLID(remoteJid);
-            if (typeof phoneJid === "string" && phoneJid.endsWith("@s.whatsapp.net")) {
-              candidate = { ...message, key: { ...key, remoteJidAlt: phoneJid } };
-            }
-          } catch {
-            this.logger.warn("Inbound LID-to-phone lookup failed.");
-          }
-        }
-
-        if (remoteJid.endsWith("@g.us") && !candidate.chatName) {
-          let groupName = session.groupMetadataCache.get(remoteJid);
-          if (!groupName && typeof session.socket?.groupMetadata === "function") {
-            try {
-              const metadata = await promiseWithTimeout(session.socket.groupMetadata(remoteJid), 5_000);
-              groupName = normalizeBaileysContactName({ name: metadata?.subject });
-              if (groupName) session.groupMetadataCache.set(remoteJid, groupName);
-            } catch {
-              // O nome do grupo é enriquecimento opcional; a mensagem continua válida.
-            }
-          }
-          if (groupName) candidate = { ...candidate, chatName: groupName };
-        }
-
-        const event = normalizeBaileysMessage(candidate);
-        if (event) {
-          events.push(event);
-          if (["image", "audio", "video", "document"].includes(event.message_type)) {
-            mediaCandidates.set(`${event.chat_jid}:${event.external_message_id}`, {
-              message,
-              metadata: {
-                mimeType: event.media_mime_type,
-                filename: event.media_filename,
-                sizeBytes: event.media_size_bytes,
-                isGif: event.media_is_gif === true,
-                chatJid: event.chat_jid,
-              },
-            });
-          }
-        } else this.metrics.ingestionSkipped += 1;
+        await this.journal.stage(id, { connectionId: session.connectionId, raw: message,
+          event: normalizeBaileysMessage(message), source, origin: source });
+        staged.push(id);
       } catch {
+        this.journal.healthy = false;
         this.metrics.ingestionFailed += 1;
-        this.logger.warn(`Inbound ${source} message normalization failed.`);
+        this.logger.error({ connectionId: session.connectionId, code: "journal_write_failed" }, "Message could not be durably queued.");
       }
     }
-
-    const outcomes = await settleInBatches(
-      events,
-      (event) => this.supabase.ingest(session.connectionId, { ...event, source }),
-      5,
-    );
-    for (let index = 0; index < outcomes.length; index += 1) {
-      const outcome = outcomes[index];
-      if (outcome.status === "fulfilled") {
-        this.metrics.ingestionSucceeded += 1;
-        const event = events[index];
-        const media = mediaCandidates.get(`${event.chat_jid}:${event.external_message_id}`);
-        if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
-        if (event.is_forwarded === true && typeof this.supabase?.markMessageForwarded === "function") {
-          void this.supabase
-            .markMessageForwarded(session.connectionId, event.chat_jid, event.external_message_id, null)
-            .catch(() => {});
-        }
-        if (event.direction === "inbound") {
-          // Foto/nome nunca podem bloquear a persistência da mensagem.
-          void this.syncCustomerProfile(session, event);
-        }
-      } else {
-        this.metrics.ingestionFailed += 1;
-        this.logger.warn(`Inbound ${source} message persistence failed.`);
-      }
-    }
-    if (messages.length) {
-      session.lastIngestionAt = new Date().toISOString();
-      this.metrics.lastIngestionAt = session.lastIngestionAt;
-    }
-    if (events.length) {
-      this.logger.info(`WhatsApp ${source} ingestion batch processed.`, {
-        connectionId: session.connectionId,
-        received: messages.length,
-        eligible: events.length,
-        succeeded: outcomes.filter((item) => item.status === "fulfilled").length,
-        failed: outcomes.filter((item) => item.status === "rejected").length,
-      });
-    }
+    this.journal.start();
+    const outcomes = await settleInBatches(staged, (id) => this.journal.attempt(id), 5);
+    this.metrics.ingestionSucceeded += outcomes.filter((outcome) => outcome.status === "fulfilled").length;
+    this.metrics.ingestionFailed += outcomes.filter((outcome) => outcome.status === "rejected").length;
+    session.lastIngestionAt = new Date().toISOString();
+    this.metrics.lastIngestionAt = session.lastIngestionAt;
   }
 
   rememberCustomerProfile(cacheKey, expiresAt) {
@@ -2309,7 +2301,7 @@ export class MultiSessionRuntime {
     while (this.activeMediaDownloads < MEDIA_DOWNLOAD_CONCURRENCY && this.mediaQueue.length > 0) {
       const item = this.mediaQueue.shift();
       this.activeMediaDownloads += 1;
-      void this.downloadAndStoreMedia(item).finally(() => {
+      void this.downloadAndStoreMedia(item).catch(() => {}).finally(() => {
         this.activeMediaDownloads -= 1;
         this.pumpMediaQueue();
       });
@@ -2341,7 +2333,7 @@ export class MultiSessionRuntime {
         "stream",
         {},
         {
-          logger: this.logger,
+          logger: PRIVATE_LIBRARY_LOGGER,
           reuploadRequest: session.socket?.updateMediaMessage,
         },
       );
@@ -2373,8 +2365,9 @@ export class MultiSessionRuntime {
       this.logger.warn("WhatsApp media download failed.", {
         connectionId: session.connectionId,
         mediaType: event.message_type,
-        code: tooLarge ? "media_too_large" : typeof error?.code === "string" ? error.code.slice(0, 40) : "download_failed",
+        code: tooLarge ? "media_too_large" : "download_failed",
       });
+      if (!tooLarge) throw error;
     }
   }
 
@@ -2459,11 +2452,16 @@ export class MultiSessionRuntime {
     if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
     this.mediaCleanupTimer = null;
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
+    await this.journal.stop();
+    await this.outboundReceipts.stop();
   }
 
   health() {
     return {
-      ok: true,
+      ok: this.journal.healthy && this.outboundReceipts.healthy,
+      ingestionPending: this.journal.pending,
+      ingestionRecovered: this.journal.recovered,
+      ingestionUnreadable: this.journal.unreadable,
       multiSession: this.config.multiSession,
       connections: this.sessions.size,
       reconnects: this.metrics.reconnects,
@@ -2471,6 +2469,7 @@ export class MultiSessionRuntime {
       ingestionFailed: this.metrics.ingestionFailed,
       ingestionSkipped: this.metrics.ingestionSkipped,
       historyBatches: this.metrics.historyBatches,
+      historyRecoveryRequests: this.metrics.historyRecoveryRequests,
       historyMessagesReceived: this.metrics.historyMessagesReceived,
       contactsReceived: this.metrics.contactsReceived,
       contactSyncBatches: this.metrics.contactSyncBatches,

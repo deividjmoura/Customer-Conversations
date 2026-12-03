@@ -33,8 +33,9 @@ server.listen(port, "0.0.0.0", () => logger.info(`WhatsApp control API listening
 server.on("error", () => logger.error("WhatsApp control API failed."));
 
 if (config.enabled) {
-  runtime.init().catch((error) => {
-    logger.error("WhatsApp connector failed to start.", { message: error?.message ?? null });
+  runtime.init().catch(() => {
+    runtime.journal.healthy = false;
+    logger.error({ code: "connector_init_failed" }, "WhatsApp connector failed to start.");
   });
 } else {
   logger.warn("WhatsApp connector parked: WHATSAPP_CONNECT_ENABLED is not true.");

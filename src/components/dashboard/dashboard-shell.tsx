@@ -1,5 +1,7 @@
 "use client";
 
+import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ConnectionOverview, DashboardData, Message } from "@/lib/types";
@@ -322,27 +324,14 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           ...previous,
           [id]: mergeConversationMessages(previous[id] ?? [], incoming),
         }));
-        setPageState((previous) => {
-          const existing = previous[id];
-          if (!older && existing) {
-            const existingTs = existing.before ? Date.parse(existing.before) : Number.NaN;
-            const incomingTs = incomingBefore ? Date.parse(incomingBefore) : Number.NaN;
-            if (
-              (!Number.isNaN(existingTs) && !Number.isNaN(incomingTs) && existingTs < incomingTs) ||
-              (existing.before === incomingBefore && existing.hasMore === false)
-            ) {
-              return previous;
-            }
-          }
-          return {
-            ...previous,
-            [id]: {
-              hasMore: body.hasMore === true,
-              before: incomingBefore,
-              beforeId: incomingBeforeId,
-            },
-          };
-        });
+        setPageState((previous) => ({
+          ...previous,
+          [id]: mergeHistoryPageState(previous[id], {
+            hasMore: body.hasMore === true,
+            before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
+            beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
+          }, older && incoming.length === 0),
+        }));
       } catch (err) {
         setErrorsById((previous) => ({
           ...previous,
@@ -606,12 +595,26 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     [openChatIds, splitMode],
   );
 
+  const pendingTextRequests = useRef(new Map<string, { text: string; requestId: string }>());
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const fingerprint = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      const storageKey = `wa-text-request:${conversationId}:${fingerprint}`;
+      let retained: string | null = null;
+      try { retained = sessionStorage.getItem(storageKey); } catch { /* Storage may be disabled. */ }
+      let pending = pendingTextRequests.current.get(conversationId);
+      if (!pending || pending.text !== text) {
+        pending = { text, requestId: retained && /^[0-9a-f-]{36}$/i.test(retained) ? retained : crypto.randomUUID() };
+        // Only a payload hash and opaque UUID, never message content. Retain
+        // after ambiguous errors/reload in this tab until confirmed persisted.
+        try { sessionStorage.setItem(storageKey, pending.requestId); } catch { /* In-memory retry remains safe. */ }
+        pendingTextRequests.current.set(conversationId, pending);
+      }
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, requestId: pending.requestId }),
         cache: "no-store",
       });
       const result = (await response.json().catch(() => ({}))) as {
@@ -622,6 +625,8 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         throw new Error(result.error || "Não foi possível confirmar o envio.");
       }
 
+      pendingTextRequests.current.delete(conversationId);
+      try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
       await fetchMessages(conversationId, { force: true });
       router.refresh();
     },

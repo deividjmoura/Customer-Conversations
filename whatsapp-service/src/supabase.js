@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { VALIDATION_REASONS } from "./ingestion-diagnostics.js";
 // Acesso restrito ao Supabase com a service role do serviço Railway.
 // Todas as operações recebem o connection ID explicitamente: o serviço pode
 // atender várias conexões e nenhuma chamada pode herdar o ID de outra sessão.
@@ -45,7 +47,7 @@ export function createSupabaseRpc(config) {
   function isTransient(error) {
     if (error.name === "TimeoutError" || error.name === "AbortError") return true;
     const status = error.status;
-    if (status == null) return false;
+    if (status == null) return true;
     return status === 429 || (status >= 500 && status < 600);
   }
 
@@ -77,8 +79,14 @@ export function createSupabaseRpc(config) {
       // Avoid echoing PostgREST error bodies, which may include submitted data.
       const error = new Error(`Supabase RPC ${name} failed (${response.status})`);
       error.status = response.status;
+      const diagnostic = await response.json().catch(() => null);
+      if (typeof diagnostic?.code === "string" && /^[0-9A-Z]{5}$/.test(diagnostic.code)) error.sqlstate = diagnostic.code;
+      if (VALIDATION_REASONS.has(diagnostic?.message)) error.code = diagnostic.message;
+      let details;
+      try { details = JSON.parse(diagnostic?.details ?? "null"); } catch { /* Not a structured validation detail. */ }
+      if (VALIDATION_REASONS.has(details?.reason)) error.reason = details.reason;
       if (name === "delete_unpaired_whatsapp_connection") {
-        const detail = await response.clone().json().catch(() => null);
+        const detail = diagnostic;
         const message = typeof detail?.message === "string" ? detail.message : "";
         const knownCodes = [
           "connection_has_conversations",
@@ -273,7 +281,7 @@ export function createSupabaseRpc(config) {
       if (!extension) {
         throw new Error("unsupported_media_type");
       }
-      const objectId = Buffer.from(`${metadata?.chatJid ?? "direct"}:${externalMessageId}`).toString("base64url").slice(0, 96);
+      const objectId = createHash("sha256").update(JSON.stringify([metadata?.chatJid ?? "direct", externalMessageId])).digest("hex");
       const storagePath = `${connectionId}/${objectId}.${extension}`;
       const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
       const upload = await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
@@ -304,15 +312,9 @@ export function createSupabaseRpc(config) {
           p_status: "ready",
         });
       } catch (error) {
-        // Não deixa um objeto órfão se a associação ao registro falhar.
-        await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
-          method: "DELETE",
-          headers: {
-            apikey: config.serviceRoleKey,
-            Authorization: `Bearer ${config.serviceRoleKey}`,
-          },
-          signal: AbortSignal.timeout(10_000),
-        }).catch(() => {});
+        // An interrupted attachment RPC may already have committed. Never
+        // delete an object possibly referenced by a message. Stable hashes
+        // allow replay to upsert and reconcile without duplicate objects.
         throw error;
       }
       return { storagePath };

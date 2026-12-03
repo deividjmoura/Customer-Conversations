@@ -158,7 +158,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     if (requireEnabled(response)) return;
     try {
       const hasSendOptions = Boolean(
-        body?.requestId || body?.isForwarded === true || body?.forwardedFromMessageId,
+        body?.requestId !== undefined || body?.isForwarded === true || body?.forwardedFromMessageId,
       );
       const result = hasSendOptions
         ? await runtime.send(connectionId, body?.phone, body?.text, {

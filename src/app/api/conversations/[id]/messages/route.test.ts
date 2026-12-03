@@ -200,9 +200,11 @@ describe("POST /api/conversations/[id]/messages", () => {
           connectionId: "afa33516-72ea-46d9-8850-37eb3d1fa157",
           phone: "+5547996162733",
           text: "Olá, tudo bem?",
+          requestId: JSON.parse(fetchMock.mock.calls[0][1]!.body as string).requestId,
         }),
       }),
     );
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).requestId).toMatch(/^[0-9a-f-]{36}$/i);
     expect(supabaseMock.rpc).toHaveBeenCalledWith("record_admin_access", {
       p_conversation_id: CONV_ID,
       p_action: "send_message",

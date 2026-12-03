@@ -24,6 +24,9 @@ jobs:
       - name: Audit dependencies
         run: npm audit --audit-level=low
 
+      - name: Lint
+        run: npm run lint
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -48,7 +51,10 @@ jobs:
           node-version: "22"
 
       - name: Install service dependencies
-        run: npm install --no-package-lock
+        run: npm ci
+
+      - name: Audit service dependencies
+        run: npm audit --audit-level=low
 
       - name: Run service tests
         run: npm test
@@ -101,3 +107,4 @@ jobs:
           export FIXTURE="$(node supabase/rls-audit/fixture.mjs)"
           node supabase/rls-audit/rls_audit.mjs
           node supabase/rls-audit/group-broadcast-audit.mjs
+          node supabase/rls-audit/ingestion-contract-audit.mjs
