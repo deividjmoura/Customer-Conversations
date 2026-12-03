@@ -2258,11 +2258,18 @@ export class MultiSessionRuntime {
     }
     const receiptId = payload.completion?.outboundReceiptId;
     if (typeof receiptId === "string" && /^[a-f0-9]{64}$/.test(receiptId)) {
-      await this.outboundReceipts.locked(receiptId, async () => {
+      // Do not await the receipt lock while the ingestion-journal lock is
+      // held. A duplicate request can own the receipt lock while waiting for
+      // this journal record, so awaiting here would invert lock order.
+      void this.outboundReceipts.locked(receiptId, async () => {
         const receipt = await this.outboundReceipts.read(receiptId);
         if (receipt?.event?.external_message_id === event.external_message_id && receipt.state !== "persisted") {
           await this.outboundReceipts.write(receiptId, { ...receipt, state: "persisted" });
         }
+      }).catch(() => {
+        this.logger.warn("Outbound receipt state reconciliation deferred.", {
+          connectionId: payload.connectionId,
+        });
       });
     }
     if (event.direction === "inbound") void this.syncCustomerProfile(session, event);
