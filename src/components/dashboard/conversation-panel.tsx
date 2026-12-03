@@ -26,6 +26,7 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   FileIcon,
+  ForwardIcon,
   ImageIcon,
   MessageSquareIcon,
   MinimizeIcon,
@@ -38,6 +39,7 @@ import {
   XIcon,
 } from "@/components/ui/icons";
 import { MessageComposer } from "./message-composer";
+import { isMessageForwardable } from "./forward-message-dialog";
 import { TagChips } from "./tag-chips";
 
 interface ConversationPanelProps {
@@ -63,6 +65,14 @@ interface ConversationPanelProps {
   onRetry: () => void;
   /** Envio real pelo telefone da conversa (integrado à produção). */
   onSendMessage?: (text: string) => Promise<void>;
+  onSendMedia?: (
+    file: File,
+    caption: string,
+    ptt: boolean,
+    requestId: string,
+    onProgress: (progress: number) => void,
+  ) => Promise<string | null>;
+  onForwardMessage?: (message: Message) => void;
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
@@ -348,7 +358,10 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
     let timer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
 
-    if (!["image", "audio", "video"].includes(message.message_type) || !message.media_download_status) {
+    if (
+      !["image", "audio", "video", "document"].includes(message.message_type) ||
+      !message.media_download_status
+    ) {
       setMediaState("unavailable");
       return;
     }
@@ -579,13 +592,16 @@ function MessageBubble({
   message,
   isFirstInGroup,
   showSender,
+  onForwardMessage,
 }: {
   message: Message;
   isFirstInGroup: boolean;
   showSender: boolean;
+  onForwardMessage?: (message: Message) => void;
 }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
+  const forwardable = onForwardMessage ? isMessageForwardable(message) : null;
 
   const meta = (
     <span
@@ -615,8 +631,36 @@ function MessageBubble({
     </span>
   );
 
+  const forwardAction =
+    onForwardMessage && forwardable ? (
+      <button
+        type="button"
+        onClick={() => {
+          if (forwardable.allowed) onForwardMessage(message);
+        }}
+        disabled={!forwardable.allowed}
+        aria-label="Encaminhar mensagem"
+        title={forwardable.allowed ? "Encaminhar mensagem" : forwardable.reason}
+        className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-transparent text-ink-3 transition-[opacity,background-color,color] duration-150",
+          "md:opacity-0 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100 focus-visible:opacity-100",
+          forwardable.allowed
+            ? "hover:border-line hover:bg-surface hover:text-ink"
+            : "cursor-not-allowed opacity-40",
+        )}
+      >
+        <ForwardIcon className="h-3.5 w-3.5" />
+      </button>
+    ) : null;
+
   return (
-    <div className={cn("flex", outbound ? "justify-end" : "justify-start")}>
+    <div
+      className={cn(
+        "group/msg flex items-center gap-1.5",
+        outbound ? "justify-end" : "justify-start",
+      )}
+    >
+      {outbound && forwardAction}
       <div
         className={cn(
           "max-w-[min(68ch,78%)] rounded-bubble px-3 py-2 text-bubble leading-[22px]",
@@ -626,6 +670,17 @@ function MessageBubble({
           isFirstInGroup && (outbound ? "rounded-tr-tail" : "rounded-tl-tail"),
         )}
       >
+        {message.is_forwarded && (
+          <p
+            className={cn(
+              "mb-1 inline-flex items-center gap-1 text-[11px] italic leading-none",
+              outbound ? "text-bubble-out-meta" : "text-ink-3",
+            )}
+          >
+            <ForwardIcon className="h-3 w-3 shrink-0" />
+            <span>Encaminhada</span>
+          </p>
+        )}
         {showSender && !outbound && (
           <p className="mb-1 text-[11px] font-semibold text-primary">
             {message.sender_name ?? "Participante"}
@@ -645,6 +700,7 @@ function MessageBubble({
           </div>
         )}
       </div>
+      {!outbound && forwardAction}
     </div>
   );
 }
@@ -653,10 +709,12 @@ function MessageList({
   messages,
   centered,
   chatType,
+  onForwardMessage,
 }: {
   messages: Message[];
   centered: boolean;
   chatType: "direct" | "group" | "broadcast";
+  onForwardMessage?: (message: Message) => void;
 }) {
   return (
     <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
@@ -690,7 +748,12 @@ function MessageList({
                 </span>
               </div>
             )}
-            <MessageBubble message={message} isFirstInGroup={isFirstInGroup} showSender={chatType !== "direct"} />
+            <MessageBubble
+              message={message}
+              isFirstInGroup={isFirstInGroup}
+              showSender={chatType !== "direct"}
+              onForwardMessage={onForwardMessage}
+            />
           </div>
         );
       })}
@@ -743,6 +806,8 @@ export function ConversationPanel({
   onLoadOlder,
   onRetry,
   onSendMessage,
+  onSendMedia,
+  onForwardMessage,
 }: ConversationPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -1046,7 +1111,12 @@ export function ConversationPanel({
                   </Button>
                 </div>
               )}
-              <MessageList messages={messages} centered={centered} chatType={chatType} />
+              <MessageList
+                messages={messages}
+                centered={centered}
+                chatType={chatType}
+                onForwardMessage={onForwardMessage}
+              />
             </div>
           )}
         </div>
@@ -1067,6 +1137,7 @@ export function ConversationPanel({
       <MessageComposer
         quickReplies={quickReplies}
         onSendMessage={chatType === "direct" ? onSendMessage : undefined}
+        onSendMedia={chatType === "direct" ? onSendMedia : undefined}
         centered={centered}
         disabledReason={chatType === "direct"
           ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"

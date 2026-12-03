@@ -12,6 +12,7 @@ Cada deployment pode atender **uma ou várias** conexões WhatsApp. Cada conexã
 | `WHATSAPP_MULTI_SESSION` | Não | `false` restringe o serviço a `WHATSAPP_CONNECTION_ID`. Padrão: multi-sessão habilitado. |
 | `WHATSAPP_MANAGED_CONNECTION_IDS` | Não | Lista de UUIDs separados por vírgula que **este** deployment gerencia. Use quando houver mais de um deployment para evitar dois sockets do mesmo número. |
 | `WHATSAPP_AUTH_DIR` | Não | Diretório persistente; padrão `/app/data/whatsapp-auth`. |
+| `WHATSAPP_MEDIA_MAX_BYTES` | Não | Limite por arquivo de mídia em bytes; padrão e teto operacional `26214400` (25 MB). |
 | `PORT` | Sim (Railway injeta) | `8080`. O domínio público deve usar o mesmo target port. |
 | `LOG_LEVEL` | Não | Nível Pino; padrão `warn`. |
 
@@ -45,7 +46,8 @@ $WHATSAPP_AUTH_DIR/connections/<uuid>/   <- sessão de cada conexão adicional
 - Sessão conectada e com identidade verificada zera o contador de tentativas.
 - Pareamento: espera de até 10s pelo handshake + 15s pelo código; reutilização do código por 45s; validade de 60s.
 - Ingestão em lotes de até 5 chamadas concorrentes; a RPC usa `ON CONFLICT DO NOTHING` por `(conversation_id, external_message_id)`.
-- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect` e `/reset` exigem Bearer.
+- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect`, `/reset`, `/send` e `/connections/:id/send-media` exigem Bearer.
+- Áudio gravado no navegador em `audio/webm` é convertido para `audio/ogg` (Opus) via `ffmpeg` antes do envio como mensagem de voz (`ptt: true`). O Dockerfile do serviço inclui `ffmpeg`.
 
 ## Diagnóstico
 

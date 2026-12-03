@@ -49,10 +49,16 @@ function extractPayload(message) {
   }
 
   if (typeof node.conversation === "string") {
-    return { type: "text", content: node.conversation, media: null };
+    return { type: "text", content: node.conversation, media: null, is_forwarded: false };
   }
   if (typeof node.extendedTextMessage?.text === "string") {
-    return { type: "text", content: node.extendedTextMessage.text, media: null };
+    const ctx = node.extendedTextMessage.contextInfo;
+    return {
+      type: "text",
+      content: node.extendedTextMessage.text,
+      media: null,
+      is_forwarded: ctx?.isForwarded === true || Number(ctx?.forwardingScore ?? 0) > 0,
+    };
   }
 
   const candidates = [
@@ -77,9 +83,11 @@ function extractPayload(message) {
     const mimeType = isGif && (!normalizedMimeType || normalizedMimeType === "application/octet-stream")
       ? "image/gif"
       : suppliedMimeType;
+    const ctx = media.contextInfo;
     return {
       type: normalizedType,
       content: typeof media.caption === "string" ? media.caption : null,
+      is_forwarded: ctx?.isForwarded === true || Number(ctx?.forwardingScore ?? 0) > 0,
       media: {
         mime_type: mimeType,
         filename,
@@ -113,7 +121,11 @@ function classifyChat(key) {
   const phoneJid = candidates.find((jid) => jid.endsWith("@s.whatsapp.net"));
   const customerPhone = phoneFromJid(phoneJid);
   if (!customerPhone) return null;
-  return { chat_jid: phoneJid.split(":")[0] + "@s.whatsapp.net", chat_type: "direct", customer_phone: customerPhone };
+  return {
+    chat_jid: `${customerPhone.slice(1)}@s.whatsapp.net`,
+    chat_type: "direct",
+    customer_phone: customerPhone,
+  };
 }
 
 export function normalizeBaileysMessage(message) {
@@ -163,5 +175,6 @@ export function normalizeBaileysMessage(message) {
     media_filename: payload.media?.filename ?? null,
     media_size_bytes: payload.media?.size_bytes ?? null,
     media_is_gif: payload.media?.is_gif === true,
+    ...(payload.is_forwarded === true ? { is_forwarded: true } : {}),
   };
 }
