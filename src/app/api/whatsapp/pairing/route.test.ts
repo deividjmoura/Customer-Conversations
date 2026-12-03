@@ -208,7 +208,7 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
 
-  it("auto-recupera em 1 clique quando forceReset encontra connection_disabled ou sessão órfã", async () => {
+  it("auto-recupera em 1 clique quando forceReset encontra connection_disabled em conexão secundária", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -227,6 +227,72 @@ describe("POST /api/whatsapp/pairing", () => {
       `https://service.example/connections/${SECOND_ID}/reconnect`,
       `https://service.example/connections/${SECOND_ID}/pairing`,
     ]);
+    fetchMock.mockRestore();
+  });
+
+  it("nunca aciona /reset automático em sessão registrada desconectada (preserva session_already_registered)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: "Este número já possui uma sessão WhatsApp registrada.",
+          code: "session_already_registered",
+        },
+        409,
+      ),
+    );
+
+    const response = await POST(request({ phone: "47992209877", forceReset: true }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(payload.code).toBe("session_already_registered");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      `https://service.example/connections/${SECOND_ID}/pairing`,
+    );
+    fetchMock.mockRestore();
+  });
+
+  it("nunca encaminha forceReset nem auto-recuperação para a sessão principal (WHATSAPP_CONNECTION_ID)", async () => {
+    supabase.rpc.mockResolvedValue({ data: { connection_id: MAIN_ID }, error: null });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: "Este número já possui uma sessão WhatsApp registrada.",
+          code: "session_already_registered",
+        },
+        409,
+      ),
+    );
+
+    const response = await POST(request({ phone: "47996162721", forceReset: true }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(payload.code).toBe("session_already_registered");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      phone: "5547996162721",
+    });
+    fetchMock.mockRestore();
+  });
+
+  it("propaga erro HTTP de /reconnect quando a recuperação de connection_disabled falha", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "Desconectada", code: "connection_disabled" }, 409),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "Serviço reiniciando.", code: "service_stopping" }, 503),
+      );
+
+    const response = await POST(request({ phone: "47992209877", forceReset: true }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(payload.code).toBe("service_stopping");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     fetchMock.mockRestore();
   });
 });

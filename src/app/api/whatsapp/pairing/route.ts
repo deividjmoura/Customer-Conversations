@@ -80,8 +80,11 @@ export async function POST(request: NextRequest) {
     connectionId = returned;
   }
 
-  const allowLegacyFallback = connectionId === defaultConnectionId;
-  const pairingBody = forceReset ? { phone, forceReset: true } : { phone };
+  const isPrimaryConnection = Boolean(defaultConnectionId && connectionId === defaultConnectionId);
+  const allowLegacyFallback = isPrimaryConnection;
+  // Nunca aplicar `forceReset` na sessão principal (`WHATSAPP_CONNECTION_ID`).
+  const effectiveForceReset = forceReset && !isPrimaryConnection;
+  const pairingBody = effectiveForceReset ? { phone, forceReset: true } : { phone };
 
   let result = await callConnectionService(connectionId, "pairing", {
     body: pairingBody,
@@ -89,28 +92,19 @@ export async function POST(request: NextRequest) {
     allowLegacyFallback,
   });
 
-  // Auto-recuperação em um único clique quando o operador solicita código com forceReset:
-  // resolve sessão anteriormente desconectada, credencial órfã não conectada ou socket aquecendo,
-  // eliminando etapas burocráticas manuais de reconectar/redefinir antes de parear.
-  if (!result.ok && forceReset && !result.unreachable) {
+  // Auto-recuperação apenas para sessão secundária não registrada quando `effectiveForceReset` está ativo:
+  // nunca chama `/reset` (sessões registradas exigem redefinição explícita e confirmada pelo usuário)
+  // e propaga qualquer erro HTTP retornado por `/reconnect`.
+  if (!result.ok && effectiveForceReset && !result.unreachable) {
     if (result.code === "connection_disabled") {
-      await callConnectionService(connectionId, "reconnect", {
+      const reconnectResult = await callConnectionService(connectionId, "reconnect", {
         body: {},
         timeoutMs: 15_000,
         allowLegacyFallback,
       });
-      result = await callConnectionService(connectionId, "pairing", {
-        body: pairingBody,
-        timeoutMs: 45_000,
-        allowLegacyFallback,
-      });
-    } else if (result.code === "session_already_registered") {
-      const resetResult = await callConnectionService(connectionId, "reset", {
-        body: { confirm: false },
-        timeoutMs: 15_000,
-        allowLegacyFallback,
-      });
-      if (resetResult.ok) {
+      if (!reconnectResult.ok) {
+        result = reconnectResult;
+      } else {
         result = await callConnectionService(connectionId, "pairing", {
           body: pairingBody,
           timeoutMs: 45_000,

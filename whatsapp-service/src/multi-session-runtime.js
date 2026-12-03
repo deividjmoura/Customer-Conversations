@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
   Browsers,
@@ -134,6 +134,7 @@ export const defaultFsOps = {
   writeFile,
   rm,
   mkdir,
+  readdir,
   existsSync: fsExistsSync,
 };
 
@@ -328,6 +329,15 @@ export class WhatsAppSession {
   }
 
   async clearAuthDirectory() {
+    if (this.legacy && typeof this.fsOps.readdir === "function") {
+      await this.fsOps.mkdir(this.authDir, { recursive: true });
+      const entries = await this.fsOps.readdir(this.authDir);
+      for (const entry of entries) {
+        if (entry === "connections") continue;
+        await this.fsOps.rm(this.authFile(String(entry)), { recursive: true, force: true });
+      }
+      return;
+    }
     await this.fsOps.rm(this.authDir, { recursive: true, force: true });
     await this.fsOps.mkdir(this.authDir, { recursive: true });
   }
@@ -724,6 +734,7 @@ export class WhatsAppSession {
 
   async clearSessionAuthForPairing({ allowRegistered = false } = {}) {
     if (this.stopping) return false;
+    if (this.legacy && allowRegistered) return false;
     if (!allowRegistered && (this.registered || this.authState?.creds?.registered === true)) {
       return false;
     }
@@ -842,16 +853,23 @@ export class WhatsAppSession {
       diskState?.identityRejected,
     );
 
-    if (alreadyRegistered) {
-      if (!currentlyConnected && (forceReset || sessionInvalidated)) {
-        await this.clearSessionAuthForPairing({ allowRegistered: true });
-      } else {
-        throw new PairingError(
-          "session_already_registered",
-          "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
-          409,
-        );
-      }
+    // Preserva SEMPRE sessões registradas válidas (mesmo desconectadas) e a sessão
+    // principal (`this.legacy`). `forceReset` só pode limpar uma sessão secundária
+    // desconectada que já tenha sido explicitamente invalidada (logout / divergência).
+    const canResetInvalidatedSecondary = Boolean(
+      forceReset && !currentlyConnected && !this.legacy && sessionInvalidated,
+    );
+
+    if (alreadyRegistered && !canResetInvalidatedSecondary) {
+      throw new PairingError(
+        "session_already_registered",
+        "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
+        409,
+      );
+    }
+
+    if (alreadyRegistered && canResetInvalidatedSecondary) {
+      await this.clearSessionAuthForPairing({ allowRegistered: true });
     }
 
     // Um pareamento explícito supersede estado e marcadores antigos de desconexão /
@@ -887,18 +905,13 @@ export class WhatsAppSession {
     }
 
     // O socket pode ter carregado credenciais registradas ao conectar (ex.:
-    // sessão restaurada em paralelo).
+    // sessão restaurada em paralelo). Nunca apagar credenciais registradas válidas aqui.
     if (this.registered || this.authState?.creds?.registered === true) {
-      if (!this.socket?.user && forceReset) {
-        await this.clearSessionAuthForPairing({ allowRegistered: true });
-        await this.connect();
-      } else {
-        throw new PairingError(
-          "session_already_registered",
-          "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
-          409,
-        );
-      }
+      throw new PairingError(
+        "session_already_registered",
+        "Este número já possui uma sessão WhatsApp registrada. Use reconectar para restabelecer a sessão existente ou redefinir a sessão para parear novamente.",
+        409,
+      );
     }
 
     const waitBudgetMs = this.socket?.ws ? PAIRING_SOCKET_REAL_WAIT_MS : PAIRING_SOCKET_WAIT_MS;
@@ -1075,7 +1088,12 @@ export class WhatsAppSession {
         409,
       );
     }
-    const registered = Boolean(this.authState?.creds?.registered || this.registered);
+    const diskState = !this.authState ? await this.inspect() : null;
+    const registered = Boolean(
+      this.authState?.creds?.registered ||
+      this.registered ||
+      diskState?.registered === true,
+    );
     const connected = Boolean(this.socket?.user);
     if (requiresResetConfirmation({ registered, connected, confirm })) {
       throw new PairingError(
@@ -1086,6 +1104,8 @@ export class WhatsAppSession {
     }
 
     const previous = this.socket;
+    const previousAuthState = this.authState;
+    this.authResetInProgress = true;
     this.socket = null;
     this.socketPairingReady = false;
     this.authState = null;
@@ -1109,10 +1129,17 @@ export class WhatsAppSession {
       await this.removeMarker(SESSION_MARKERS.identityRejected);
       await this.setStatus("pending");
     } catch {
+      const diskRegistered = await this.readRegisteredFlag();
+      this.registered = diskRegistered === null ? registered : diskRegistered === true;
+      if (this.registered && previousAuthState) {
+        this.authState = previousAuthState;
+      }
       this.logger.error("Manual WhatsApp authentication reset failed.", {
         connectionId: this.connectionId,
       });
       throw new PairingError("auth_reset_failed", "Não foi possível reiniciar o estado de autenticação.", 500);
+    } finally {
+      this.authResetInProgress = false;
     }
     void this.connect().catch(() => {
       this.logger.error("WhatsApp reconnect after manual reset failed.", {
