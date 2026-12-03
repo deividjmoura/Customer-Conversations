@@ -365,7 +365,11 @@ async function main() {
     );
     const first = inserted.rows[0].result;
     check("service_role: ingere grupo sem criar customer/telefone", first?.conversation_id && first?.message_id);
-    const conversation = await c.query(
+    // O papel service_role tem EXECUTE na RPC, mas o shim de CI não replica
+    // todos os GRANTs implícitos do projeto. Leia o resultado via superuser.
+    const su = new Client({ host: HOST, port: PORT, user: USER, database: DB });
+    await su.connect();
+    const conversation = await su.query(
       "select organization_id, customer_id, chat_type, chat_jid, chat_name from public.conversations where id = $1",
       [first.conversation_id],
     );
@@ -378,7 +382,7 @@ async function main() {
         && conversation.rows[0].chat_jid === "120363012345678901@g.us"
         && conversation.rows[0].chat_name === "Grupo A",
     );
-    const message = await c.query(
+    const message = await su.query(
       "select sender_jid, sender_name from public.messages where id = $1",
       [first.message_id],
     );
@@ -401,6 +405,7 @@ async function main() {
       "status@broadcast é rejeitado como conversa",
       "22023",
     );
+    await su.end();
   }
   await c.end();
 
