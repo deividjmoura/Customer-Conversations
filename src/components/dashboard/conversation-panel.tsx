@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import Image from "next/image";
 import type { ConversationSummary, ConversationTag, Message, QuickReply } from "@/lib/types";
 import {
   ACCOUNT_TYPE_LABELS,
@@ -40,6 +39,8 @@ import {
 } from "@/components/ui/icons";
 import { MessageComposer } from "./message-composer";
 import { isMessageForwardable } from "./forward-message-dialog";
+import { ConversationComposerFocus } from "./conversation-composer-focus";
+import { ExpandableMedia } from "./expandable-media";
 import { TagChips } from "./tag-chips";
 
 interface ConversationPanelProps {
@@ -54,6 +55,7 @@ interface ConversationPanelProps {
   mode: "supabase" | "demo";
   infoOpen: boolean;
   splitActive?: boolean;
+  active?: boolean;
   canSplit?: boolean;
   splitMode?: boolean;
   onToggleSplit?: () => void;
@@ -431,17 +433,14 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
     return (
       <div className="max-w-[320px]">
         {mediaUrl ? (
-          <div className="overflow-hidden rounded-md bg-surface-2">
-            <Image
-              src={mediaUrl}
-              alt={message.content || message.media_filename || "Imagem recebida"}
-              width={640}
-              height={480}
-              unoptimized
-              onError={handleMediaError}
-              className={cn("h-auto max-h-80 w-full object-contain", !outbound && "media-dim")}
-            />
-          </div>
+          <ExpandableMedia
+            src={mediaUrl}
+            kind="image"
+            alt={message.content || message.media_filename || "Imagem recebida"}
+            filename={message.media_filename}
+            outbound={outbound}
+            onError={handleMediaError}
+          />
         ) : (
           <div
             className={cn(
@@ -470,19 +469,14 @@ function AttachmentCard({ message, outbound }: { message: Message; outbound: boo
     return (
       <div className="max-w-[320px]">
         {mediaUrl ? (
-          <video
-            controls={!message.media_is_gif}
-            autoPlay={message.media_is_gif === true}
-            loop={message.media_is_gif === true}
-            muted={message.media_is_gif === true}
-            playsInline
-            preload="metadata"
+          <ExpandableMedia
             src={mediaUrl}
+            kind="video"
+            alt={message.content || message.media_filename || "Vídeo recebido"}
+            filename={message.media_filename}
+            isGif={message.media_is_gif === true}
+            outbound={outbound}
             onError={handleMediaError}
-            className={cn(
-              "max-h-80 w-full rounded-md bg-[var(--media-well)]",
-              !outbound && "media-dim",
-            )}
           />
         ) : (
           <div
@@ -796,6 +790,7 @@ export function ConversationPanel({
   mode,
   infoOpen,
   splitActive = false,
+  active = true,
   canSplit = false,
   splitMode = false,
   onToggleSplit,
@@ -1134,15 +1129,17 @@ export function ConversationPanel({
         )}
       </div>
 
-      <MessageComposer
-        quickReplies={quickReplies}
-        onSendMessage={chatType === "direct" ? onSendMessage : undefined}
-        onSendMedia={chatType === "direct" ? onSendMedia : undefined}
-        centered={centered}
-        disabledReason={chatType === "direct"
-          ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
-          : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
-      />
+      <ConversationComposerFocus conversationId={conversation.id} active={active}>
+        <MessageComposer
+          quickReplies={quickReplies}
+          onSendMessage={chatType === "direct" ? onSendMessage : undefined}
+          onSendMedia={chatType === "direct" ? onSendMedia : undefined}
+          centered={centered}
+          disabledReason={chatType === "direct"
+            ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
+            : "O envio pelo painel ainda não é suportado para grupos e listas de transmissão"}
+        />
+      </ConversationComposerFocus>
     </section>
   );
 }

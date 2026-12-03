@@ -54,8 +54,8 @@ export PGPASSWORD=audit
 psql -h 127.0.0.1 -p 55432 -U user -d cc_audit \
   -v ON_ERROR_STOP=1 -f supabase/rls-audit/bootstrap.sql
 
-# Install the audit-only driver without editing the application lockfile
-npm install --no-save --package-lock=false pg@8
+# Install reproducible dependencies, including the locked audit-only pg driver
+npm ci
 
 # Apply all migrations in order to this empty, disposable database
 for migration in supabase/migrations/*.sql; do
@@ -65,8 +65,9 @@ for migration in supabase/migrations/*.sql; do
 done
 
 # Recreate two tenants and execute the audit
-FIXTURE="$(node supabase/rls-audit/fixture.mjs)" \
-  node supabase/rls-audit/rls_audit.mjs
+export FIXTURE="$(node supabase/rls-audit/fixture.mjs)"
+node supabase/rls-audit/rls_audit.mjs
+node supabase/rls-audit/group-broadcast-audit.mjs
 ```
 
 The fixture deliberately creates one inconsistent relationship that the
@@ -99,3 +100,17 @@ privileged RPC grants, the `search_path` settings and
   layer, but they exercise the same policy expressions.
 - The audit is a static + behavioral check of the migrations and policies; it
   does not test real WhatsApp session/credential operations.
+
+## Group/broadcast supplement (#78, 2026-12-03)
+
+`group-broadcast-audit.mjs` adds behavioral coverage using the same disposable
+PostgreSQL database and fixture. It executes inside a transaction and always
+rolls back: same JID/external ID across two tenants, group vs. broadcast
+identity, live/history/own-device unread counts, participant identity,
+status rejection, media RPC v2 scoping by JID/connection, object-prefix
+validation, inbox/message RLS and privileged RPC grants. These checks exercise
+real SQL, not string matching in migration files.
+
+This is **not** acceptance evidence for a production migration, Railway deploy,
+or a real WhatsApp group/broadcast test. Those operational criteria of #78
+remain unverified until an operator records them in the issue.

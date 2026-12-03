@@ -260,3 +260,50 @@ describe("classifyNetworkError", () => {
     });
   });
 });
+
+describe("network diagnostics regression (#27)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"])(
+    "classifica timeout undici/socket %s", (code) => {
+      expect(classifyNetworkError(new TypeError("fetch failed", { cause: { code } }))).toEqual({
+        code: "timeout", errorName: "TypeError", causeCode: code,
+      });
+    },
+  );
+
+  it("lê causas de AggregateError IPv4/IPv6 sem loop em causas cíclicas", () => {
+    const cause = Object.assign(new Error("private host"), { code: "ECONNREFUSED" });
+    const aggregate = new AggregateError([cause], "private address");
+    aggregate.cause = aggregate;
+    expect(classifyNetworkError(new TypeError("fetch failed", { cause: aggregate })).code).toBe("connection_refused");
+  });
+
+  it("não inclui strings, nomes ou códigos arbitrários nos diagnósticos", () => {
+    const secret = "https://private.example/token/secret-phone";
+    expect(classifyNetworkError(secret)).toEqual({ code: "network_error", errorName: "Unknown", causeCode: "" });
+    const error = Object.assign(new Error(secret), { name: secret, code: secret });
+    expect(classifyNetworkError(error)).toEqual({ code: "network_error", errorName: "Unknown", causeCode: "" });
+  });
+
+  it.each([false, true])("captura erro ao ler corpo HTTP (fallback legado: %s)", async (legacy) => {
+    vi.stubEnv("WHATSAPP_SERVICE_URL", "https://service.example");
+    vi.stubEnv("WHATSAPP_SERVICE_TOKEN", "secret-token");
+    vi.stubEnv("WHATSAPP_CONNECTION_ID", CONNECTION_ID);
+    const response = new Response(null, { status: 200 });
+    vi.spyOn(response, "text").mockRejectedValue(new TypeError("terminated", {
+      cause: Object.assign(new Error("private data"), { code: "UND_ERR_BODY_TIMEOUT" }),
+    }));
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    if (legacy) fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    fetchMock.mockResolvedValueOnce(response);
+    const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await callConnectionService(CONNECTION_ID, "status", { allowLegacyFallback: legacy });
+    expect(result).toMatchObject({ ok: false, code: "timeout", status: 502, unreachable: true });
+    expect(logs).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logs.mock.calls)).not.toMatch(/private data|service.example|secret-token/);
+  });
+});

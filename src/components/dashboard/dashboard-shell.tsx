@@ -1166,6 +1166,7 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                       )}
                     >
                       <ConversationPanel
+                        active={isActive}
                         conversation={conversation}
                         messages={chatMessages}
                         tags={tags}

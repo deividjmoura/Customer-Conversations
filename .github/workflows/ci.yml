@@ -21,6 +21,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit dependencies
+        run: npm audit --audit-level=low
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -81,8 +84,8 @@ jobs:
       - name: Wait for disposable PostgreSQL
         run: |
           until pg_isready -h 127.0.0.1 -p 55432 -U user -d cc_audit; do sleep 1; done
-      - name: Install audit PostgreSQL driver
-        run: npm install --no-save --package-lock=false pg@8
+      - name: Install locked audit dependencies
+        run: npm ci
       - name: Bootstrap Supabase schema stubs
         run: psql -h 127.0.0.1 -p 55432 -U user -d cc_audit -v ON_ERROR_STOP=1 -f supabase/rls-audit/bootstrap.sql
       - name: Apply migrations to disposable PostgreSQL
@@ -95,4 +98,6 @@ jobs:
       - name: Run two-tenant RLS and scoped-send audit
         run: |
           set -euo pipefail
-          FIXTURE="$(node supabase/rls-audit/fixture.mjs)" node supabase/rls-audit/rls_audit.mjs
+          export FIXTURE="$(node supabase/rls-audit/fixture.mjs)"
+          node supabase/rls-audit/rls_audit.mjs
+          node supabase/rls-audit/group-broadcast-audit.mjs
