@@ -940,7 +940,7 @@ test("reset exige confirmação para sessão registrada e preserva credenciais s
     return !session.connecting && session.socket !== null;
   });
   // Sessão registrada E conectada: exige confirmação explícita.
-  runtime.getSession(LEGACY_ID).socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
 
   await assert.rejects(
     () => runtime.reset(LEGACY_ID),
@@ -1524,7 +1524,7 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
   await runtime.init();
   assert.equal(await waitFor(() => sockets.length === 1), true);
   const socket = sockets[0];
-  socket.user = { id: \`\${MAIN_PHONE}@s.whatsapp.net\` };
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
   await socket.emit("connection.update", { connection: "open" });
   await waitFor(() =>
     supabase.calls.some((call) => call.op === "status" && call.status === "connected"),
