@@ -239,12 +239,13 @@ test("reivindica e conclui envio de mídia com chave idempotente escopada à con
   const stub = stubFetch(() => jsonResponse({ claimed: true, status: "pending", messageId: null, mediaStored: false }));
   try {
     const rpc = createSupabaseRpc(CONFIG);
-    const claim = await rpc.claimOutboundMediaRequest(CONFIG.connectionId, "b1e2a3c4-d5f6-4789-8123-456789abcdef");
+    const claim = await rpc.claimOutboundMediaRequest(CONFIG.connectionId, "b1e2a3c4-d5f6-4789-8123-456789abcdef", "a".repeat(64));
     assert.equal(claim.claimed, true);
     assert.match(stub.calls[0].url, /claim_whatsapp_outbound_media_request$/);
     assert.deepEqual(stub.calls[0].body, {
       p_connection_id: CONFIG.connectionId,
       p_request_id: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+      p_media_sha256: "a".repeat(64),
     });
   } finally {
     stub.restore();
