@@ -35,6 +35,7 @@ import { MessageComposer } from "./message-composer";
 import { isMessageForwardable } from "./forward-message-dialog";
 import { ConversationComposerFocus } from "./conversation-composer-focus";
 import { ExpandableMedia } from "./expandable-media";
+import { conversationDisplayName } from "./display-name";
 
 interface ConversationPanelProps {
   conversation: ConversationSummary;
@@ -923,7 +924,7 @@ export function ConversationPanel({
 
   return (
     <section
-      aria-label={`Conversa com ${conversation.customer_name}`}
+      aria-label={`Conversa com ${conversationDisplayName(conversation)}`}
       className="flex h-full min-h-0 flex-col bg-bg"
     >
       {/* Cabeçalho clicável estilo WhatsApp (64px) */}
@@ -942,7 +943,7 @@ export function ConversationPanel({
           <button
             type="button"
             onClick={onToggleInfo}
-            aria-label={`Abrir informações de ${conversation.customer_name}`}
+            aria-label={`Abrir informações de ${conversationDisplayName(conversation)}`}
             aria-expanded={infoOpen}
             aria-controls="customer-info-drawer"
             className={cn(
@@ -951,13 +952,13 @@ export function ConversationPanel({
             )}
           >
             <Avatar
-              name={conversation.customer_name}
+              name={conversationDisplayName(conversation)}
               src={conversation.customer_avatar}
               size="md"
             />
 
             <span className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight text-ink">
-              {conversation.customer_name}
+              {conversationDisplayName(conversation)}
             </span>
 
             <ChevronRightIcon

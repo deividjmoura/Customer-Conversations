@@ -66,6 +66,71 @@ describe("ConversationPanel — abertura e mídia", () => {
     await render("text", null, false);
     expect(focus).not.toHaveBeenCalled();
   });
+
+  it("documento de entrada busca URL assinada no endpoint privado e habilita o download (cobertura #69)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ url: src })),
+    );
+    await act(async () => root.render(
+      <ConversationPanel
+        conversation={conversation}
+        messages={[{
+          ...sample,
+          id: "doc-inbound",
+          message_type: "document",
+          direction: "inbound",
+          content: null,
+          media_download_status: "ready",
+          media_filename: "contrato-assinado.pdf",
+          media_size_bytes: 153600,
+        }]}
+        tags={[]} quickReplies={[]} loading={false} loadingOlder={false} hasMore={false}
+        error={null} mode="supabase" infoOpen={false} active={true}
+        onBack={noop} onClose={noop} onMinimize={noop} onToggleInfo={noop} onLoadOlder={noop} onRetry={noop}
+        onSendMessage={async () => undefined}
+      />,
+    ));
+
+    // Mesmo caminho autenticado de image/video/audio: nenhum bucket público.
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/conversations/${conversation.id}/messages/doc-inbound/media`,
+      { cache: "no-store" },
+    );
+    const chip = container.querySelector("p[title='contrato-assinado.pdf']")!;
+    expect(chip.textContent).toContain("contrato");
+    const link = container.querySelector('a[aria-label="Baixar documento"]') as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(src);
+    expect(link.getAttribute("download")).toBe("contrato-assinado.pdf");
+    expect(container.textContent).toContain("150,0 KB");
+  });
+
+  it("documento com mídia ainda pendente mostra 'preparando' sem link quebrado", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({}), { status: 202 }),
+    );
+    await act(async () => root.render(
+      <ConversationPanel
+        conversation={conversation}
+        messages={[{
+          ...sample,
+          id: "doc-pending",
+          message_type: "document",
+          direction: "inbound",
+          content: null,
+          media_download_status: "pending",
+          media_filename: "planilha.xlsx",
+        }]}
+        tags={[]} quickReplies={[]} loading={false} loadingOlder={false} hasMore={false}
+        error={null} mode="supabase" infoOpen={false} active={true}
+        onBack={noop} onClose={noop} onMinimize={noop} onToggleInfo={noop} onLoadOlder={noop} onRetry={noop}
+        onSendMessage={async () => undefined}
+      />,
+    ));
+    expect(fetchMock).toHaveBeenCalled();
+    expect(container.querySelector('a[aria-label="Baixar documento"]')).toBeNull();
+    expect(container.textContent).toContain("preparando");
+  });
+
   it("mantém somente foto e nome no cabeçalho e abre detalhes pelo clique", async () => {
     const onToggleInfo = vi.fn();
     await act(async () => root.render(

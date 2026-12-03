@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ConversationSummary, ConversationTag, Message } from "@/lib/types";
 import { ACCOUNT_TYPE_LABELS, CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { prettyPhone } from "@/lib/design";
+import { conversationDisplayName } from "./display-name";
 import { formatFullDateTime, formatShortDate } from "@/lib/format";
 import { connectionTone } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -250,12 +251,12 @@ export function CustomerInfoPanel({
         {/* 1. Identidade */}
         <div className="flex flex-col items-center px-5 pb-5 pt-6 text-center">
           <Avatar
-            name={conversation.customer_name}
+            name={conversationDisplayName(conversation)}
             src={conversation.customer_avatar}
             size="2xl"
           />
           <p className="mt-3 max-w-full truncate font-display text-lg font-semibold tracking-tight text-ink">
-            {conversation.customer_name}
+            {conversationDisplayName(conversation)}
           </p>
 
           <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-2">

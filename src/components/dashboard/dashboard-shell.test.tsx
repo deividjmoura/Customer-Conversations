@@ -80,6 +80,18 @@ describe("LoginPage", () => {
     expect(html).not.toContain("E-mail");
   });
 
+  it("mantém um único h1 visível em todos os breakpoints (coluna aside some no mobile)", () => {
+    const html = renderToString(<LoginPage />);
+    // O h1 é o cartão "Entrar na conta" (visível no mobile); a manchete da
+    // coluna institucional virou <p> — antes ela era o único h1 e desaparecia
+    // abaixo de 1024px, deixando a árvore de títulos sem h1.
+    expect((html.match(/<h1/g) ?? []).length).toBe(1);
+    expect(html).toMatch(/<h1[^>]*>Entrar na conta/);
+    expect(html).not.toMatch(/<h1[^>]*>Todas as conversas/);
+    // Gradiente decorativo não pode referenciar variável CSS inexistente.
+    expect(html).not.toContain("var(--info-tint)");
+  });
+
   it("renderiza formulário com campos rotulados quando o Supabase está configurado", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://exemplo.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "chave-publica");

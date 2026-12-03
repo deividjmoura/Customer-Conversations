@@ -105,7 +105,10 @@ export function Select({
   className,
 }: SelectProps) {
   const listboxId = useId();
-  const [internalValue, setInternalValue] = useState(defaultValue ?? options[0]?.value ?? "");
+  // Valor inicial cai na primeira opção HABILITADA (não em options[0] cega).
+  const [internalValue, setInternalValue] = useState(
+    defaultValue ?? options.find((opt) => !opt.disabled)?.value ?? "",
+  );
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const typeaheadRef = useRef({ buffer: "", lastTime: 0 });
@@ -122,10 +125,9 @@ export function Select({
 
   useEffect(() => {
     if (!open) return;
-    const selectedIdx = Math.max(
-      0,
-      options.findIndex((opt) => opt.value === currentValue && !opt.disabled),
-    );
+    const exactIdx = options.findIndex((opt) => opt.value === currentValue && !opt.disabled);
+    const selectedIdx =
+      exactIdx >= 0 ? exactIdx : Math.max(0, options.findIndex((opt) => !opt.disabled));
     setActiveIndex(selectedIdx);
     optionRefs.current[selectedIdx]?.scrollIntoView?.({ block: "nearest" });
   }, [open, options, currentValue]);
@@ -313,6 +315,13 @@ export function Select({
               aria-disabled={option.disabled || undefined}
               onMouseEnter={() => !option.disabled && setActiveIndex(index)}
               onMouseDown={(event) => {
+                event.preventDefault();
+                if (!option.disabled) commitValue(option.value);
+              }}
+              onClick={(event) => {
+                // Cursor virtual de leitores de tela e toques assistidos
+                // disparam click sem mousedown; sem este handler a opção não
+                // era selecionável por tecnologia assistiva.
                 event.preventDefault();
                 if (!option.disabled) commitValue(option.value);
               }}
