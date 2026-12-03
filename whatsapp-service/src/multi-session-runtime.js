@@ -1580,6 +1580,7 @@ export class MultiSessionRuntime {
                 filename: event.media_filename,
                 sizeBytes: event.media_size_bytes,
                 isGif: event.media_is_gif === true,
+                chatJid: event.chat_jid,
               },
             });
           }

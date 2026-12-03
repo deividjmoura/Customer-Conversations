@@ -186,7 +186,7 @@ export function createSupabaseRpc(config) {
       if (!extension || !["image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))) {
         throw new Error("unsupported_media_type");
       }
-      const objectId = Buffer.from(String(externalMessageId)).toString("base64url").slice(0, 96);
+      const objectId = Buffer.from(`${metadata?.chatJid ?? "direct"}:${externalMessageId}`).toString("base64url").slice(0, 96);
       const storagePath = `${connectionId}/${objectId}.${extension}`;
       const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
       const upload = await fetch(`${config.supabaseUrl}/storage/v1/object/whatsapp-media/${encodedPath}`, {
@@ -205,9 +205,10 @@ export function createSupabaseRpc(config) {
         throw new Error(`media_upload_failed_${upload.status}`);
       }
       try {
-        await rpc("attach_baileys_message_media", {
+        await rpc("attach_baileys_message_media_v2", {
           p_connection_id: connectionId,
           p_external_message_id: externalMessageId,
+          p_chat_jid: metadata?.chatJid ?? null,
           p_storage_path: storagePath,
           p_media_mime_type: mimeType,
           p_media_filename: metadata?.filename ?? null,
@@ -230,9 +231,10 @@ export function createSupabaseRpc(config) {
       return { storagePath };
     },
     setMediaStatus(connectionId, externalMessageId, status, metadata = {}) {
-      return rpc("attach_baileys_message_media", {
+      return rpc("attach_baileys_message_media_v2", {
         p_connection_id: connectionId,
         p_external_message_id: externalMessageId,
+        p_chat_jid: metadata?.chatJid ?? null,
         p_storage_path: null,
         p_media_mime_type: metadata.mimeType ?? null,
         p_media_filename: metadata.filename ?? null,
