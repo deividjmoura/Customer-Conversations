@@ -1,4 +1,5 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
   Browsers,
@@ -1104,9 +1105,12 @@ export class WhatsAppSession {
     }
     let claim;
     try {
-      claim = await this.supabase.claimOutboundMediaRequest(this.connectionId, media.requestId);
+      claim = await this.supabase.claimOutboundMediaRequest(this.connectionId, media.requestId, media.requestHash);
     } catch {
       throw new PairingError("media_idempotency_unavailable", "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.", 503);
+    }
+    if (claim?.payloadMismatch === true) {
+      throw new PairingError("media_request_payload_mismatch", "Esta chave de envio já foi usada com outro arquivo ou legenda. Selecione o anexo novamente para criar um novo envio.", 409);
     }
     if (claim?.status === "sent" && typeof claim.messageId === "string") {
       let mediaStored = claim.mediaStored === true;
@@ -1453,12 +1457,24 @@ export class MultiSessionRuntime {
         throw new Error("unsupported_voice_note_format");
       }
       const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
+      const requestHash = createHash("sha256")
+        .update(buffer)
+        .update("\\0")
+        .update(metadata.mimeType)
+        .update("\\0")
+        .update(metadata.filename)
+        .update("\\0")
+        .update(caption)
+        .update("\\0")
+        .update(input?.ptt === true ? "ptt" : "file")
+        .digest("hex");
       return await session.sendMedia(normalizedPhone, {
         ...metadata,
         buffer,
         caption,
         ptt: input?.ptt === true,
         requestId: input.requestId,
+        requestHash,
       });
     } catch (error) {
       if (error instanceof PairingError) throw error;
