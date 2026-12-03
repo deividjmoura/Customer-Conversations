@@ -100,14 +100,24 @@ describe("ForwardMessageDialog & helpers", () => {
   it("filtra destinos, bloqueia conexões desconectadas/grupos e mantém requestId idempotente em retry", async () => {
     const onConfirm = vi
       .fn()
-      .mockRejectedValueOnce(new Error("Falha momentânea"))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({
+        succeededIds: ["conv-target-ok"],
+        failed: [{ targetId: "conv-target-second", error: "Falha momentânea" }],
+      })
+      .mockResolvedValueOnce({ succeededIds: ["conv-target-second"], failed: [] });
     const onClose = vi.fn();
 
     const conversations = [
       makeConv("conv-target-ok", {
         customer_name: "Marina Silva",
         customer_phone: "+5547991112222",
+      }),
+      makeConv("conv-target-second", {
+        customer_name: "João Souza",
+        customer_phone: "+5547991113333",
+      }),
+      makeConv("conv-source", {
+        customer_name: "Conversa atual",
       }),
       makeConv("conv-disconnected", {
         customer_name: "Carlos Offline",
@@ -142,32 +152,48 @@ describe("ForwardMessageDialog & helpers", () => {
     const options = Array.from(dialog.querySelectorAll('[role="option"]')) as HTMLButtonElement[];
     const marinaBtn = options.find((btn) => btn.textContent?.includes("Marina Silva"))!;
     const carlosBtn = options.find((btn) => btn.textContent?.includes("Carlos Offline"))!;
+    const sourceBtn = options.find((btn) => btn.textContent?.includes("Conversa atual"))!;
     expect(marinaBtn.disabled).toBe(false);
     expect(carlosBtn.disabled).toBe(true);
+    expect(sourceBtn.disabled).toBe(true);
 
     await act(async () => {
       marinaBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
+    const secondBtn = options.find((btn) => btn.textContent?.includes("João Souza"))!;
+    await act(async () => {
+      marinaBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      secondBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
     const confirmBtn = Array.from(dialog.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Encaminhar para Marina Silva"),
+      btn.textContent?.includes("Encaminhar para 2 contato(s)"),
     )!;
     expect(confirmBtn).toBeTruthy();
 
-    // Primeira tentativa falha -> exibe alerta e mantém diálogo aberto
     await act(async () => {
       confirmBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(dialog.textContent).toContain("Falha momentânea");
+    expect(dialog.textContent).toContain("1 destinatário(s) já receberam");
     expect(onClose).not.toHaveBeenCalled();
-    const firstReqId = onConfirm.mock.calls[0][1] as string;
 
-    // Retry usa a MESMA requestId e fecha ao confirmar
+    const firstRequestIds = onConfirm.mock.calls[0][1] as Record<string, string>;
+    expect(onConfirm.mock.calls[0][0]).toEqual(["conv-target-ok", "conv-target-second"]);
+
+    const retryBtn = Array.from(dialog.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Tentar novamente (1)"),
+    )!;
+    expect(retryBtn).toBeTruthy();
     await act(async () => {
-      confirmBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      retryBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
+
     expect(onConfirm).toHaveBeenCalledTimes(2);
-    expect(onConfirm.mock.calls[1]).toEqual(["conv-target-ok", firstReqId]);
+    expect(onConfirm.mock.calls[1][0]).toEqual(["conv-target-second"]);
+    expect((onConfirm.mock.calls[1][1] as Record<string, string>)["conv-target-second"])
+      .toBe(firstRequestIds["conv-target-second"]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
