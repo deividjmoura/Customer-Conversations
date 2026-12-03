@@ -223,6 +223,16 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     if (!expected) expect(mocks.router.refresh).not.toHaveBeenCalled();
   });
 
+  it("opens a B notification without collapsing an A+B inbox to single B", async () => {
+    await render(originsFixture(), null, both);
+    await inbound("multi-b-click", B);
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    const notification = mocks.desktop.mock.calls[0][0];
+    await act(async () => { notification.onClick(); });
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat="b"]')).not.toBeNull();
+  });
+
   it("blocks delayed origin lookup AND retired subscriptions across A -> B -> A", async () => {
     const data = fixture();
     let resolve!: () => void;
