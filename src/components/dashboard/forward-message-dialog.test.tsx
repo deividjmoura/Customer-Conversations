@@ -157,10 +157,6 @@ describe("ForwardMessageDialog & helpers", () => {
     expect(carlosBtn.disabled).toBe(true);
     expect(sourceBtn.disabled).toBe(true);
 
-    await act(async () => {
-      marinaBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
     const secondBtn = options.find((btn) => btn.textContent?.includes("João Souza"))!;
     await act(async () => {
       marinaBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
