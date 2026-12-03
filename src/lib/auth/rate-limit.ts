@@ -84,18 +84,17 @@ export function canonicalizeIpAddress(raw: string | null | undefined): string | 
  * nunca confiando cegamente em `X-Forwarded-For` ou `X-Real-IP` controláveis
  * pelo cliente quando não há proxy reverso confiável explicitamente configurado.
  *
- * Sobre o Railway Edge Proxy:
- * - Em serviços HTTP públicos no Railway (`*.up.railway.app` ou CNAME direto),
- *   a borda Envoy do Railway anexa o IP de conexão ao FINAL (último salto à
- *   direita) de `X-Forwarded-For`, preservando à esquerda valores eventualmente
- *   enviados pelo cliente.
- * - Entretanto, variáveis como `RAILWAY_ENVIRONMENT` não informam por si sós se
- *   existe um CDN/proxy adicional (ex.: Cloudflare) antes da borda do Railway:
- *   ler `depth=1` atrás de CDN agruparia múltiplos usuários no IP do CDN, e ler
- *   sem proxy exporia o sistema a falsificação pelo navegador.
- * - Por isso, a extração por `X-Forwarded-For` exige `TRUSTED_PROXY_DEPTH`
- *   explícito (`1` para borda direta do Railway confirmada; `2` se houver 1 CDN
- *   confiável antes da borda) e lê estritamente da direita para a esquerda.
+ * Sobre o Railway:
+ * - A documentação pública da plataforma recomenda `X-Real-IP` para identificar
+ *   o IP remoto do cliente. A borda HTTP pública sobrescreve esse cabeçalho; não
+ *   dependa de uma quantidade fixa de saltos em `X-Forwarded-For`.
+ * - A leitura é opt-in por `TRUST_RAILWAY_EDGE_HEADERS=1`: só habilite quando
+ *   todas as requisições relevantes chegam pela borda HTTP pública do Railway e
+ *   os serviços no mesmo ambiente são confiáveis. Chamadas via `*.railway.internal`
+ *   não passam pela sanitização da borda e podem enviar cabeçalhos próprios.
+ * - Se houver CDN externo, verifique a cadeia e a origem antes de habilitar.
+ *   Sem confirmação, mantenha apenas o limite por e-mail; nunca use um bucket
+ *   global nem presuma que `TRUSTED_PROXY_DEPTH=1/2` representa a topologia Railway.
  */
 export function extractTrustedClientIp(headers: Headers): string | null {
   // 1. Plataforma Vercel: cabeçalho sobrescrito na borda da própria plataforma.
@@ -112,14 +111,21 @@ export function extractTrustedClientIp(headers: Headers): string | null {
     }
   }
 
-  // 2. Cloudflare explícito: somente quando o operador confirma que a origem
+  // 2. Railway: usa X-Real-IP (não X-Forwarded-For), somente com opt-in
+  //    explícito após confirmar que a borda HTTP pública é o caminho confiável.
+  if (process.env.TRUST_RAILWAY_EDGE_HEADERS === "1") {
+    const railwayIp = canonicalizeIpAddress(headers.get("x-real-ip"));
+    if (railwayIp) return railwayIp;
+  }
+
+  // 3. Cloudflare explícito: somente quando o operador confirma que a origem
   //    aceita tráfego exclusivamente pela borda autenticada da Cloudflare.
   if (process.env.TRUST_CLOUDFLARE_HEADERS === "1") {
     const cfIp = canonicalizeIpAddress(headers.get("cf-connecting-ip"));
     if (cfIp) return cfIp;
   }
 
-  // 3. Proxy reverso com profundidade explícita (`TRUSTED_PROXY_DEPTH >= 1`,
+  // 4. Proxy reverso genérico com profundidade explícita (`TRUSTED_PROXY_DEPTH >= 1`,
   //    ex.: `1` na borda direta do Railway): lê o salto da DIREITA para a
   //    ESQUERDA (`hops.length - depth`), ignorando quaisquer IPs falsos
   //    injetados à esquerda pelo navegador.
