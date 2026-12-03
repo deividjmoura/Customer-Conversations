@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { formatAuthError } from "@/lib/auth/auth-error";
+import { safeRedirectPath } from "@/lib/auth/safe-redirect";
 import { Button } from "@/components/ui/button";
 import { Field, TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
@@ -50,12 +52,23 @@ export default function LoginPage() {
     try {
       const supabase = createClient();
       if (!supabase) throw new Error("Supabase não configurado.");
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
       if (error) throw error;
-      router.push("/dashboard");
+      const nextParam =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      const destination =
+        typeof window !== "undefined"
+          ? safeRedirectPath(nextParam, window.location.origin)
+          : "/dashboard";
+      router.push(destination);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao entrar.");
+      setError(formatAuthError(err));
     } finally {
       setLoading(false);
     }

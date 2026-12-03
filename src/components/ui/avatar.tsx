@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import { cn, getInitials } from "@/lib/utils";
 
 type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
@@ -53,17 +56,23 @@ function extractDisplayGlyph(name: string | null | undefined): { text: string; i
  * da paleta Lagom Fjord, preservando fotos e emojis iniciais.
  */
 export function Avatar({ name, src, size = "md", className, statusDot }: AvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const scale = SIZES[size];
   const tintClass = AVATAR_TINT_CLASSES[avatarTintIndex(name)];
   const glyph = extractDisplayGlyph(name);
+  const trimmedSrc = src?.trim() || null;
+  const showImage = Boolean(trimmedSrc && failedSrc !== trimmedSrc);
 
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
-      {src ? (
+      {showImage && trimmedSrc ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={src}
+          src={trimmedSrc}
           alt={name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(trimmedSrc)}
           className={cn(
             "media-dim rounded-full object-cover ring-1 ring-line",
             scale.box,

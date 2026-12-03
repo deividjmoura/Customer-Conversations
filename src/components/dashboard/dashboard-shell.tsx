@@ -421,21 +421,31 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
     if (!supabase) return;
     const activeIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
     const cleanups = activeIds.map((id) => {
-      const unsubscribe = subscribeConversationRealtime(supabase, id, (message) => {
-        setMessagesCache((previous) => ({
-          ...previous,
-          [id]: mergeConversationMessages(previous[id] ?? [], [message]),
-        }));
-        if (message.direction === "inbound") {
-          notifyInboundMessage(message);
-          const isHidden =
-            typeof document !== "undefined" && document.visibilityState === "hidden";
-          if (!isHidden) {
-            void markRead(id);
+      const unsubscribe = subscribeConversationRealtime(
+        supabase,
+        id,
+        (message) => {
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
+          }));
+          if (message.direction === "inbound") {
+            notifyInboundMessage(message);
+            const isHidden =
+              typeof document !== "undefined" && document.visibilityState === "hidden";
+            if (!isHidden) {
+              void markRead(id);
+            }
           }
-        }
-        scheduleRefresh();
-      });
+          scheduleRefresh();
+        },
+        (updatedMessage) => {
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [updatedMessage]),
+          }));
+        },
+      );
       const timer = window.setInterval(() => void fetchMessages(id, { force: true }), 20_000);
       return () => {
         unsubscribe();

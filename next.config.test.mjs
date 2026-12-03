@@ -17,4 +17,17 @@ describe("Content Security Policy", () => {
     );
     expect(csp).toContain("frame-ancestors 'none'");
   });
+
+  it("allows signed WhatsApp audio and video URLs in media-src", async () => {
+    const headerGroups = await nextConfig.headers();
+    const csp = headerGroups
+      .flatMap((group) => group.headers)
+      .find((header) => header.key === "Content-Security-Policy")?.value;
+    const mediaSrc = csp
+      ?.split(";")
+      .map((directive) => directive.trim())
+      .find((directive) => directive.startsWith("media-src "));
+
+    expect(mediaSrc).toBe("media-src 'self' blob: https:");
+  });
 });

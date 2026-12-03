@@ -2,30 +2,44 @@ import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
 
 export async function middleware(request: NextRequest) {
-  const { response, supabase } = await updateSession(request);
+  const { response, supabase, user } = await updateSession(request);
 
   // Modo demo: nenhuma proteção (dados fictícios).
   if (!supabase) return response;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { pathname, search } = request.nextUrl;
 
-  const { pathname } = request.nextUrl;
+  // Rotas de API validam autenticação/CSRF por conta própria e retornam JSON (401/403/503),
+  // nunca redirecionamentos HTML para /login.
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return response;
+  }
 
-  // Rotas públicas de autenticação.
-  const isAuthRoute =
-    pathname.startsWith("/login") || pathname.startsWith("/auth");
+  // Rotas públicas de autenticação e página institucional (/bem-vindo).
+  const isPublicRoute =
+    pathname === "/login" ||
+    pathname.startsWith("/login/") ||
+    pathname === "/auth" ||
+    pathname.startsWith("/auth/") ||
+    pathname === "/bem-vindo" ||
+    pathname.startsWith("/bem-vindo/");
 
-  if (!user && !isAuthRoute) {
+  if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
+    url.search = "";
+    if (pathname !== "/" && pathname !== "/dashboard") {
+      url.searchParams.set("next", `${pathname}${search}`);
+    } else if (pathname === "/dashboard" && search) {
+      url.searchParams.set("next", `${pathname}${search}`);
+    }
     return NextResponse.redirect(url);
   }
 
   if (user && pathname === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 

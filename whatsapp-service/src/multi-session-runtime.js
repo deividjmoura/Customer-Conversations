@@ -318,6 +318,18 @@ export class WhatsAppSession {
     return { hasCredentials, registered, disabled, loggedOut, identityRejected };
   }
 
+  applyInspection(inspection) {
+    if (!inspection) return;
+    if (!this.authState) {
+      this.registered =
+        inspection.registered === true ||
+        (inspection.registered === null && this.legacy && Boolean(inspection.hasCredentials));
+    }
+    this.disabled = Boolean(inspection.disabled);
+    this.loggedOut = Boolean(inspection.loggedOut);
+    this.identityRejected = Boolean(inspection.identityRejected);
+  }
+
   clearPairingCode() {
     this.codeState = null;
     clearTimeout(this.codeTimer);
@@ -1463,6 +1475,7 @@ export class MultiSessionRuntime {
     for (const [connectionId, row] of targets) {
       const session = this.getSession(connectionId);
       const inspection = await session.inspect();
+      session.applyInspection(inspection);
       const decision = decideRestore({
         autoConnect: row?.auto_connect !== false,
         hasCredentials: inspection.hasCredentials,
@@ -1866,7 +1879,11 @@ export class MultiSessionRuntime {
   }
 
   async status(connectionId) {
-    return this.getSession(connectionId).status();
+    const session = this.getSession(connectionId);
+    if (!session.socket && !session.authState && !session.connecting) {
+      session.applyInspection(await session.inspect());
+    }
+    return session.status();
   }
 
   async disconnect(connectionId) {

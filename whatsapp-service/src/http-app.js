@@ -17,12 +17,18 @@ function sendJson(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
+const MAX_JSON_BODY_BYTES = 32 * 1024;
+
 async function readJson(request) {
-  let body = "";
+  const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of request) {
-    body += chunk;
-    if (body.length > 4096) throw new Error("request_too_large");
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    totalBytes += buf.length;
+    if (totalBytes > MAX_JSON_BODY_BYTES) throw new Error("request_too_large");
+    chunks.push(buf);
   }
+  const body = Buffer.concat(chunks).toString("utf8");
   return body ? JSON.parse(body) : {};
 }
 
