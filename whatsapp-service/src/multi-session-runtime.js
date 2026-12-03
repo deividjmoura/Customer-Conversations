@@ -1,5 +1,5 @@
 import { IngestionJournal, journalId } from "./ingestion-journal.js";
-import { persistenceDiagnostic } from "./ingestion-diagnostics.js";
+import { mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { existsSync as fsExistsSync } from "node:fs";
@@ -2385,6 +2385,7 @@ export class MultiSessionRuntime {
       return;
     }
 
+    let mediaStage = "download";
     try {
       const stream = await this.downloadMedia(
         message,
@@ -2408,6 +2409,7 @@ export class MultiSessionRuntime {
         chunks.push(part);
       }
       if (totalBytes === 0) throw new Error("empty_media_stream");
+      mediaStage = "upload";
       await this.supabase.uploadMedia(
         session.connectionId,
         event.external_message_id,
@@ -2420,12 +2422,24 @@ export class MultiSessionRuntime {
       if (tooLarge) this.metrics.mediaDownloadSkipped += 1;
       else this.metrics.mediaDownloadFailed += 1;
       await markStatus(tooLarge ? "skipped" : "failed");
-      this.logger.warn("WhatsApp media download failed.", {
-        connectionId: session.connectionId,
-        mediaType: event.message_type,
-        code: tooLarge ? "media_too_large" : "download_failed",
-      });
-      if (!tooLarge) throw error;
+
+      const durableError = !tooLarge && mediaStage === "download"
+        ? Object.assign(new Error("media_download_failed"), {
+            code: "media_download_failed",
+            reason: "media_download_failed",
+            cause: error,
+          })
+        : error;
+      this.logger.warn({
+        ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
+        ...mediaFailureDiagnostic(error, mediaStage),
+      }, "WhatsApp media download failed.");
+
+      // Download failures are per-message: retain this encrypted WAL item and
+      // allow unrelated text/history records to continue through the journal.
+      // Storage/upload failures keep their transport status and still trigger
+      // the journal's infrastructure circuit breaker.
+      if (!tooLarge) throw durableError;
     }
   }
 
