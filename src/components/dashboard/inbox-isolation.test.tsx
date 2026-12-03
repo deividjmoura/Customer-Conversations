@@ -105,12 +105,12 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 
 describe("inbox lifecycle isolation", () => {
-  it("renders 25 registered connections, only A's cards/counters and no redundant suffix", async () => {
+  it("renders 25 registered connections and only A's conversations without redundant suffix", async () => {
     await render();
     await openSettings();
     expect(container.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
-    expect(container.textContent).toContain("2 não lidas");
-    expect(container.textContent).not.toContain("50 não lidas");
+    expect(container.textContent).toContain("Shared group");
+    expect(container.textContent).toContain("Second A");
     expect(container.textContent).not.toContain("Private B");
     expect(container.querySelector("article")?.textContent).not.toContain("···");
     expect(mocks.handlers.get("conversations")).toBeDefined();
@@ -148,7 +148,7 @@ describe("inbox lifecycle isolation", () => {
       expect(container.querySelector('input[name="phone-scope"]')).not.toBeNull();
       expect(container.querySelectorAll("article")).toHaveLength(0);
       expect(container.textContent).toContain("Nenhuma conversa");
-      expect(container.textContent).toContain("0 conversas");
+      expect(container.textContent).not.toContain("Shared group");
     }
   });
   it("keeps foreign realtime out of the board AND suppresses sound/desktop/refresh", async () => {
@@ -421,7 +421,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
     expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
 
-    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os números") ?? null);
+    await act(async () => { container.querySelector<HTMLInputElement>('input[name="phone-scope"]')!.click(); });
     expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
 
