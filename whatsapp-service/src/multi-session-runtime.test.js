@@ -1208,6 +1208,40 @@ test("baixa mídia em segundo plano e a envia ao armazenamento privado", async (
   assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/jpeg");
 });
 
+test("baixa figurinha WebP recebida e a envia ao armazenamento privado", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async (message, mode, options, context) => {
+      assert.equal(mode, "stream");
+      assert.equal(typeof context.logger.info, "function");
+      assert.ok(message.message?.stickerMessage);
+      return Readable.from([Buffer.from("webp-sticker-part-1"), Buffer.from("-part-2")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "STICKER-MEDIA-001", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      stickerMessage: {
+        mimetype: "image/webp",
+        fileLength: 25,
+      },
+    },
+  };
+
+  await runtime.ingest(session, [message], "live");
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
+  assert.equal(supabase.calls.some((call) => call.op === "ingest"), true);
+  assert.equal(supabase.mediaUploads[0].connectionId, SECOND_ID);
+  assert.equal(supabase.mediaUploads[0].externalMessageId, "STICKER-MEDIA-001");
+  assert.equal(supabase.mediaUploads[0].buffer.toString(), "webp-sticker-part-1-part-2");
+  assert.equal(supabase.mediaUploads[0].metadata.mimeType, "image/webp");
+  assert.equal(supabase.mediaUploads[0].metadata.filename, "figurinha.webp");
+  assert.equal(supabase.mediaUploads[0].metadata.chatJid, "5547991234567@s.whatsapp.net");
+});
+
 test("ignora mídia acima do limite sem tentar baixá-la", async () => {
   let downloadCalls = 0;
   const { runtime, supabase } = await createRuntime({

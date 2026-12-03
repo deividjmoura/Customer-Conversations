@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { isRecoverableMessage, normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 
 const base = {
   key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
@@ -125,6 +125,50 @@ test("extrai legenda e metadados de mídia sem baixar arquivos", () => {
   assert.equal(event.message_type, "image");
   assert.equal(event.content, "Foto");
   assert.equal(event.media_size_bytes, 1234);
+});
+
+test("reconhece figurinha recebida como imagem WebP e a considera recuperável", () => {
+  const message = {
+    ...base,
+    key: { ...base.key, id: "STICKER-001" },
+    message: {
+      stickerMessage: {
+        mimetype: "image/webp",
+        fileLength: 4096,
+      },
+    },
+  };
+
+  const event = normalizeBaileysMessage(message);
+  assert.equal(isRecoverableMessage(message), true);
+  assert.equal(event.message_type, "image");
+  assert.equal(event.media_mime_type, "image/webp");
+  assert.equal(event.media_filename, "figurinha.webp");
+  assert.equal(event.media_size_bytes, 4096);
+  assert.equal(event.media_is_gif, false);
+});
+
+test("desembrulha figurinha efêmera e assume WebP quando o MIME não vem informado", () => {
+  const message = {
+    ...base,
+    key: { ...base.key, id: "STICKER-EPHEMERAL-001" },
+    message: {
+      ephemeralMessage: {
+        message: {
+          stickerMessage: {
+            fileLength: 2048,
+          },
+        },
+      },
+    },
+  };
+
+  const event = normalizeBaileysMessage(message);
+  assert.equal(isRecoverableMessage(message), true);
+  assert.equal(event.message_type, "image");
+  assert.equal(event.media_mime_type, "image/webp");
+  assert.equal(event.media_filename, "figurinha.webp");
+  assert.equal(event.media_size_bytes, 2048);
 });
 
 test("identifica GIFs do WhatsApp enviados como vídeo", () => {
