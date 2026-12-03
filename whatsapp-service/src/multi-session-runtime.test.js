@@ -1559,6 +1559,27 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
       },
       {
         key: {
+          id: "shared-media-id",
+          remoteJid: "120363012345678901@g.us",
+          participant: "5547991112222@s.whatsapp.net",
+          fromMe: false,
+        },
+        pushName: "Ana",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { imageMessage: { mimetype: "image/jpeg", fileName: "grupo.jpg" } },
+      },
+      {
+        key: {
+          id: "shared-media-id",
+          remoteJid: "1234567890@broadcast",
+          fromMe: false,
+        },
+        pushName: "Bruno",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { imageMessage: { mimetype: "image/jpeg", fileName: "transmissao.jpg" } },
+      },
+      {
+        key: {
           id: "status-message-1",
           remoteJid: "status@broadcast",
           fromMe: false,
@@ -1569,7 +1590,7 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
     ],
   });
 
-  assert.equal(await waitFor(() => supabase.calls.filter((call) => call.op === "ingest").length === 2), true);
+  assert.equal(await waitFor(() => supabase.calls.filter((call) => call.op === "ingest").length === 4), true);
   const ingested = supabase.calls.filter((call) => call.op === "ingest").map((call) => call.event);
   const group = ingested.find((event) => event.external_message_id === "group-message-1");
   const broadcast = ingested.find((event) => event.external_message_id === "broadcast-message-1");
@@ -1583,6 +1604,12 @@ test("ingere mensagens de grupos e listas de transmissão sem criar clientes fic
   assert.equal(broadcast.chat_jid, "1234567890@broadcast");
   assert.equal(broadcast.chat_name, "Transmissão de teste");
   assert.equal(broadcast.customer_phone, null);
+  assert.equal(await waitFor(() => supabase.mediaUploads.length === 2), true);
+  assert.deepEqual(
+    supabase.mediaUploads.map((upload) => upload.metadata.chatJid).sort(),
+    ["120363012345678901@g.us", "1234567890@broadcast"],
+  );
+  assert.equal(await waitFor(() => supabase.mediaStatuses.length === 2), true);
   assert.equal(
     ingested.some((event) => event.external_message_id === "status-message-1"),
     false,
