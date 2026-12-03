@@ -175,10 +175,11 @@ export function createSupabaseRpc(config) {
         p_expected_phone: expectedPhone,
       });
     },
-    claimOutboundMediaRequest(connectionId, requestId) {
+    claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
       return rpc("claim_whatsapp_outbound_media_request", {
         p_connection_id: connectionId,
         p_request_id: requestId,
+        p_media_sha256: mediaSha256,
       });
     },
     completeOutboundMediaRequest(connectionId, requestId, externalMessageId, mediaStored) {
