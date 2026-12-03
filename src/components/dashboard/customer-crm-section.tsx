@@ -53,10 +53,13 @@ export function CustomerCrmSection({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [workflowBusy, setWorkflowBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const chatType = conversation.chat_type ?? "direct";
 
   useEffect(() => {
-    if (mode !== "supabase") {
+    if (mode !== "supabase" || chatType !== "direct") {
       setNotes([]);
+      setNotesLoading(false);
+      setError(null);
       return;
     }
     let active = true;
@@ -81,7 +84,7 @@ export function CustomerCrmSection({
     return () => {
       active = false;
     };
-  }, [conversation.id, mode]);
+  }, [conversation.id, mode, chatType]);
 
   const updateWorkflow = async (payload: {
     status?: ConversationStatus;
@@ -261,7 +264,11 @@ export function CustomerCrmSection({
           {notes.length > 0 && <span className="count-badge">{notes.length}</span>}
         </div>
 
-        {mode === "supabase" ? (
+        {chatType !== "direct" ? (
+          <p className="rounded-md border border-dashed border-line px-3.5 py-3 text-aux leading-5 text-ink-3">
+            Notas de cliente não se aplicam a grupos e listas de transmissão.
+          </p>
+        ) : mode === "supabase" ? (
           <>
             <div className="space-y-2">
               <TextArea
