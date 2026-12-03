@@ -49,3 +49,12 @@ pular ESLint. Não se apresenta lint como executado.
 Nenhuma variável, migration, sessão, credencial ou volume de produção foi
 alterado. Esta auditoria cobre a aplicação raiz; o serviço Baileys tem seu
 próprio manifesto/lockfile e não foi alterado nesta manutenção.
+
+## CI reproduzível do audit RLS
+
+A primeira execução da PR #82 passou em web/build e serviço, mas falhou no
+passo de instalação ad-hoc de `pg@8` do job PostgreSQL (antes de executar SQL).
+Esse job desconsiderava o lockfile e reabria a resolução de peers de toda a
+aplicação com `npm install --no-save --package-lock=false`. `pg@8.16.3` agora
+é uma dependência de desenvolvimento travada no lockfile, e o job usa
+`npm ci`, como o job web. Isso elimina a resolução não determinística no CI.
