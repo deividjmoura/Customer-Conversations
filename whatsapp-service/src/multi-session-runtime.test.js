@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -918,6 +919,16 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.messageId, outcome.messageId);
   assert.equal(sockets[1].sentMessages.length, 1, "reenvio com a mesma chave não deve duplicar a mensagem");
+  await assert.rejects(
+    () => runtime.sendMedia(SECOND_ID, "5547996162733", {
+      base64: Buffer.from("%PDF-1.7 conteudo diferente").toString("base64"),
+      mimeType: "application/pdf",
+      filename: "contrato.pdf",
+      caption: "Segue o contrato",
+      requestId: "b1e2a3c4-d5f6-4789-8123-456789abcdef",
+    }),
+    (error) => error.status === 409 && error.code === "media_request_payload_mismatch",
+  );
 
   const rejectedRequestId = "c2e3b4d5-e6f7-4890-9234-56789abcdef0";
   const originalSendMessage = sockets[1].sendMessage.bind(sockets[1]);
@@ -943,8 +954,14 @@ test("envia PDF pela sessão selecionada, persiste a mensagem e arquiva mídia p
   assert.equal(sockets[1].sentMessages.length, 2, "rejeição definitiva permite nova tentativa com a mesma chave");
 
   const pendingRequestId = "d3f4c5e6-f708-4901-a345-6789abcdef01";
+  const pendingHash = createHash("sha256")
+    .update(pdf).update(Buffer.from([0]))
+    .update("application/pdf").update(Buffer.from([0]))
+    .update("contrato.pdf").update(Buffer.from([0]))
+    .update("").update(Buffer.from([0]))
+    .update("file").digest("hex");
   supabase.mediaRequests.set(`${SECOND_ID}:${pendingRequestId}`, {
-    claimed: true, status: "pending", messageId: null, mediaStored: false, mediaHash: "pending-test-hash",
+    claimed: true, status: "pending", messageId: null, mediaStored: false, mediaHash: pendingHash,
   });
   await assert.rejects(
     () => runtime.sendMedia(SECOND_ID, "5547996162733", {
