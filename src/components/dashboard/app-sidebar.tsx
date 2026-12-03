@@ -248,9 +248,6 @@ interface AppSidebarProps {
   archivedActive?: boolean;
   onOpenTags: () => void;
   onLogout: () => void;
-  boardActive?: boolean;
-  onOpenBoard?: () => void;
-  onOpenInbox?: () => void;
   onOpenSettings?: () => void;
   className?: string;
 }
@@ -263,7 +260,7 @@ export function AppSidebar({
   onOpenArchived,
   archivedActive = false,
   onOpenTags,
-  onLogout, onOpenBoard, onOpenInbox, onOpenSettings, boardActive = true,
+  onLogout, onOpenSettings,
   className,
 }: AppSidebarProps) {
   const rail = variant === "rail";
