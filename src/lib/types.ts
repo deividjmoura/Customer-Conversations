@@ -1,3 +1,5 @@
+import type { PhoneScope } from "./phone-scope";
+
 // Tipos de domínio — espelham as tabelas do Supabase.
 
 export type WhatsAppAccountType = "personal" | "business";
@@ -158,6 +160,7 @@ export interface ConnectionOverview {
 }
 
 export interface DashboardData {
+  phoneScope?: PhoneScope;
   selectedConnectionId?: string | null;
   preferenceKey?: string;
   archived?: boolean;
