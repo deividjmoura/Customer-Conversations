@@ -1443,6 +1443,18 @@ export class MultiSessionRuntime {
         mimeType: input?.mimeType,
         filename: input?.filename,
       });
+      const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
+      const requestHash = createHash("sha256")
+        .update(buffer)
+        .update(Buffer.from([0]))
+        .update(metadata.mimeType)
+        .update(Buffer.from([0]))
+        .update(metadata.filename)
+        .update(Buffer.from([0]))
+        .update(caption)
+        .update(Buffer.from([0]))
+        .update(input?.ptt === true ? "ptt" : "file")
+        .digest("hex");
       if (metadata.mimeType === "audio/webm") {
         buffer = await transcodeWebmToOgg(buffer);
         metadata = {
@@ -1456,18 +1468,6 @@ export class MultiSessionRuntime {
       if (input?.ptt === true && (metadata.mimeType !== "audio/ogg" || !buffer.includes(Buffer.from("OpusHead")))) {
         throw new Error("unsupported_voice_note_format");
       }
-      const caption = typeof input?.caption === "string" ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024) : "";
-      const requestHash = createHash("sha256")
-        .update(buffer)
-        .update("\\0")
-        .update(metadata.mimeType)
-        .update("\\0")
-        .update(metadata.filename)
-        .update("\\0")
-        .update(caption)
-        .update("\\0")
-        .update(input?.ptt === true ? "ptt" : "file")
-        .digest("hex");
       return await session.sendMedia(normalizedPhone, {
         ...metadata,
         buffer,
