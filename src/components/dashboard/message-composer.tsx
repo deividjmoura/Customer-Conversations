@@ -17,12 +17,11 @@ import {
   StopIcon,
   TrashIcon,
 } from "@/components/ui/icons";
-import { Plus, LockKeyhole } from "lucide-react";
+import { Plus } from "lucide-react";
 import { DropdownMenu } from "@/components/ui/menu";
 import { QuickReplies } from "./QuickReplies";
 import { EmojiPicker } from "./EmojiPicker";
 import { Spinner } from "@/components/ui/feedback";
-import { Kbd } from "@/components/ui/kbd";
 
 interface MessageComposerProps {
   quickReplies: QuickReply[];
