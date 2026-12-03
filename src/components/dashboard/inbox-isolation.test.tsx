@@ -60,14 +60,14 @@ async function click(element: Element | null) {
   await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 }
 async function openSettings() {
-  if (container.querySelector('[aria-label="Seções de configurações"]')) return;
+  if (document.body.querySelector('[aria-label="Seções de configurações"]')) return;
   await click(container.querySelector('button[aria-label="Configurações"]'));
 }
 async function changeConnection(value: string) {
   await openSettings();
-  const target = container.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
+  const target = document.body.querySelector<HTMLInputElement>(`input[data-connection-id="${value}"]`)!;
   if (!target.checked) await act(async () => { target.click(); });
-  const current = container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
+  const current = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]:checked');
   if (current && current.dataset.connectionId !== value) await act(async () => { current.click(); });
 }
 beforeEach(() => {
@@ -87,7 +87,7 @@ describe("inbox lifecycle isolation", () => {
   it("renders 25 registered connections, only A's cards/counters and no redundant suffix", async () => {
     await render();
     await openSettings();
-    expect(container.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
+    expect(document.body.querySelectorAll('input[data-connection-id]')).toHaveLength(25);
     expect(container.textContent).toContain("2 não lidas");
     expect(container.textContent).not.toContain("50 não lidas");
     expect(container.textContent).not.toContain("Private B");
@@ -124,7 +124,7 @@ describe("inbox lifecycle isolation", () => {
       Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
       await render({ ...fixture(), selectedConnectionId: "empty-24" });
       await openSettings();
-      expect(container.querySelector('input[name="phone-scope"]')).not.toBeNull();
+      expect(document.body.querySelector('input[name="phone-scope"]')).not.toBeNull();
       expect(container.querySelectorAll("article")).toHaveLength(0);
       expect(container.textContent).toContain("Nenhuma conversa");
       expect(container.textContent).toContain("0 conversas");
@@ -393,16 +393,16 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
   it("selects multiple phones, all phones, then returns to a single phone through the UI", async () => {
     await render();
     await openSettings();
-    const phoneB = container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)!;
+    const phoneB = document.body.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)!;
     expect(phoneB.checked).toBe(false);
     await act(async () => { phoneB.click(); });
-    expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)?.checked).toBe(true);
+    expect(document.body.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)?.checked).toBe(true);
     expect(container.querySelector<HTMLInputElement>(`input[data-connection-id="${B}"]`)?.checked).toBe(true);
     expect(mocks.router.push).toHaveBeenLastCalledWith(`/dashboard?mode=multiple&connectionIds=${A}%2C${B}`);
 
     await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Todos os números") ?? null);
     expect(mocks.router.push).toHaveBeenLastCalledWith("/dashboard?mode=all");
-    expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
+    expect(Array.from(document.body.querySelectorAll<HTMLInputElement>('input[data-connection-id]')).every((input) => !input.checked)).toBe(true);
 
     const phoneA = container.querySelector<HTMLInputElement>(`input[data-connection-id="${A}"]`)!;
     await act(async () => { phoneA.click(); });
@@ -417,7 +417,7 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     await openSettings();
     expect(container.textContent).toContain("Shared group");
     expect(container.textContent).toContain("Private B");
-    expect(container.textContent).toContain("Todos selecionados");
+    expect(document.body.textContent).toContain("Todos selecionados");
   });
 
 });
