@@ -1500,7 +1500,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       )}
 
       <SettingsPage open={settingsOpen} onClose={() => setSettingsOpen(false)} userEmail={data.userEmail} isAdmin={data.isAdmin} mode={data.mode}
-        connections={connections} serviceAvailable={serviceAvailable} quickReplyCount={quickReplies.length}
+        connections={connections} serviceAvailable={serviceAvailable} quickReplyCount={quickReplies.length} tags={tags}
         onOpenConnections={() => setConnectionsOpen(true)} onOpenPairing={() => openPairing()} onOpenQuickReplies={() => setQuickRepliesOpen(true)}
         preferences={notificationPreferences} onPreferencesChange={handleNotificationPreferencesChange} permission={notificationPermission}
         onRequestPermission={handleRequestNotificationPermission} onTestNotification={handleTestNotification}
