@@ -167,7 +167,7 @@ export class IngestionJournal {
     let mediaFailures = 0;
     let unavailable = false;
     const files = (await readdir(this.directory))
-      .filter((file) => /^[a-f0-9]{64}\\.wal$/.test(file))
+      .filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))
       .sort();
     const candidates = [];
 
