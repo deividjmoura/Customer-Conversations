@@ -24,14 +24,14 @@ const orgB = (await c.query("insert into organizations (name, slug) values ('Org
 const uidA = "11111111-1111-1111-1111-111111111111";
 const uidB = "22222222-2222-2222-2222-222222222222";
 
-// O trigger on_auth_user_created cria o profile após confirmação do e-mail.
+// Organizações e administradores de fixture pré-existentes (sem disparo indevido sem consentimento).
 await c.query("insert into auth.users (id, email, email_confirmed_at) values ($1,'admin-a@x',now()),($2,'admin-b@x',now())", [uidA, uidB]);
-// Garante role admin e org correta (e limpa as orgs auto-provisionadas pelo trigger).
-await c.query("update profiles set organization_id = $2::uuid, role='admin' where id = $1", [uidA, orgA]);
-await c.query("update profiles set organization_id = $2::uuid, role='admin' where id = $1", [uidB, orgB]);
+await c.query(
+  "insert into profiles (id, organization_id, full_name, role) values ($1, $2, 'Admin A', 'admin'), ($3, $4, 'Admin B', 'admin')",
+  [uidA, orgA, uidB, orgB],
+);
 await c.query("update organizations set owner_user_id = $2::uuid where id = $1", [orgA, uidA]);
 await c.query("update organizations set owner_user_id = $2::uuid where id = $1", [orgB, uidB]);
-await c.query("delete from organizations where id not in ($1, $2)", [orgA, orgB]);
 
 const sellerA = (await c.query("insert into sellers (organization_id, name, phone, active) values ($1,'Seller A','+554790000001',true) returning id", [orgA])).rows[0].id;
 const sellerAInactive = (await c.query("insert into sellers (organization_id, name, phone, active) values ($1,'Seller A Inactive','+554790000002',false) returning id", [orgA])).rows[0].id;

@@ -49,6 +49,10 @@ describe("formatAuthError", () => {
     );
     expect(describeCallbackErrorCode("invalid_invitation")?.tone).toBe("danger");
     expect(describeCallbackErrorCode("already_in_organization")?.tone).toBe("danger");
+    expect(describeCallbackErrorCode("legal_consent_required")?.tone).toBe("warning");
+    expect(describeCallbackErrorCode("legal_consent_required")?.message).toContain(
+      "Termos de Uso",
+    );
     expect(describeCallbackErrorCode("provisioning_failed")?.tone).toBe("danger");
     expect(describeCallbackErrorCode("unknown_code")).toBeNull();
   });

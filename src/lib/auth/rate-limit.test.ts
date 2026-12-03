@@ -9,7 +9,7 @@ import {
 
 /**
  * Simulador transacional fiel à RPC PostgreSQL `public.consume_auth_rate_limit`
- * (mesmas constantes, janelas e serialização atômica compartilhada entre instâncias).
+ * (mesmas constantes, janelas, suporte a `p_ip_key = null` e serialização atômica).
  */
 function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
   const buckets = new Map<
@@ -23,7 +23,7 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
       const op = queue.then(() => {
         if (
           !/^email:[0-9a-f]{64}$/.test(p_email_key) ||
-          !/^(ip|ip_unverified):[0-9a-f]{64}$/.test(p_ip_key)
+          (p_ip_key !== null && !/^ip:[0-9a-f]{64}$/.test(p_ip_key))
         ) {
           return { data: null, error: { message: "invalid_rate_limit_key", code: "22023" } };
         }
@@ -36,7 +36,7 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
         const emailCooldownMs = 60_000;
         const windowMs = 15 * 60_000;
         const emailMax = 5;
-        const ipMax = p_ip_key.startsWith("ip_unverified:") ? 60 : 12;
+        const ipMax = 12;
 
         const emailRow = buckets.get(p_email_key);
         if (emailRow && emailRow.expiresMs > now) {
@@ -63,16 +63,18 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
           }
         }
 
-        const ipRow = buckets.get(p_ip_key);
-        if (ipRow && ipRow.expiresMs > now && ipRow.count >= ipMax) {
-          return {
-            data: {
-              allowed: false,
-              reason: "ip_window",
-              retry_after_seconds: Math.max(1, Math.ceil((ipRow.expiresMs - now) / 1000)),
-            },
-            error: null,
-          };
+        if (p_ip_key !== null) {
+          const ipRow = buckets.get(p_ip_key);
+          if (ipRow && ipRow.expiresMs > now && ipRow.count >= ipMax) {
+            return {
+              data: {
+                allowed: false,
+                reason: "ip_window",
+                retry_after_seconds: Math.max(1, Math.ceil((ipRow.expiresMs - now) / 1000)),
+              },
+              error: null,
+            };
+          }
         }
 
         if (emailRow && emailRow.expiresMs > now) {
@@ -87,16 +89,19 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
           });
         }
 
-        if (ipRow && ipRow.expiresMs > now) {
-          ipRow.count += 1;
-          ipRow.lastRequestMs = now;
-        } else {
-          buckets.set(p_ip_key, {
-            windowStartedMs: now,
-            count: 1,
-            lastRequestMs: now,
-            expiresMs: now + windowMs,
-          });
+        if (p_ip_key !== null) {
+          const ipRow = buckets.get(p_ip_key);
+          if (ipRow && ipRow.expiresMs > now) {
+            ipRow.count += 1;
+            ipRow.lastRequestMs = now;
+          } else {
+            buckets.set(p_ip_key, {
+              windowStartedMs: now,
+              count: 1,
+              lastRequestMs: now,
+              expiresMs: now + windowMs,
+            });
+          }
         }
 
         return {
@@ -125,7 +130,7 @@ describe("rate-limit compartilhado e extração segura de IP", () => {
     vi.unstubAllEnvs();
   });
 
-  it("gera identificadores HMAC-SHA256 protegidos e nunca expõe e-mail ou IP em texto aberto", () => {
+  it("gera identificadores HMAC-SHA256 protegidos para IP válido e nunca expõe e-mail ou IP em texto aberto", () => {
     vi.stubEnv("TRUSTED_PROXY_DEPTH", "1");
     const headers = new Headers({ "x-forwarded-for": "203.0.113.42" });
     const { emailKey, ipKey, trustedIpResolved } = buildProtectedRateLimitKeys(
@@ -140,37 +145,75 @@ describe("rate-limit compartilhado e extração segura de IP", () => {
     expect(ipKey).not.toContain("203.0.113.42");
   });
 
-  it("ignora cabeçalhos de IP forjáveis pelo cliente quando nenhum proxy confiável está configurado", () => {
-    const spoofA = new Headers({
-      "x-forwarded-for": "198.51.100.1",
+  it("ignora cabeçalhos falsificados pelo navegador (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) e NÃO presume detecção automática por RAILWAY_ENVIRONMENT", () => {
+    vi.stubEnv("RAILWAY_ENVIRONMENT", "production");
+    vi.stubEnv("RAILWAY_SERVICE_ID", "svc-123");
+
+    const spoofedHeaders = new Headers({
+      "x-forwarded-for": "198.51.100.1, 198.51.100.99",
       "x-real-ip": "198.51.100.2",
       "cf-connecting-ip": "198.51.100.3",
       "x-vercel-forwarded-for": "198.51.100.4",
     });
-    const spoofB = new Headers({
-      "x-forwarded-for": "203.0.113.99",
-      "x-real-ip": "203.0.113.100",
-    });
 
-    expect(extractTrustedClientIp(spoofA)).toBeNull();
-    expect(extractTrustedClientIp(spoofB)).toBeNull();
+    expect(extractTrustedClientIp(spoofedHeaders)).toBeNull();
 
-    const keysA = buildProtectedRateLimitKeys("a@empresa.com.br", spoofA);
-    const keysB = buildProtectedRateLimitKeys("b@empresa.com.br", spoofB);
-    expect(keysA.ipKey).toMatch(/^ip_unverified:[0-9a-f]{64}$/);
-    expect(keysA.ipKey).toBe(keysB.ipKey);
+    const keys = buildProtectedRateLimitKeys("ana@empresa.com.br", spoofedHeaders);
+    expect(keys.trustedIpResolved).toBe(false);
+    expect(keys.ipKey).toBeNull();
   });
 
-  it("lê o salto confiável da direita para a esquerda em TRUSTED_PROXY_DEPTH, ignorando prefixos falsos", () => {
+  it("lê o salto confiável da direita para a esquerda em TRUSTED_PROXY_DEPTH=1 e =2, ignorando prefixos falsos ou cadeias curtas", () => {
     vi.stubEnv("TRUSTED_PROXY_DEPTH", "1");
-    const headers = new Headers({
+    const directEdgeHeaders = new Headers({
       "x-forwarded-for": "1.1.1.1, 8.8.8.8, ::ffff:203.0.113.77",
+      "x-real-ip": "9.9.9.9",
     });
-    expect(extractTrustedClientIp(headers)).toBe("203.0.113.77");
+    expect(extractTrustedClientIp(directEdgeHeaders)).toBe("203.0.113.77");
     expect(canonicalizeIpAddress("::ffff:203.0.113.77")).toBe("203.0.113.77");
+
+    vi.stubEnv("TRUSTED_PROXY_DEPTH", "2");
+    const cdnPlusEdgeHeaders = new Headers({
+      "x-forwarded-for": "1.1.1.1, 198.51.100.55, 172.64.0.10",
+    });
+    expect(extractTrustedClientIp(cdnPlusEdgeHeaders)).toBe("198.51.100.55");
+
+    // Cadeia com menos saltos que TRUSTED_PROXY_DEPTH não cai para salto falsificável.
+    const tooShortChain = new Headers({ "x-forwarded-for": "198.51.100.55" });
+    expect(extractTrustedClientIp(tooShortChain)).toBeNull();
   });
 
-  it("serializa solicitações concorrentes entre múltiplas instâncias, aplica limites por e-mail/IP e reseta após expiração", async () => {
+  it("na ausência de IP confiável, NÃO usa bucket global compartilhado: múltiplos usuários distintos não bloqueiam uns aos outros, mantendo o limite individual por e-mail", async () => {
+    const clock = { nowMs: 1_700_000_000_000 };
+    const sharedStore = createSharedAtomicPgRateLimitStore(clock);
+    const noIpHeaders = new Headers();
+
+    // 30 usuários legítimos diferentes solicitam acesso simultaneamente sem IP confiável:
+    // nenhum bloqueia o outro (não existe bucket global compartilhado).
+    const distinctUsers = await Promise.all(
+      Array.from({ length: 30 }, (_, idx) =>
+        consumeMagicLinkRateLimit(
+          sharedStore.client,
+          `usuario-${idx + 1}@empresa.com.br`,
+          noIpHeaders,
+        ),
+      ),
+    );
+    expect(distinctUsers.every((r) => r.status === "allowed")).toBe(true);
+
+    // O mesmo usuário tentando reenviar imediatamente continua bloqueado por email_cooldown.
+    const immediateRepeat = await consumeMagicLinkRateLimit(
+      sharedStore.client,
+      "usuario-1@empresa.com.br",
+      noIpHeaders,
+    );
+    expect(immediateRepeat).toMatchObject({
+      status: "limited",
+      reason: "email_cooldown",
+    });
+  });
+
+  it("serializa solicitações concorrentes entre múltiplas instâncias, aplica limites por e-mail/IP confiável e reseta após expiração", async () => {
     vi.stubEnv("TRUSTED_PROXY_DEPTH", "1");
     const clock = { nowMs: 1_700_000_000_000 };
     const sharedStore = createSharedAtomicPgRateLimitStore(clock);
@@ -207,7 +250,7 @@ describe("rate-limit compartilhado e extração segura de IP", () => {
       expect(sixth.retryAfterSeconds).toBeGreaterThan(0);
     }
 
-    // Outros e-mails a partir do MESMO IP consomem até completar 12 solicitações no IP.
+    // Outros e-mails a partir do MESMO IP confiável consomem até completar 12 solicitações no IP.
     for (let idx = 6; idx <= 12; idx++) {
       const res = await consumeMagicLinkRateLimit(
         sharedStore.client,

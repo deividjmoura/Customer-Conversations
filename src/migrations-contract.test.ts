@@ -447,31 +447,48 @@ describe("0040 — provisionamento pós-confirmação de e-mail, convites, aceit
     sql0040,
     "create or replace function public.consume_auth_rate_limit(",
   );
+  const recordConsentBody = functionBody(
+    sql0040,
+    "create or replace function public.record_legal_acceptance(",
+  );
 
-  it("bloqueia criação de organização/perfil antes de email_confirmed_at e registra owner_user_id + admin", () => {
+  it("bloqueia criação de organização/perfil antes de email_confirmed_at e exige aceites jurídicos vigentes (inclusive em convites)", () => {
     expect(sql0040).toContain("add column if not exists owner_user_id uuid references auth.users");
     expect(provisionBody).toContain("email_confirmed_at");
     expect(provisionBody).toContain("'email_not_confirmed'");
+    expect(provisionBody).toContain("private.extract_validated_signup_consents(v_meta)");
+    expect(provisionBody).toContain("'legal_consent_required'");
+    expect(provisionBody).toContain("'invalid_legal_document_version'");
     expect(provisionBody).toContain("insert into public.organizations (name, slug, owner_user_id)");
     expect(provisionBody).toContain("'admin'");
     expect(sql0040).toContain("after insert or update of email_confirmed_at on auth.users");
   });
 
-  it("protege imutabilidade de role/organization_id em profiles, oculta token_hash e isola por RLS", () => {
+  it("protege imutabilidade de role/organization_id em profiles, catálogo de versões vigentes e imutabilidade de legal_acceptances", () => {
     expect(sql0040).toContain("create trigger profiles_immutable_identity");
+    expect(sql0040).toContain("create table if not exists private.legal_document_versions");
+    expect(sql0040).toContain("revoke all on table private.legal_document_versions from public, anon, authenticated, service_role;");
+    expect(sql0040).toContain("create trigger legal_acceptances_immutable");
+    expect(recordConsentBody).toContain("private.is_current_legal_document_version(p_document_type, v_version)");
+    expect(recordConsentBody).toContain("'invalid_legal_document_version'");
     expect(sql0040).toContain("alter table public.organization_invitations enable row level security;");
     expect(sql0040).toContain("revoke all on table public.organization_invitations from public, anon, authenticated;");
     expect(sql0040).not.toMatch(/grant\s+select\s*\([^)]*token_hash/i);
     expect(sql0040).toContain("alter table public.legal_acceptances enable row level security;");
-    expect(sql0040).toContain("revoke all on table public.legal_acceptances from public, anon, authenticated;");
+    expect(sql0040).toContain("revoke all on table public.legal_acceptances from public, anon, authenticated, service_role;");
     expect(sql0040).toContain("grant execute on function public.provision_authenticated_account(text, text, text) to authenticated;");
     expect(sql0040).toContain("grant execute on function public.record_legal_acceptance(text, text, text, uuid, jsonb) to authenticated;");
   });
 
-  it("implementa rate limit persistente em private.auth_rate_limits sem e-mail/IP em texto aberto e com advisory lock", () => {
+  it("restringe public.consume_auth_rate_limit exclusivamente a service_role, sem bucket global compartilhado e com advisory lock", () => {
     expect(sql0040).toContain("create table if not exists private.auth_rate_limits");
-    expect(sql0040).toContain("check (bucket_key ~ '^(email|ip|ip_unverified):[0-9a-f]{64}$')");
+    expect(sql0040).toContain("check (bucket_key ~ '^(email|ip):[0-9a-f]{64}$')");
+    expect(sql0040).not.toContain("ip_unverified");
     expect(sql0040).toContain("revoke all on table private.auth_rate_limits from public, anon, authenticated, service_role;");
+    expect(sql0040).toContain("revoke all on function public.consume_auth_rate_limit(text, text) from public, anon, authenticated;");
+    expect(sql0040).toContain("grant execute on function public.consume_auth_rate_limit(text, text) to service_role;");
+    expect(sql0040).not.toMatch(/grant\s+execute\s+on\s+function\s+public\.consume_auth_rate_limit[^;]*(anon|authenticated)/i);
+    expect(rateLimitBody).toContain("coalesce(pg_catalog.current_setting('role', true), '') <> 'service_role'");
     expect(rateLimitBody).toContain("pg_advisory_xact_lock");
     expect(rateLimitBody).toContain("'email_cooldown'");
     expect(rateLimitBody).toContain("'email_window'");

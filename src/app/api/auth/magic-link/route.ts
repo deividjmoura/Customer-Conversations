@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   resolveTrustedAuthOrigin,
@@ -22,6 +23,7 @@ import { LEGAL_DOCUMENT_VERSIONS } from "@/lib/legal/supplier";
 export const dynamic = "force-dynamic";
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
+const RATE_LIMIT_UNAVAILABLE_SECONDS = 30;
 
 interface MagicLinkRequestBody {
   email?: unknown;
@@ -36,6 +38,24 @@ interface MagicLinkRequestBody {
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function rateLimitUnavailableResponse(retryAfterSeconds = RATE_LIMIT_UNAVAILABLE_SECONDS) {
+  return NextResponse.json(
+    {
+      error:
+        "Controle de segurança temporariamente indisponível. Aguarde alguns instantes e tente novamente.",
+      code: "rate_limit_unavailable",
+      retryAfterSeconds,
+    },
+    {
+      status: 503,
+      headers: {
+        ...NO_STORE_HEADERS,
+        "retry-after": String(retryAfterSeconds),
+      },
+    },
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -115,6 +135,14 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // O cliente administrativo (service_role) existe somente no servidor e é
+  // utilizado aqui EXCLUSIVAMENTE para chamar `public.consume_auth_rate_limit`.
+  const adminSupabase = createAdminClient();
+  if (!adminSupabase) {
+    console.error("Auth rate limit: SUPABASE_SERVICE_ROLE_KEY ausente no servidor.");
+    return rateLimitUnavailableResponse();
+  }
+
   const supabase = await createClient();
   if (!supabase) {
     return NextResponse.json(
@@ -123,28 +151,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Rate limit compartilhado e persistente no PostgreSQL usando chaves HMAC-SHA256.
   const rateCheck = await consumeMagicLinkRateLimit(
-    supabase,
+    adminSupabase,
     email,
     request.headers,
   );
   if (rateCheck.status === "unavailable") {
-    return NextResponse.json(
-      {
-        error:
-          "Controle de segurança temporariamente indisponível. Aguarde alguns instantes e tente novamente.",
-        code: "rate_limit_unavailable",
-        retryAfterSeconds: rateCheck.retryAfterSeconds,
-      },
-      {
-        status: 503,
-        headers: {
-          ...NO_STORE_HEADERS,
-          "retry-after": String(rateCheck.retryAfterSeconds),
-        },
-      },
-    );
+    return rateLimitUnavailableResponse(rateCheck.retryAfterSeconds);
   }
   if (rateCheck.status === "limited") {
     return NextResponse.json(
@@ -182,7 +195,10 @@ export async function POST(request: NextRequest) {
       : sanitizeOptionalLabel(body.organizationName, 120);
 
     // Nunca armazena token de convite em texto aberto nem aceita organization_id/role do cliente.
-    const metadata: Record<string, string> = {
+    // O banco valida obrigatoriamente accepted_terms, accepted_privacy e as versões vigentes.
+    const metadata: Record<string, string | boolean> = {
+      accepted_terms: true,
+      accepted_privacy: true,
       legal_terms_version: LEGAL_DOCUMENT_VERSIONS.termsOfUse,
       legal_privacy_version: LEGAL_DOCUMENT_VERSIONS.privacyPolicy,
       legal_accepted_at: new Date().toISOString(),

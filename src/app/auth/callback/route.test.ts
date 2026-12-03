@@ -167,6 +167,34 @@ describe("GET /auth/callback", () => {
     );
   });
 
+  it("encerra sessão e redireciona para /cadastro quando aceites jurídicos obrigatórios estão ausentes ou têm versão inválida", async () => {
+    const inviteToken = "d".repeat(64);
+    rpcMock.mockResolvedValueOnce({
+      data: null,
+      error: { message: "legal_consent_required", code: "42501" },
+    });
+
+    const resMissing = await GET(
+      new NextRequest(`${SITE}/auth/callback?code=pkce-code&invite=${inviteToken}`),
+    );
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    expect(resMissing.headers.get("location")).toBe(
+      `${SITE}/cadastro?auth_error=legal_consent_required&convite=${inviteToken}`,
+    );
+
+    rpcMock.mockResolvedValueOnce({
+      data: null,
+      error: { message: "invalid_legal_document_version", code: "22023" },
+    });
+    const resInvalidVer = await GET(
+      new NextRequest(`${SITE}/auth/callback?code=pkce-code`),
+    );
+    expect(signOutMock).toHaveBeenCalledTimes(2);
+    expect(resInvalidVer.headers.get("location")).toBe(
+      `${SITE}/cadastro?auth_error=legal_consent_required`,
+    );
+  });
+
   it("nunca trata falha de provisionamento ou payload incompleto como login bem-sucedido", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 

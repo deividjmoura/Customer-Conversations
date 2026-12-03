@@ -52,7 +52,13 @@ describe("cliente administrativo do Supabase (server-only)", () => {
     expect(offenders).toEqual([]);
     const importers = sourceFiles(srcDir)
       .filter((file) => /@\/lib\/supabase\/admin["']/.test(readFileSync(file, "utf8")))
-      .map((file) => path.relative(srcDir, file));
-    expect(importers).toEqual([path.join("app", "api", "whatsapp", "connections", "[id]", "purge", "route.ts")]);
+      .map((file) => path.relative(srcDir, file))
+      .sort();
+    expect(importers).toEqual(
+      [
+        path.join("app", "api", "auth", "magic-link", "route.ts"),
+        path.join("app", "api", "whatsapp", "connections", "[id]", "purge", "route.ts"),
+      ].sort(),
+    );
   });
 });

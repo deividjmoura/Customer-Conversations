@@ -46,15 +46,11 @@ demonstração. Para o modo real, veja a tabela abaixo.
 
 ### `SUPABASE_SERVICE_ROLE_KEY`
 
-- **Onde:** **somente servidor / scripts / ETL administrativo.**
-- **O que é:** chave **"service_role"** do Supabase. Ignora o RLS e
-  deve ser tratada como um segredo.
-- **Onde obter:** **Project Settings → API**, campo **service_role key**
-  (oculta por padrão; clique em **Show**).
-- **Atenção:** **NUNCA** adicione esta chave a um arquivo de variáveis
-  acessado pelo navegador. No Next.js, variáveis sem o prefixo
-  `NEXT_PUBLIC_` não são expostas no client bundle. Basta **não**
-  usar o prefixo.
+- **Onde:** **somente servidor / scripts administrativos** (`src/lib/supabase/admin.ts`).
+- **O que é:** chave **"service_role"** do Supabase. Ignora o RLS e deve ser tratada como segredo estrito.
+- **Uso no app web:** utilizada exclusivamente no backend para (1) chamar a RPC `public.consume_auth_rate_limit` em `POST /api/auth/magic-link` e (2) solicitar/executar a exclusão definitiva de conexão WhatsApp após validação completa sob RLS. Se estiver ausente no servidor, essas rotas falham fechado com `503`.
+- **Onde obter:** **Project Settings → API**, campo **service_role key** (oculta por padrão; clique em **Show**).
+- **Atenção:** **NUNCA** adicione esta chave a um arquivo de variáveis acessado pelo navegador e nunca utilize prefixo `NEXT_PUBLIC_`.
 
 ### `NEXT_PUBLIC_SITE_URL`
 
@@ -67,13 +63,18 @@ demonstração. Para o modo real, veja a tabela abaixo.
 ### `AUTH_RATE_LIMIT_SECRET` *(opcional, somente servidor)*
 
 - **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`). Nunca use prefixo `NEXT_PUBLIC_`.
-- **O que é:** chave secreta dedicada para gerar digests `HMAC-SHA256` de e-mail e IP antes de consultar o rate limiter persistente no PostgreSQL (`public.consume_auth_rate_limit` / `private.auth_rate_limits`), evitando armazenar e-mails ou IPs em texto puro.
-- **Padrão:** se omitida, o servidor deriva uma chave isolada por domínio a partir do segredo disponível no runtime.
+- **O que é:** chave secreta dedicada (mínimo recomendado de 32 caracteres aleatórios) para gerar digests `HMAC-SHA256` de e-mail e IP antes de consultar o rate limiter persistente no PostgreSQL (`public.consume_auth_rate_limit` / `private.auth_rate_limits`), evitando armazenar e-mails ou IPs em texto puro.
+- **Padrão:** se omitida, o servidor deriva uma chave isolada por domínio a partir de segredo disponível no runtime.
 
-### `AUTH_TRUSTED_PROXY` *(opcional, somente servidor)*
+### `TRUSTED_PROXY_DEPTH` e `TRUST_CLOUDFLARE_HEADERS` *(opcionais, somente servidor)*
 
 - **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`).
-- **O que é:** define se cabeçalhos de proxy reverso (`cf-connecting-ip`, `fly-client-ip` ou o último salto adicionado ao `x-forwarded-for`) são aceitos para limitar tentativas por IP. No Railway (`RAILWAY_ENVIRONMENT` / `RAILWAY_SERVICE_ID`), a detecção é automática; fora dele, cabeçalhos falsificáveis pelo cliente são ignorados por padrão a menos que `AUTH_TRUSTED_PROXY=1` seja configurado explicitamente atrás de proxy confiável.
+- **Como funciona no Railway e atrás de proxies reversos:**
+  - Na borda HTTP pública do Railway (proxy Envoy), a plataforma anexa o IP TCP que conectou à borda do Railway como o **último salto à direita** de `X-Forwarded-For` (mantendo à esquerda quaisquer valores enviados pelo navegador).
+  - Variáveis de ambiente como `RAILWAY_ENVIRONMENT` **não** são usadas para presumir automaticamente o cabeçalho de IP, pois sozinhas não informam se existe um CDN intermediário (ex.: Cloudflare) antes do Railway — caso em que `depth=1` leria o IP compartilhado do CDN.
+  - Defina `TRUSTED_PROXY_DEPTH=1` somente quando o tráfego chegar diretamente à borda pública do Railway (ou `2` quando houver exatamente 1 proxy/CDN confiável antes da borda do Railway). O servidor lê `X-Forwarded-For` da **direita para a esquerda** (`hops[hops.length - depth]`), ignorando prefixos falsificados pelo cliente.
+  - Alternativamente, defina `TRUST_CLOUDFLARE_HEADERS=1` apenas quando a origem aceitar tráfego exclusivamente pela borda autenticada da Cloudflare (`CF-Connecting-IP`).
+- **Comportamento seguro sem IP confiável:** quando `TRUSTED_PROXY_DEPTH` / `TRUST_CLOUDFLARE_HEADERS` não estão configurados ou o cabeçalho é ausente/inválido, o sistema **não** usa bucket global compartilhado (evitando bloqueio coletivo entre usuários distintos): aplica o limite atômico individual por e-mail (`60s` de cooldown + `5` envios / `15 min`). Em produção aberta sem `TRUSTED_PROXY_DEPTH`, recomenda-se proteção complementar na borda/WAF e limites de envio do provedor SMTP / Supabase Auth.
 
 ---
 

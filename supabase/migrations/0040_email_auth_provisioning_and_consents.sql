@@ -1,15 +1,19 @@
 -- =====================================================================
 -- 0040_email_auth_provisioning_and_consents.sql
--- Autenticação exclusivamente por e-mail, provisionamento pós-confirmação,
--- convites escopados por organização, trilha auditável de aceites legais e
--- rate limit compartilhado e atômico no PostgreSQL.
+-- Autenticação exclusivamente por e-mail, provisionamento pós-confirmação
+-- condicionado a aceites jurídicos válidos, catálogo protegido de versões
+-- oficiais de documentos, convites escopados por organização e rate limit
+-- compartilhado e atômico no PostgreSQL exclusivo para service_role.
 --
 -- Garantias de segurança, aditividade e isolamento:
 --   1. Aditiva e segura sobre o estado de produção (incluindo 0039 de purga):
 --      não altera nem remove organizações, perfis, conexões ou conversas já
 --      existentes.
 --   2. Nenhum tenant (organizations) ou perfil (profiles) é criado antes
---      da confirmação efetiva do endereço de e-mail (email_confirmed_at).
+--      da confirmação efetiva do endereço de e-mail (email_confirmed_at) E
+--      da comprovação válida dos aceites obrigatórios vigentes (Termos de Uso
+--      e Política de Privacidade), inclusive em chamadas diretas ao Supabase
+--      Auth ou fluxos de convite.
 --   3. O primeiro usuário de uma nova organização recebe papel 'admin' e
 --      fica registrado em organizations.owner_user_id.
 --   4. Um usuário que já pertence a uma organização nunca cria organização
@@ -18,13 +22,18 @@
 --   5. Convites são emitidos apenas por administradores do próprio tenant,
 --      armazenam somente SHA-256 do token de uso único (token_hash jamais
 --      exposto a clientes) e exigem simultaneamente token válido, não
---      expirado, não revogado, não utilizado e o mesmo e-mail confirmado.
+--      expirado, não revogado, não utilizado, mesmo e-mail confirmado e
+--      aceites jurídicos vigentes.
 --   6. Rate limit de autenticação compartilhado entre instâncias em
 --      private.auth_rate_limits usando chaves protegidas (HMAC-SHA256 em hex,
---      nunca e-mail ou IP em texto aberto) e lock transacional determinístico.
---   7. Aceites de Termos de Uso, Política de Privacidade e Consentimento
---      WhatsApp ficam registrados com usuário, organização, versão e UTC,
---      preservando compatibilidade com ON DELETE SET NULL na purga (0039).
+--      nunca e-mail ou IP em texto aberto, sem bucket global compartilhado
+--      quando não há IP verificável) e RPC public.consume_auth_rate_limit
+--      restrita exclusivamente a service_role.
+--   7. Versões vigentes dos documentos jurídicos ficam mantidas em catálogo
+--      protegido no schema private (private.legal_document_versions); novas
+--      gravações rejeitam versões inexistentes, antigas ou adulteradas, e o
+--      histórico em public.legal_acceptances permanece imutável (preservando
+--      ON DELETE SET NULL na purga da migration 0039).
 -- =====================================================================
 
 begin;
@@ -152,7 +161,63 @@ create policy org_invitations_admin_select on public.organization_invitations
     and (select private.is_current_org_admin())
   );
 
--- 5. Registro auditável de aceites legais (Termos, Privacidade, WhatsApp).
+-- 5. Catálogo protegido de versões oficiais vigentes dos documentos jurídicos
+--    e trilha imutável de aceites legais (Termos, Privacidade, WhatsApp).
+create table if not exists private.legal_document_versions (
+  document_type text not null check (
+    document_type in ('terms_of_use', 'privacy_policy', 'whatsapp_connection_consent')
+  ),
+  version       text not null check (
+    version = pg_catalog.btrim(version)
+    and pg_catalog.char_length(version) between 1 and 64
+  ),
+  is_current    boolean not null default false,
+  published_at  timestamptz not null default pg_catalog.now(),
+  retired_at    timestamptz,
+  primary key (document_type, version),
+  constraint legal_document_versions_retirement_chk check (
+    (is_current = true and retired_at is null)
+    or (is_current = false)
+  )
+);
+
+create unique index if not exists legal_document_versions_one_current_uidx
+  on private.legal_document_versions (document_type)
+  where is_current = true;
+
+revoke all on table private.legal_document_versions from public, anon, authenticated, service_role;
+
+insert into private.legal_document_versions (document_type, version, is_current, retired_at)
+values
+  ('terms_of_use', '0.2-draft', true, null),
+  ('privacy_policy', '0.2-draft', true, null),
+  ('whatsapp_connection_consent', '0.2-draft', true, null)
+on conflict (document_type, version) do update
+  set is_current = excluded.is_current,
+      retired_at = null;
+
+create or replace function private.is_current_legal_document_version(
+  p_document_type text,
+  p_version text
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from private.legal_document_versions v
+    where v.document_type = p_document_type
+      and v.version = p_version
+      and v.is_current = true
+  );
+$$;
+
+revoke all on function private.is_current_legal_document_version(text, text)
+  from public, anon, authenticated, service_role;
+
 create table if not exists public.legal_acceptances (
   id                     uuid primary key default pg_catalog.gen_random_uuid(),
   user_id                uuid not null references auth.users (id) on delete cascade,
@@ -189,8 +254,41 @@ create unique index if not exists legal_acceptances_account_doc_uidx
 
 alter table public.legal_acceptances enable row level security;
 
-revoke all on table public.legal_acceptances from public, anon, authenticated;
+revoke all on table public.legal_acceptances from public, anon, authenticated, service_role;
 grant select on table public.legal_acceptances to authenticated;
+
+-- Impede qualquer alteração em registros históricos de aceite (permitindo
+-- unicamente o ON DELETE SET NULL automático de whatsapp_connection_id quando
+-- uma conexão WhatsApp é purgada pela migration 0039).
+create or replace function private.guard_legal_acceptances_immutable()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.id is distinct from old.id
+     or new.user_id is distinct from old.user_id
+     or new.organization_id is distinct from old.organization_id
+     or new.document_type is distinct from old.document_type
+     or new.document_version is distinct from old.document_version
+     or new.acceptance_scope is distinct from old.acceptance_scope
+     or new.metadata is distinct from old.metadata
+     or new.accepted_at is distinct from old.accepted_at
+     or (new.whatsapp_connection_id is distinct from old.whatsapp_connection_id and new.whatsapp_connection_id is not null) then
+    raise exception 'legal_acceptance_immutable' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_legal_acceptances_immutable()
+  from public, anon, authenticated, service_role;
+
+drop trigger if exists legal_acceptances_immutable on public.legal_acceptances;
+create trigger legal_acceptances_immutable
+  before update on public.legal_acceptances
+  for each row execute function private.guard_legal_acceptances_immutable();
 
 drop policy if exists legal_acceptances_select on public.legal_acceptances;
 create policy legal_acceptances_select on public.legal_acceptances
@@ -203,9 +301,10 @@ create policy legal_acceptances_select on public.legal_acceptances
     )
   );
 
--- 6. Rate limit compartilhado e persistente no schema privado (zero PII em texto aberto).
+-- 6. Rate limit compartilhado e persistente no schema privado (zero PII em texto aberto,
+--    sem bucket global compartilhado e executável exclusivamente por service_role).
 create table if not exists private.auth_rate_limits (
-  bucket_key        text primary key check (bucket_key ~ '^(email|ip|ip_unverified):[0-9a-f]{64}$'),
+  bucket_key        text primary key check (bucket_key ~ '^(email|ip):[0-9a-f]{64}$'),
   window_started_at timestamptz not null,
   request_count     integer not null check (request_count >= 1),
   last_request_at   timestamptz not null,
@@ -219,7 +318,7 @@ revoke all on table private.auth_rate_limits from public, anon, authenticated, s
 
 create or replace function public.consume_auth_rate_limit(
   p_email_key text,
-  p_ip_key text
+  p_ip_key text default null
 )
 returns jsonb
 language plpgsql
@@ -232,7 +331,7 @@ declare
   v_email_window_sec constant integer := 900;
   v_email_max_req constant integer := 5;
   v_ip_window_sec constant integer := 900;
-  v_ip_max_req integer;
+  v_ip_max_req constant integer := 12;
   v_email_row private.auth_rate_limits%rowtype;
   v_ip_row private.auth_rate_limits%rowtype;
   v_has_email boolean := false;
@@ -241,31 +340,31 @@ declare
   v_retry_sec integer;
   v_live_buckets integer;
 begin
+  if coalesce(pg_catalog.current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+
   if p_email_key is null or p_email_key !~ '^email:[0-9a-f]{64}$' then
     raise exception 'invalid_rate_limit_key' using errcode = '22023';
   end if;
 
-  if p_ip_key is null or p_ip_key !~ '^(ip|ip_unverified):[0-9a-f]{64}$' then
+  if p_ip_key is not null and p_ip_key !~ '^ip:[0-9a-f]{64}$' then
     raise exception 'invalid_rate_limit_key' using errcode = '22023';
   end if;
 
-  if p_ip_key like 'ip_unverified:%' then
-    v_ip_max_req := 60;
-  else
-    v_ip_max_req := 12;
-  end if;
-
-  -- Ordem determinística (email:* antes de ip*) elimina qualquer possibilidade
+  -- Ordem determinística (email:* antes de ip:*) elimina qualquer possibilidade
   -- de deadlock e serializa chamadas concorrentes entre múltiplas instâncias,
   -- inclusive quando o registro ainda não existe na tabela.
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtext('cc_auth_rl_v1'),
     pg_catalog.hashtext(p_email_key)
   );
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtext('cc_auth_rl_v1'),
-    pg_catalog.hashtext(p_ip_key)
-  );
+  if p_ip_key is not null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtext('cc_auth_rl_v1'),
+      pg_catalog.hashtext(p_ip_key)
+    );
+  end if;
 
   -- Limpeza oportunista limitada de janelas vencidas.
   delete from private.auth_rate_limits r
@@ -310,29 +409,31 @@ begin
     end if;
   end if;
 
-  -- Avalia janela por IP antes de incrementar contadores.
-  select * into v_ip_row
-  from private.auth_rate_limits r
-  where r.bucket_key = p_ip_key
-  for update;
+  -- Avalia janela por IP somente quando um IP confiável foi resolvido.
+  if p_ip_key is not null then
+    select * into v_ip_row
+    from private.auth_rate_limits r
+    where r.bucket_key = p_ip_key
+    for update;
 
-  if found and v_ip_row.expires_at > v_now then
-    v_has_ip := true;
-    if v_ip_row.request_count >= v_ip_max_req then
-      v_retry_sec := greatest(
-        1,
-        pg_catalog.ceil(extract(epoch from (v_ip_row.expires_at - v_now)))::integer
-      );
-      return pg_catalog.jsonb_build_object(
-        'allowed', false,
-        'reason', 'ip_window',
-        'retry_after_seconds', v_retry_sec
-      );
+    if found and v_ip_row.expires_at > v_now then
+      v_has_ip := true;
+      if v_ip_row.request_count >= v_ip_max_req then
+        v_retry_sec := greatest(
+          1,
+          pg_catalog.ceil(extract(epoch from (v_ip_row.expires_at - v_now)))::integer
+        );
+        return pg_catalog.jsonb_build_object(
+          'allowed', false,
+          'reason', 'ip_window',
+          'retry_after_seconds', v_retry_sec
+        );
+      end if;
     end if;
   end if;
 
   -- Proteção contra exaustão de armazenamento caso novos buckets sejam abertos em rajada.
-  if not v_has_email or not v_has_ip then
+  if not v_has_email or (p_ip_key is not null and not v_has_ip) then
     select count(*)::integer into v_live_buckets
     from (
       select 1
@@ -350,7 +451,7 @@ begin
     end if;
   end if;
 
-  -- Gravação atômica dos contadores de e-mail e IP.
+  -- Gravação atômica do contador por e-mail e (quando aplicável) por IP confiável.
   if v_has_email then
     update private.auth_rate_limits
       set request_count = v_email_row.request_count + 1,
@@ -373,26 +474,28 @@ begin
           expires_at = excluded.expires_at;
   end if;
 
-  if v_has_ip then
-    update private.auth_rate_limits
-      set request_count = v_ip_row.request_count + 1,
-          last_request_at = v_now
-    where bucket_key = p_ip_key;
-  else
-    insert into private.auth_rate_limits (
-      bucket_key, window_started_at, request_count, last_request_at, expires_at
-    ) values (
-      p_ip_key,
-      v_now,
-      1,
-      v_now,
-      v_now + pg_catalog.make_interval(secs => v_ip_window_sec)
-    )
-    on conflict (bucket_key) do update
-      set window_started_at = excluded.window_started_at,
-          request_count = 1,
-          last_request_at = excluded.last_request_at,
-          expires_at = excluded.expires_at;
+  if p_ip_key is not null then
+    if v_has_ip then
+      update private.auth_rate_limits
+        set request_count = v_ip_row.request_count + 1,
+            last_request_at = v_now
+      where bucket_key = p_ip_key;
+    else
+      insert into private.auth_rate_limits (
+        bucket_key, window_started_at, request_count, last_request_at, expires_at
+      ) values (
+        p_ip_key,
+        v_now,
+        1,
+        v_now,
+        v_now + pg_catalog.make_interval(secs => v_ip_window_sec)
+      )
+      on conflict (bucket_key) do update
+        set window_started_at = excluded.window_started_at,
+            request_count = 1,
+            last_request_at = excluded.last_request_at,
+            expires_at = excluded.expires_at;
+    end if;
   end if;
 
   return pg_catalog.jsonb_build_object(
@@ -404,86 +507,133 @@ end;
 $$;
 
 revoke all on function public.consume_auth_rate_limit(text, text) from public, anon, authenticated;
-grant execute on function public.consume_auth_rate_limit(text, text) to anon, authenticated, service_role;
+grant execute on function public.consume_auth_rate_limit(text, text) to service_role;
 
--- 7. Funções internas transacionais de aceites e provisionamento pós-confirmação.
-create or replace function private.record_signup_consents_from_metadata(
+-- 7. Validação estrita dos aceites obrigatórios de cadastro e provisionamento pós-confirmação.
+create or replace function private.extract_validated_signup_consents(
+  p_raw_meta jsonb
+)
+returns table (
+  ok              boolean,
+  error_code      text,
+  terms_version   text,
+  privacy_version text,
+  accepted_at     timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_terms text;
+  v_privacy text;
+  v_accepted_raw text;
+  v_accepted_ts timestamptz;
+begin
+  if p_raw_meta is null or pg_catalog.jsonb_typeof(p_raw_meta) <> 'object' then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  -- Exige confirmação booleana explícita (rejeita strings, números, false ou campos ausentes).
+  if pg_catalog.jsonb_typeof(p_raw_meta -> 'accepted_terms') is distinct from 'boolean'
+     or (p_raw_meta -> 'accepted_terms') <> 'true'::jsonb
+     or pg_catalog.jsonb_typeof(p_raw_meta -> 'accepted_privacy') is distinct from 'boolean'
+     or (p_raw_meta -> 'accepted_privacy') <> 'true'::jsonb then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  if pg_catalog.jsonb_typeof(p_raw_meta -> 'legal_terms_version') is distinct from 'string'
+     or pg_catalog.jsonb_typeof(p_raw_meta -> 'legal_privacy_version') is distinct from 'string'
+     or pg_catalog.jsonb_typeof(p_raw_meta -> 'legal_accepted_at') is distinct from 'string' then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  v_terms := nullif(pg_catalog.btrim(p_raw_meta ->> 'legal_terms_version'), '');
+  v_privacy := nullif(pg_catalog.btrim(p_raw_meta ->> 'legal_privacy_version'), '');
+  v_accepted_raw := nullif(pg_catalog.btrim(p_raw_meta ->> 'legal_accepted_at'), '');
+
+  if v_terms is null or v_privacy is null or v_accepted_raw is null then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  -- Valida tipos e versões oficiais vigentes no catálogo protegido do banco.
+  if not private.is_current_legal_document_version('terms_of_use', v_terms)
+     or not private.is_current_legal_document_version('privacy_policy', v_privacy) then
+    return query select false, 'invalid_legal_document_version'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  begin
+    v_accepted_ts := v_accepted_raw::timestamptz;
+  exception when others then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end;
+
+  if v_accepted_ts > pg_catalog.now() + interval '5 minutes'
+     or v_accepted_ts < timestamptz '2025-01-01 00:00:00+00' then
+    return query select false, 'legal_consent_required'::text, null::text, null::text, null::timestamptz;
+    return;
+  end if;
+
+  return query select true, null::text, v_terms, v_privacy, v_accepted_ts;
+end;
+$$;
+
+revoke all on function private.extract_validated_signup_consents(jsonb)
+  from public, anon, authenticated, service_role;
+
+create or replace function private.insert_validated_signup_consents(
   p_user_id uuid,
   p_organization_id uuid,
-  p_raw_meta jsonb
+  p_terms_version text,
+  p_privacy_version text,
+  p_accepted_at timestamptz
 )
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  v_terms_version text;
-  v_privacy_version text;
-  v_accepted_raw text;
-  v_accepted_at timestamptz;
 begin
-  if p_raw_meta is null or pg_catalog.jsonb_typeof(p_raw_meta) <> 'object' then
-    return;
-  end if;
+  insert into public.legal_acceptances (
+    user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
+  ) values (
+    p_user_id, p_organization_id, 'terms_of_use', p_terms_version, 'account_signup',
+    pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
+    p_accepted_at
+  )
+  on conflict (user_id, organization_id, document_type, document_version)
+    where whatsapp_connection_id is null
+  do nothing;
 
-  v_terms_version := nullif(pg_catalog.left(pg_catalog.btrim(coalesce(p_raw_meta ->> 'legal_terms_version', '')), 64), '');
-  v_privacy_version := nullif(pg_catalog.left(pg_catalog.btrim(coalesce(p_raw_meta ->> 'legal_privacy_version', '')), 64), '');
-  v_accepted_raw := nullif(pg_catalog.btrim(coalesce(p_raw_meta ->> 'legal_accepted_at', '')), '');
-
-  begin
-    if v_accepted_raw is not null then
-      v_accepted_at := v_accepted_raw::timestamptz;
-    else
-      v_accepted_at := pg_catalog.now();
-    end if;
-  exception when others then
-    v_accepted_at := pg_catalog.now();
-  end;
-
-  -- Proteção contra datas futuras ou implausíveis enviadas no metadata.
-  if v_accepted_at > pg_catalog.now() + interval '5 minutes'
-     or v_accepted_at < timestamptz '2025-01-01 00:00:00+00' then
-    v_accepted_at := pg_catalog.now();
-  end if;
-
-  if v_terms_version is not null then
-    insert into public.legal_acceptances (
-      user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
-    ) values (
-      p_user_id, p_organization_id, 'terms_of_use', v_terms_version, 'account_signup',
-      pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
-      v_accepted_at
-    )
-    on conflict (user_id, organization_id, document_type, document_version)
-      where whatsapp_connection_id is null
-    do nothing;
-  end if;
-
-  if v_privacy_version is not null then
-    insert into public.legal_acceptances (
-      user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
-    ) values (
-      p_user_id, p_organization_id, 'privacy_policy', v_privacy_version, 'account_signup',
-      pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
-      v_accepted_at
-    )
-    on conflict (user_id, organization_id, document_type, document_version)
-      where whatsapp_connection_id is null
-    do nothing;
-  end if;
+  insert into public.legal_acceptances (
+    user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
+  ) values (
+    p_user_id, p_organization_id, 'privacy_policy', p_privacy_version, 'account_signup',
+    pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
+    p_accepted_at
+  )
+  on conflict (user_id, organization_id, document_type, document_version)
+    where whatsapp_connection_id is null
+  do nothing;
 end;
 $$;
 
-revoke all on function private.record_signup_consents_from_metadata(uuid, uuid, jsonb)
-  from public, anon, authenticated;
+revoke all on function private.insert_validated_signup_consents(uuid, uuid, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
 
 create or replace function private.provision_confirmed_user(
   p_user_id uuid,
   p_full_name text default null,
   p_organization_name text default null,
   p_invite_token text default null,
-  p_strict_invite boolean default false
+  p_strict boolean default false
 )
 returns jsonb
 language plpgsql
@@ -500,6 +650,11 @@ declare
   v_meta_token text;
   v_meta_token_hash text;
   v_token_hash text;
+  v_consent_ok boolean;
+  v_consent_err text;
+  v_terms_version text;
+  v_privacy_version text;
+  v_accepted_at timestamptz;
   v_invite public.organization_invitations%rowtype;
   v_display_name text;
   v_org_name text;
@@ -527,7 +682,7 @@ begin
 
   -- Regra crítica: nunca criar organização ou perfil antes da confirmação do e-mail.
   if v_confirmed_raw is null or pg_catalog.btrim(v_confirmed_raw) = '' then
-    if p_strict_invite then
+    if p_strict then
       raise exception 'email_not_confirmed' using errcode = '42501';
     end if;
     return pg_catalog.jsonb_build_object(
@@ -578,7 +733,19 @@ begin
       end if;
     end if;
 
-    perform private.record_signup_consents_from_metadata(p_user_id, v_existing_org, v_meta);
+    select c.ok, c.error_code, c.terms_version, c.privacy_version, c.accepted_at
+      into v_consent_ok, v_consent_err, v_terms_version, v_privacy_version, v_accepted_at
+    from private.extract_validated_signup_consents(v_meta) c;
+
+    if v_consent_ok then
+      perform private.insert_validated_signup_consents(
+        p_user_id,
+        v_existing_org,
+        v_terms_version,
+        v_privacy_version,
+        v_accepted_at
+      );
+    end if;
 
     return pg_catalog.jsonb_build_object(
       'provisioned', true,
@@ -586,6 +753,27 @@ begin
       'role', v_existing_role,
       'created_organization', false,
       'joined_via_invite', false
+    );
+  end if;
+
+  -- Regra obrigatória para qualquer conta nova (cadastro próprio OU convite):
+  -- exige evidência válida dos aceites dos Termos de Uso e da Política de
+  -- Privacidade nas versões oficiais vigentes ANTES de criar organização,
+  -- perfil ou consumir convite.
+  select c.ok, c.error_code, c.terms_version, c.privacy_version, c.accepted_at
+    into v_consent_ok, v_consent_err, v_terms_version, v_privacy_version, v_accepted_at
+  from private.extract_validated_signup_consents(v_meta) c;
+
+  if not coalesce(v_consent_ok, false) then
+    if p_strict then
+      if v_consent_err = 'invalid_legal_document_version' then
+        raise exception 'invalid_legal_document_version' using errcode = '22023';
+      end if;
+      raise exception 'legal_consent_required' using errcode = '42501';
+    end if;
+    return pg_catalog.jsonb_build_object(
+      'provisioned', false,
+      'reason', coalesce(v_consent_err, 'legal_consent_required')
     );
   end if;
 
@@ -599,8 +787,8 @@ begin
     120
   );
 
-  -- Fluxo de convite: exige token válido, não expirado, não revogado, não utilizado
-  -- e pertencente exatamente ao mesmo endereço de e-mail autenticado.
+  -- Fluxo de convite: exige token válido, não expirado, não revogado, não utilizado,
+  -- pertencente exatamente ao mesmo endereço de e-mail autenticado E aceites legais válidos.
   if v_token_hash is not null then
     select *
       into v_invite
@@ -613,7 +801,7 @@ begin
     for update;
 
     if not found then
-      if p_strict_invite then
+      if p_strict then
         raise exception 'invalid_or_expired_invitation' using errcode = '42501';
       end if;
       return pg_catalog.jsonb_build_object(
@@ -630,7 +818,19 @@ begin
           accepted_by = p_user_id
     where id = v_invite.id;
 
-    perform private.record_signup_consents_from_metadata(p_user_id, v_invite.organization_id, v_meta);
+    perform private.insert_validated_signup_consents(
+      p_user_id,
+      v_invite.organization_id,
+      v_terms_version,
+      v_privacy_version,
+      v_accepted_at
+    );
+
+    if v_meta ? 'invite_token' or v_meta ? 'invite_token_hash' then
+      update auth.users
+        set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) - 'invite_token' - 'invite_token_hash'
+      where id = p_user_id;
+    end if;
 
     return pg_catalog.jsonb_build_object(
       'provisioned', true,
@@ -675,7 +875,13 @@ begin
   values (p_user_id, v_new_org_id, v_display_name, 'admin')
   on conflict (id) do nothing;
 
-  perform private.record_signup_consents_from_metadata(p_user_id, v_new_org_id, v_meta);
+  perform private.insert_validated_signup_consents(
+    p_user_id,
+    v_new_org_id,
+    v_terms_version,
+    v_privacy_version,
+    v_accepted_at
+  );
 
   return pg_catalog.jsonb_build_object(
     'provisioned', true,
@@ -688,9 +894,10 @@ end;
 $$;
 
 revoke all on function private.provision_confirmed_user(uuid, text, text, text, boolean)
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 
--- 8. Trigger em auth.users: só provisiona quando email_confirmed_at está preenchido.
+-- 8. Trigger em auth.users: só provisiona quando email_confirmed_at está preenchido
+--    e todos os aceites obrigatórios vigentes estão comprovados.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -896,7 +1103,8 @@ revoke all on function public.revoke_organization_invitation(uuid)
   from public, anon, authenticated;
 grant execute on function public.revoke_organization_invitation(uuid) to authenticated;
 
--- 11. RPC autenticada para registrar aceites legais explícitos (Termos, Privacidade e Conexão WhatsApp).
+-- 11. RPC autenticada para registrar aceites legais explícitos (Termos, Privacidade e Conexão WhatsApp),
+--     validando estritamente a versão oficial vigente em private.legal_document_versions.
 create or replace function public.record_legal_acceptance(
   p_document_type text,
   p_document_version text,
@@ -932,12 +1140,21 @@ begin
     raise exception 'profile_not_provisioned' using errcode = '42501';
   end if;
 
-  v_version := nullif(pg_catalog.left(pg_catalog.btrim(coalesce(p_document_version, '')), 64), '');
-  if v_version is null
-     or p_document_type is null
+  if p_document_type is null
      or p_document_type not in ('terms_of_use', 'privacy_policy', 'whatsapp_connection_consent')
      or p_acceptance_scope is null
      or p_acceptance_scope not in ('account_signup', 'account_onboarding', 'whatsapp_pairing') then
+    raise exception 'invalid_legal_acceptance' using errcode = '22023';
+  end if;
+
+  v_version := nullif(pg_catalog.btrim(coalesce(p_document_version, '')), '');
+  if v_version is null
+     or p_document_version <> v_version
+     or not private.is_current_legal_document_version(p_document_type, v_version) then
+    raise exception 'invalid_legal_document_version' using errcode = '22023';
+  end if;
+
+  if p_metadata is not null and pg_catalog.jsonb_typeof(p_metadata) <> 'object' then
     raise exception 'invalid_legal_acceptance' using errcode = '22023';
   end if;
 
@@ -986,6 +1203,7 @@ begin
       raise exception 'invalid_legal_acceptance' using errcode = '22023';
     end if;
 
+    -- Preserva imutabilidade integral de aceites já gravados (sem sobrescrever metadata nem accepted_at).
     insert into public.legal_acceptances (
       user_id,
       organization_id,
@@ -1003,8 +1221,19 @@ begin
     )
     on conflict (user_id, organization_id, document_type, document_version)
       where whatsapp_connection_id is null
-    do update set metadata = public.legal_acceptances.metadata
+    do nothing
     returning id, accepted_at into v_acceptance_id, v_accepted_at;
+
+    if v_acceptance_id is null then
+      select la.id, la.accepted_at
+        into v_acceptance_id, v_accepted_at
+      from public.legal_acceptances la
+      where la.user_id = v_uid
+        and la.organization_id = v_org_id
+        and la.document_type = p_document_type
+        and la.document_version = v_version
+        and la.whatsapp_connection_id is null;
+    end if;
   end if;
 
   return pg_catalog.jsonb_build_object(

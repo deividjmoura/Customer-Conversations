@@ -66,7 +66,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 34 | `0037_outbound_target_authorization.sql` | Endurecimento da autorização de alvo de envio outbound. |
 | 35 | `0038_connection_scoped_inbox.sql` | Caixa de entrada e arquivamento (`archived_at`) por conexão WhatsApp e proveniência explícita `origin_connection_id`. |
 | 36 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e coordenada de conexão WhatsApp com escopo estrito por `connection_id`, proteção da conexão principal, preflight administrativo e auditoria sem dados pessoais (`whatsapp_connection_purges`). |
-| 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável de aceites legais (`legal_acceptances`) e rate limit atômico compartilhado (`private.auth_rate_limits`). |
+| 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável e imutável de aceites legais (`legal_acceptances`) com catálogo de versões vigentes (`private.legal_document_versions`), aceite jurídico obrigatório validado no banco antes do provisionamento e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). |
 
 ### Status das migrations (verificado em 2026-12-02)
 
@@ -75,7 +75,7 @@ A verificação foi feita diretamente no histórico de migrations do projeto Sup
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
 | **Aplicadas em produção** | 0001, 0002, 0004–0039 | Inclui a migration `0039_whatsapp_connection_purge.sql` integrada e aplicada em produção. |
-| **Pendente de aplicação após merge** | 0040_email_auth_provisioning_and_consents.sql | Migration aditiva para provisionamento pós-confirmação, convites por organização, aceites legais e rate limit atômico (`private.auth_rate_limits`). |
+| **Pendente de aplicação após merge** | 0040_email_auth_provisioning_and_consents.sql | Migration aditiva para provisionamento pós-confirmação condicionado a aceites jurídicos vigentes, convites por organização, catálogo de versões jurídicas e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). Requer `SUPABASE_SERVICE_ROLE_KEY` no servidor web antes do deploy. |
 | **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
 | **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
 
@@ -114,8 +114,10 @@ Nenhuma dessas RPCs pode ser executada pelo papel `anon`. O navegador não grava
 O cadastro (`/cadastro`) e o login (`/login`) funcionam **exclusivamente por e-mail via link mágico (*Magic Link*)** no Supabase Auth, sem senhas, sem login social e sem SMS:
 
 1. O usuário informa o e-mail em `/cadastro` (com aceite explícito dos Termos de Uso e ciência da Política de Privacidade) ou em `/login`.
-2. A rota server-side `POST /api/auth/magic-link` aplica proteção `Same-Origin`, validação de formato, *rate limit* por e-mail/IP e dispara `supabase.auth.signInWithOtp` sem expor enumeração de contas.
-3. **Nenhuma organização (`organizations`) nem perfil (`profiles`) é criado antes da confirmação do e-mail (`email_confirmed_at`)**: tanto a trigger `on_auth_user_created` quanto a RPC `provision_authenticated_account` exigem `email_confirmed_at` preenchido.
+2. A rota server-side `POST /api/auth/magic-link` aplica proteção `Same-Origin`, validação de formato e *rate limit* por e-mail (e por IP somente quando há proxy confiável explícito em `TRUSTED_PROXY_DEPTH` / `TRUST_CLOUDFLARE_HEADERS`) e dispara `supabase.auth.signInWithOtp` sem expor enumeração de contas. A RPC `public.consume_auth_rate_limit` é executável **somente** por `service_role` (revogada de `public`, `anon` e `authenticated`) e é chamada exclusivamente pelo cliente administrativo server-side; sem `SUPABASE_SERVICE_ROLE_KEY` a rota responde `503`.
+3. **Nenhuma organização (`organizations`) nem perfil (`profiles`) é criado antes da confirmação do e-mail (`email_confirmed_at`) e sem evidência válida dos aceites obrigatórios**: tanto a trigger `on_auth_user_created` quanto a RPC `provision_authenticated_account` exigem `email_confirmed_at` preenchido e metadados `accepted_terms = true`, `accepted_privacy = true`, `legal_terms_version` / `legal_privacy_version` iguais às versões vigentes em `private.legal_document_versions` e `legal_accepted_at` válido. Cadastros diretos pelo Supabase Auth (chave pública) sem aceite, com metadados adulterados ou via convite sem aceite não são provisionados e não deixam linhas parciais.
+
+As versões oficiais vigentes de `terms_of_use`, `privacy_policy` e `whatsapp_connection_consent` (atualmente `0.2-draft`) ficam em `private.legal_document_versions`, sem acesso para `anon`, `authenticated` ou `service_role`. `public.record_legal_acceptance` rejeita versões inexistentes, antigas ou adulteradas (`22023`), e o trigger `legal_acceptances_immutable` preserva o histórico (permitindo apenas anular `whatsapp_connection_id` durante a purga da `0039`). Publicar nova versão exige migration que marque a anterior como inativa.
 4. Na confirmação do link mágico em `/auth/callback`, o primeiro usuário recebe uma organização exclusiva (`owner_user_id = auth.uid()` e `role = 'admin'`), ou ingressa na organização convidada quando porta um convite válido (`organization_invitations`).
 
 Consulte [docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md) para aplicar os templates de `supabase/templates/` e revisar o checklist de configuração de SMTP personalizado e domínio autenticado.

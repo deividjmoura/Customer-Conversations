@@ -22,8 +22,12 @@ function buildErrorRedirect(
   code: CallbackErrorCode,
   next: string,
   inviteToken: string | null,
+  forceSignup = false,
 ): NextResponse {
-  const target = new URL(inviteToken ? "/cadastro" : "/login", origin);
+  const target = new URL(
+    forceSignup || inviteToken ? "/cadastro" : "/login",
+    origin,
+  );
   target.searchParams.set("auth_error", code);
   if (next !== "/dashboard") {
     target.searchParams.set("next", next);
@@ -161,6 +165,18 @@ export async function GET(request: NextRequest) {
     }
     if (msg.includes("user_already_in_organization")) {
       return buildErrorRedirect(origin, "already_in_organization", next, null);
+    }
+    if (
+      msg.includes("legal_consent_required") ||
+      msg.includes("invalid_legal_document_version")
+    ) {
+      return buildErrorRedirect(
+        origin,
+        "legal_consent_required",
+        next,
+        inviteToken,
+        true,
+      );
     }
     if (msg.includes("email_not_confirmed")) {
       return buildErrorRedirect(origin, "auth_failed", next, inviteToken);

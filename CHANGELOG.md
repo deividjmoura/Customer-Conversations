@@ -14,7 +14,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Guia de contribuição, manutenção de changelog e processo formal de release em `CONTRIBUTING.md`, além da suíte PostgreSQL 16 `supabase/rls-audit/auth-provisioning-audit.mjs`.
 - Exclusão definitiva de conexão WhatsApp em *Gerenciar conexões* ("Excluir permanentemente"): preflight com contagens e bloqueios explicados, confirmação pelo telefone completo e ciência explícita, resultado por camada e retomada segura de falhas parciais.
 - Migration `0039_whatsapp_connection_purge.sql` com marca de exclusão, auditoria sem dados pessoais, preflight somente leitura (admin) e RPCs `service_role` de solicitação, estado, listagem de mídia, purga atômica e registro da conexão principal; serviço Baileys ganha `POST /connections/:id/purge`.
-- Cliente administrativo Supabase exclusivo do servidor (`src/lib/supabase/admin.ts`), usado somente pela rota de exclusão definitiva depois de todas as validações.
+- Cliente administrativo Supabase exclusivo do servidor (`src/lib/supabase/admin.ts`), usado estritamente pela rota de exclusão definitiva de conexão e pelo consumo server-side de `consume_auth_rate_limit`.
 - Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
 ### Changed
@@ -28,10 +28,10 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Autenticação por senha (`signInWithPassword` e campo de senha na tela de login) substituída integralmente pelo acesso sem senha por e-mail.
 
 ### Security
-- Nenhuma organização ou perfil é criado no banco antes do preenchimento de `email_confirmed_at` no Supabase Auth, eliminando criação de tenants órfãos por endereços não verificados.
-- Endpoint `POST /api/auth/magic-link` aplica validação `Same-Origin`, origem canônica confiável, rate limit compartilhado e atômico no PostgreSQL com identificadores protegidos `HMAC-SHA256` (nunca e-mail ou IP em texto aberto), extração endurecida de IP sem confiar em cabeçalhos forjáveis e falha fechada (`503`) em indisponibilidade do limitador.
+- Nenhuma organização ou perfil é criado no banco antes do preenchimento de `email_confirmed_at` **e** da comprovação válida no PostgreSQL dos aceites obrigatórios vigentes (`terms_of_use` e `privacy_policy` conferidos contra `private.legal_document_versions`), bloqueando provisionamento via chamadas diretas ao Supabase Auth sem aceite, com metadados adulterados ou por contorno via convite.
+- Endpoint `POST /api/auth/magic-link` aplica validação `Same-Origin`, origem canônica confiável e rate limit compartilhado no PostgreSQL (`private.auth_rate_limits` + `public.consume_auth_rate_limit` restrita exclusivamente a `service_role`, revogada de `public`, `anon` e `authenticated`), usando digests `HMAC-SHA256`, extração de IP apenas sob proxy confiável explícito (`TRUSTED_PROXY_DEPTH` da direita para a esquerda, sem bucket global compartilhado quando ausente) e falha fechada (`503`).
 - Convites de equipe armazenam apenas hash `SHA-256` (`token_hash` sem permissão `SELECT` para `authenticated`/`anon`), exigem correspondência exata com o e-mail confirmado, bloqueiam reutilização/revogação/expiração e impedem associação cruzada entre organizações ou elevação de privilégios (`profiles_immutable_identity`).
-- Simples visualização das páginas jurídicas não gera aceite; os registros em `legal_acceptances` são imutáveis para clientes e exigem manifestação explícita no cadastro ou no pareamento administrativo.
+- Simples visualização das páginas jurídicas não gera aceite; `public.record_legal_acceptance` valida estritamente as versões vigentes em `private.legal_document_versions` (rejeitando versões inventadas, antigas ou adulteradas) e os registros históricos em `legal_acceptances` são imutáveis (`legal_acceptances_immutable`).
 - `request_whatsapp_connection_purge` é executável somente por `service_role`, com o solicitante revalidado no banco (admin da mesma organização), conexão principal protegida em tabela privada sem grants e exclusão definitiva restrita ao ID de conexão.
 
 ## [0.1.0] - 2026-12-03

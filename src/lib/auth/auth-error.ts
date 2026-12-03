@@ -5,6 +5,7 @@ export type CallbackErrorCode =
   | "same_browser_required"
   | "invalid_invitation"
   | "already_in_organization"
+  | "legal_consent_required"
   | "provisioning_failed"
   | "auth_failed";
 
@@ -39,6 +40,13 @@ export function describeCallbackErrorCode(
         message:
           "Este endereço de e-mail já pertence a uma organização ativa e não pode ser associado a outro espaço por convite.",
         tone: "danger",
+      };
+    case "legal_consent_required":
+      return {
+        title: "Aceite dos documentos jurídicos obrigatório",
+        message:
+          "Para concluir a criação da sua conta, confirme abaixo o aceite dos Termos de Uso e da Política de Privacidade vigentes e solicite um novo link de acesso.",
+        tone: "warning",
       };
     case "provisioning_failed":
       return {

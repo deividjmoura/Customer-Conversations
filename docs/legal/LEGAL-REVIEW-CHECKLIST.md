@@ -20,11 +20,12 @@ Este checklist consolida o que **já foi implementado e verificado em código** 
 ## B. Autenticação por e-mail e isolamento multi-tenant
 
 - [x] Cadastro (`/cadastro`) e login (`/login`) implementados exclusivamente por e-mail via link mágico (*Magic Link*) no Supabase Auth, sem senha e sem login social.
-- [x] Criação de `organizations` e `profiles` bloqueada antes de `email_confirmed_at` (tanto em trigger quanto em RPC).
+- [x] Criação de `organizations` e `profiles` bloqueada antes de `email_confirmed_at` e sem comprovação válida dos aceites vigentes em `private.legal_document_versions` (tanto em trigger quanto em RPC e fluxos de convite).
 - [x] Primeiro usuário confirmado recebe `role = 'admin'` e `organizations.owner_user_id`.
 - [x] Provisionamento transacional idempotente sem duplicação de conta/organização e imune a `organization_id` enviado pelo navegador.
-- [x] Convites escopados por organização com hash `SHA-256`, coluna `token_hash` oculta de clientes e validação simultânea do e-mail confirmado.
-- [x] Mensagens neutras contra enumeração pública de contas, validação de *open redirect* e origem canônica (`safeRedirectPath` / `resolveTrustedAuthOrigin`), encerramento automático da sessão em falhas de provisionamento e *rate limit* compartilhado e persistente no PostgreSQL (`private.auth_rate_limits` com chaves `HMAC-SHA256`, sem e-mail/IP em texto aberto).
+- [x] Convites escopados por organização com hash `SHA-256`, coluna `token_hash` oculta de clientes e validação simultânea do e-mail confirmado e dos aceites jurídicos vigentes.
+- [x] Catálogo protegido de versões oficiais (`private.legal_document_versions`) e imutabilidade histórica (`legal_acceptances_immutable`), rejeitando versões inventadas, antigas ou adulteradas em `record_legal_acceptance`.
+- [x] Mensagens neutras contra enumeração pública de contas, validação de *open redirect* e origem canônica (`safeRedirectPath` / `resolveTrustedAuthOrigin`), encerramento automático da sessão em falhas de provisionamento e *rate limit* compartilhado no PostgreSQL (`private.auth_rate_limits` + `consume_auth_rate_limit` restrita exclusivamente a `service_role`, com chaves `HMAC-SHA256` e sem bucket global compartilhado na ausência de IP confiável).
 - [x] Testes automatizados em PostgreSQL 16 (`supabase/rls-audit/`, migrations `0001` a `0040`) cobrindo dois tenants, concorrência de *rate limit*, convites (expirados, revogados e reutilizados), aceites legais, bloqueio de elevação de privilégios e bloqueio cross-tenant.
 
 ---

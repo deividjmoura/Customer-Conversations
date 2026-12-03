@@ -133,7 +133,7 @@ Estrutura em `supabase/migrations/`:
 | `0031`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
 | `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
-| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256`, trilha `legal_acceptances` e rate limit atômico em PostgreSQL (`private.auth_rate_limits`). |
+| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256`, trilha imutável `legal_acceptances` com versões vigentes em `private.legal_document_versions`, aceite jurídico obrigatório validado no banco e rate limit atômico em PostgreSQL (`private.auth_rate_limits`, RPC somente `service_role`). |
 
 Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
 

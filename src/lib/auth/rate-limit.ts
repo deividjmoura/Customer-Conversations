@@ -21,7 +21,7 @@ export type MagicLinkRateLimitOutcome =
 export interface AuthRateLimitRpcClient {
   rpc(
     fn: "consume_auth_rate_limit",
-    args: { p_email_key: string; p_ip_key: string },
+    args: { p_email_key: string; p_ip_key: string | null },
   ): PromiseLike<{ data: unknown; error: { message?: string; code?: string } | null }>;
 }
 
@@ -45,7 +45,7 @@ function resolveRateLimitSecret(): string {
   return `cc-auth-rate-limit-v1-fallback:${(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "local").trim()}`;
 }
 
-function hmacHex(domain: string, value: string): string {
+function hmacHex(domain: "email" | "ip", value: string): string {
   return createHmac("sha256", resolveRateLimitSecret())
     .update(`${domain}:${value}`, "utf8")
     .digest("hex");
@@ -60,7 +60,6 @@ export function canonicalizeIpAddress(raw: string | null | undefined): string | 
   let candidate = raw.trim();
   if (!candidate || candidate.length > 64) return null;
 
-  // Remove colchetes de IPv6 literal se presentes, sem aceitar portas arbitrárias malformadas.
   if (candidate.startsWith("[") && candidate.endsWith("]")) {
     candidate = candidate.slice(1, -1);
   }
@@ -84,6 +83,19 @@ export function canonicalizeIpAddress(raw: string | null | undefined): string | 
  * Extrai o IP do cliente somente de fontes verificadas pela infraestrutura,
  * nunca confiando cegamente em `X-Forwarded-For` ou `X-Real-IP` controláveis
  * pelo cliente quando não há proxy reverso confiável explicitamente configurado.
+ *
+ * Sobre o Railway Edge Proxy:
+ * - Em serviços HTTP públicos no Railway (`*.up.railway.app` ou CNAME direto),
+ *   a borda Envoy do Railway anexa o IP de conexão ao FINAL (último salto à
+ *   direita) de `X-Forwarded-For`, preservando à esquerda valores eventualmente
+ *   enviados pelo cliente.
+ * - Entretanto, variáveis como `RAILWAY_ENVIRONMENT` não informam por si sós se
+ *   existe um CDN/proxy adicional (ex.: Cloudflare) antes da borda do Railway:
+ *   ler `depth=1` atrás de CDN agruparia múltiplos usuários no IP do CDN, e ler
+ *   sem proxy exporia o sistema a falsificação pelo navegador.
+ * - Por isso, a extração por `X-Forwarded-For` exige `TRUSTED_PROXY_DEPTH`
+ *   explícito (`1` para borda direta do Railway confirmada; `2` se houver 1 CDN
+ *   confiável antes da borda) e lê estritamente da direita para a esquerda.
  */
 export function extractTrustedClientIp(headers: Headers): string | null {
   // 1. Plataforma Vercel: cabeçalho sobrescrito na borda da própria plataforma.
@@ -100,16 +112,17 @@ export function extractTrustedClientIp(headers: Headers): string | null {
     }
   }
 
-  // 2. Cloudflare explícito: somente quando o operador declara que o tráfego
-  //    chega exclusivamente pela borda autenticada da Cloudflare.
+  // 2. Cloudflare explícito: somente quando o operador confirma que a origem
+  //    aceita tráfego exclusivamente pela borda autenticada da Cloudflare.
   if (process.env.TRUST_CLOUDFLARE_HEADERS === "1") {
     const cfIp = canonicalizeIpAddress(headers.get("cf-connecting-ip"));
     if (cfIp) return cfIp;
   }
 
-  // 3. Proxy reverso próprio com profundidade explícita (`TRUSTED_PROXY_DEPTH >= 1`):
-  //    lê o salto da DIREITA para a ESQUERDA (`hops.length - depth`), ignorando
-  //    quaisquer endereços falsos injetados à esquerda pelo cliente.
+  // 3. Proxy reverso com profundidade explícita (`TRUSTED_PROXY_DEPTH >= 1`,
+  //    ex.: `1` na borda direta do Railway): lê o salto da DIREITA para a
+  //    ESQUERDA (`hops.length - depth`), ignorando quaisquer IPs falsos
+  //    injetados à esquerda pelo navegador.
   const rawDepth = process.env.TRUSTED_PROXY_DEPTH?.trim();
   if (rawDepth && /^[1-9][0-9]*$/.test(rawDepth)) {
     const depth = Math.min(Number(rawDepth), MAX_TRUSTED_PROXY_DEPTH);
@@ -130,11 +143,16 @@ export function extractTrustedClientIp(headers: Headers): string | null {
 /**
  * Gera chaves protegidas por HMAC-SHA256 (sem e-mail ou IP em texto aberto)
  * para armazenamento atômico em `private.auth_rate_limits`.
+ *
+ * Quando nenhum IP confiável pode ser verificado (`ipKey: null`), NUNCA usa um
+ * bucket global compartilhado entre usuários distintos: o limite atômico por
+ * e-mail (`60s` de cooldown + `5 / 15 min`) permanece ativo sem permitir que
+ * solicitações de terceiros bloqueiem globalmente outros cadastros e logins.
  */
 export function buildProtectedRateLimitKeys(
   normalizedEmail: string,
   headers: Headers,
-): { emailKey: string; ipKey: string; trustedIpResolved: boolean } {
+): { emailKey: string; ipKey: string | null; trustedIpResolved: boolean } {
   const emailDigest = hmacHex("email", normalizedEmail.trim().toLowerCase());
   const trustedIp = extractTrustedClientIp(headers);
 
@@ -148,7 +166,7 @@ export function buildProtectedRateLimitKeys(
 
   return {
     emailKey: `email:${emailDigest}`,
-    ipKey: `ip_unverified:${hmacHex("ip_unverified", "global-unverified-client")}`,
+    ipKey: null,
     trustedIpResolved: false,
   };
 }
@@ -162,19 +180,20 @@ function isRateLimitBlockReason(value: unknown): value is RateLimitBlockReason {
 }
 
 /**
- * Consome de forma atômica e compartilhada (PostgreSQL/Supabase) a cota de envio
- * de e-mail de autenticação. Falha fechado (`status: "unavailable"`) caso o
- * mecanismo compartilhado retorne erro ou fique indisponível.
+ * Consome de forma atômica e compartilhada (PostgreSQL via cliente administrativo
+ * `service_role` exclusivamente no backend) a cota de envio de e-mail de
+ * autenticação. Falha fechado (`status: "unavailable"`) caso o mecanismo
+ * compartilhado retorne erro ou fique indisponível.
  */
 export async function consumeMagicLinkRateLimit(
-  client: AuthRateLimitRpcClient,
+  adminClient: AuthRateLimitRpcClient,
   normalizedEmail: string,
   headers: Headers,
 ): Promise<MagicLinkRateLimitOutcome> {
   const { emailKey, ipKey } = buildProtectedRateLimitKeys(normalizedEmail, headers);
 
   try {
-    const { data, error } = await client.rpc("consume_auth_rate_limit", {
+    const { data, error } = await adminClient.rpc("consume_auth_rate_limit", {
       p_email_key: emailKey,
       p_ip_key: ipKey,
     });
