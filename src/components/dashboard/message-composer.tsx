@@ -55,6 +55,7 @@ export function MessageComposer({
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingChunksRef = useRef<BlobPart[]>([]);
   const recordingSizeRef = useRef(0);
+  const recordingExceededRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const canSend = Boolean(onSendMessage);
@@ -186,10 +187,12 @@ export function MessageComposer({
       recorderRef.current = recorder;
       recordingChunksRef.current = [];
       recordingSizeRef.current = 0;
+      recordingExceededRef.current = false;
       recorder.ondataavailable = (event) => {
         if (event.data.size <= 0) return;
         recordingSizeRef.current += event.data.size;
         if (recordingSizeRef.current > 25 * 1024 * 1024) {
+          recordingExceededRef.current = true;
           setRecordingError("A gravação excedeu o limite de 25 MB.");
           if (recorder.state !== "inactive") recorder.stop();
           return;
@@ -199,7 +202,7 @@ export function MessageComposer({
       recorder.onstop = () => {
         const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType });
         const extension = recorder.mimeType.includes("ogg") ? "ogg" : recorder.mimeType.includes("mp4") ? "m4a" : "webm";
-        if (blob.size > 25 * 1024 * 1024) {
+        if (recordingExceededRef.current || blob.size > 25 * 1024 * 1024) {
           setRecordingError("A gravação excedeu o limite de 25 MB.");
         } else {
           setSelectedFile(new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }));
