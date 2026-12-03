@@ -65,4 +65,4 @@ Logout e divergência de identidade nunca são reconectados automaticamente e nu
 - As migrations `20261202210000_whatsapp_document_media.sql` e `20261202220000_whatsapp_outbound_media_idempotency.sql` precisam estar aplicadas no Supabase de destino antes de habilitar o envio de documentos. A segunda migration também cria a RPC de varredura de objetos órfãos; o serviço executa a limpeza na inicialização e a cada seis horas.
 
 
-- `WHATSAPP_MEDIA_MAX_BYTES` (optional, default `26214400`): maximum outbound media size in bytes. The private Storage bucket imposes a hard ceiling of 25 MiB; values outside `1..26214400` fall back to the default.
+- `WHATSAPP_MEDIA_MAX_BYTES` (opcional, padrão `26214400`): limite máximo de mídia outbound em bytes. O bucket privado impõe teto fixo de 25 MiB; valores fora de `1..26214400` usam o padrão. Configure o mesmo valor nas variáveis privadas do serviço Baileys e do app web e reinicie ambos após alterações.
