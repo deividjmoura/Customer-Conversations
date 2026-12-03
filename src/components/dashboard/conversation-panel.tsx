@@ -789,6 +789,27 @@ export function ConversationPanel({
   onForwardMessage,
 }: ConversationPanelProps) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+
+  // Safari iOS and Android browsers expose the on-screen keyboard through VisualViewport.
+  // Lift the floating composer by the obscured area while keeping message history scrollable.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateKeyboardInset = () => {
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    updateKeyboardInset();
+    viewport.addEventListener("resize", updateKeyboardInset);
+    viewport.addEventListener("scroll", updateKeyboardInset);
+    window.addEventListener("resize", updateKeyboardInset);
+    return () => {
+      viewport.removeEventListener("resize", updateKeyboardInset);
+      viewport.removeEventListener("scroll", updateKeyboardInset);
+      window.removeEventListener("resize", updateKeyboardInset);
+    };
+  }, []);
   const [search, setSearch] = useState("");
   const visibleMessages = useMemo(() => searchOpen && search.trim()
     ? messages.filter((m) => `${m.content ?? ""} ${m.media_filename ?? ""}`.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR")))
@@ -1071,7 +1092,11 @@ export function ConversationPanel({
         )}
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+      <div
+        data-testid="conversation-composer-dock"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
+        style={keyboardInset > 0 ? { transform: `translateY(-${keyboardInset}px)` } : undefined}
+      >
         <div className="pointer-events-auto">
           <ConversationComposerFocus conversationId={conversation.id} active={active}>
             <MessageComposer
