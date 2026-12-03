@@ -410,7 +410,7 @@ export function MessageComposer({
                         active ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2",
                       )}
                     >
-                      <Kbd className="shrink-0">/{reply.shortcut}</Kbd>
+                      <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-3">/{reply.shortcut}</span>
                       <span className="min-w-0 flex-1 truncate text-body">{reply.content}</span>
                     </button>
                   );
