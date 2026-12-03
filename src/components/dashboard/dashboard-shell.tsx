@@ -190,7 +190,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     }
     router.push(inboxUrl(nextId, conversationId, archived));
   }, [data.preferenceKey, data.archived, connectionId, router, eventGate]);
-  const navigatePhoneScope = useCallback((nextScope: PhoneScope, archived = Boolean(data.archived)) => {
+  const navigatePhoneScope = useCallback((nextScope: PhoneScope, archived = Boolean(data.archived), conversationId?: string) => {
     const normalized = normalizePhoneScope(nextScope);
     if (normalized.mode !== "all" && normalized.connectionIds.length === 0) return;
     setPhoneScope(normalized);
@@ -202,6 +202,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     params.set("mode", normalized.mode);
     if (normalized.mode !== "all") params.set("connectionIds", normalized.connectionIds.join(","));
     if (archived) params.set("archived", "1");
+    if (conversationId) params.set("conversation", conversationId);
     router.push("/dashboard?" + params.toString());
   }, [data.archived, eventGate, router, authorizedIds.join(",")]);
 
@@ -562,9 +563,9 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           body,
           tag: `cc-conv-${message.conversation_id}`,
           onClick: () => {
-            if (!eventGate.allows(message, notificationOrigin, token)) return;
-            if (!scopeActive.current || notificationOrigin.whatsapp_connection_id !== connectionId || Boolean(notificationOrigin.archived_at) !== Boolean(data.archived)) {
-              navigateInbox(notificationOrigin.whatsapp_connection_id, Boolean(notificationOrigin.archived_at), message.conversation_id);
+            if (!scopeActive.current || !eventGate.allows(message, notificationOrigin, token)) return;
+            if (Boolean(notificationOrigin.archived_at) !== Boolean(data.archived)) {
+              navigatePhoneScope(phoneScope, Boolean(notificationOrigin.archived_at), message.conversation_id);
             } else handleSelectRef.current(message.conversation_id);
           },
         });
@@ -573,7 +574,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         }
       }
     },
-    [connectionId, data.archived, data.preferenceKey, navigateInbox, eventGate, scopeVersion, resolveEventOrigin],
+    [connectionId, data.archived, data.preferenceKey, phoneScope, navigatePhoneScope, eventGate, scopeVersion, resolveEventOrigin],
   );
 
   // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
