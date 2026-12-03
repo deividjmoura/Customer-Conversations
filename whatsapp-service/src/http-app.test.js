@@ -16,7 +16,7 @@ const TOKEN = "secret-pairing-token";
 const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 
 function createFakeRuntime() {
-  const calls = { pairing: [], send: [], status: [] };
+  const calls = { pairing: [], send: [], sendMedia: [], status: [] };
   let pairingBehavior = async (connectionId, phone) => ({
     code: `CODE-${phone.slice(-4)}`,
     expiresInSeconds: 60,
@@ -72,6 +72,7 @@ function createFakeRuntime() {
         phone,
         text,
         ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+        ...(options && Object.keys(options).length > 0 ? { options } : {}),
       });
       // Espelha o contrato real do Outbox: o comportamento (completed,
       // persist_pending, ambiguous, deduplicado) é decidido no runtime —
@@ -79,7 +80,11 @@ function createFakeRuntime() {
       if (typeof sendBehavior === "function") {
         return sendBehavior({ connectionId, phone, text }, calls.send.length);
       }
-      return { messageId: `MSG-${calls.send.length}`, deliveryStatus: "completed" };
+      return { messageId: `MSG-${calls.send.length}` };
+    },
+    async sendMedia(connectionId, phone, payload) {
+      calls.sendMedia.push({ connectionId, phone, payload });
+      return { messageId: `MEDIA-${calls.sendMedia.length}`, mediaStored: true };
     },
     async listStatus() {
       return [];
@@ -484,6 +489,58 @@ test("persist_pending e ambiguous respondem 202 com deliveryStatus (nunca 502)",
       "op-202-1",
       "op-202-2",
     ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("roteia /connections/:id/send-media e repassa metadados de encaminhamento em /send e /send-media", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const mediaRes = await call(server, `/connections/${SECOND_ID}/send-media`, {
+      body: {
+        phone: "5547991234567",
+        base64: Buffer.from("%PDF-1.7\nconteudo").toString("base64"),
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        caption: "Segue proposta",
+        requestId: "33333333-3333-4333-8333-333333333333",
+        isForwarded: true,
+        forwardedFromMessageId: "44444444-4444-4444-8444-444444444444",
+      },
+    });
+    assert.equal(mediaRes.status, 200);
+    assert.equal(mediaRes.payload.accepted, true);
+    assert.equal(mediaRes.payload.mediaStored, true);
+    assert.equal(runtime.calls.sendMedia.length, 1);
+    assert.equal(runtime.calls.sendMedia[0].connectionId, SECOND_ID);
+    assert.equal(runtime.calls.sendMedia[0].payload.isForwarded, true);
+    assert.equal(
+      runtime.calls.sendMedia[0].payload.forwardedFromMessageId,
+      "44444444-4444-4444-8444-444444444444",
+    );
+
+    const textFwd = await call(server, `/connections/${SECOND_ID}/send`, {
+      body: {
+        phone: "5547991234567",
+        text: "Encaminhando aviso",
+        requestId: "55555555-5555-4555-8555-555555555555",
+        isForwarded: true,
+        forwardedFromMessageId: "66666666-6666-4666-8666-666666666666",
+      },
+    });
+    assert.equal(textFwd.status, 200);
+    assert.deepEqual(runtime.calls.send[0], {
+      connectionId: SECOND_ID,
+      phone: "5547991234567",
+      text: "Encaminhando aviso",
+      options: {
+        requestId: "55555555-5555-4555-8555-555555555555",
+        isForwarded: true,
+        forwardedFromMessageId: "66666666-6666-4666-8666-666666666666",
+      },
+    });
   } finally {
     server.close();
   }

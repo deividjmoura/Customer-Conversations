@@ -50,6 +50,7 @@ import { AppSidebar } from "./app-sidebar";
 import { TopBar } from "./top-bar";
 import { ConversationDock } from "./conversation-dock";
 import { ConversationBoard } from "./conversation-board";
+import { ForwardMessageDialog } from "./forward-message-dialog";
 import { ConversationPanel } from "./conversation-panel";
 import { CustomerInfoPanel } from "./customer-info-panel";
 import { ConnectionsPanel } from "./connections-panel";
@@ -326,18 +327,33 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
         if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
 
         const incoming = body.messages ?? [];
+        const incomingBefore = body.nextBefore ?? incoming[0]?.sent_at ?? null;
+        const incomingBeforeId = body.nextBeforeId ?? incoming[0]?.id ?? null;
         setMessagesCache((previous) => ({
           ...previous,
           [id]: mergeConversationMessages(previous[id] ?? [], incoming),
         }));
-        setPageState((previous) => ({
-          ...previous,
-          [id]: {
-            hasMore: body.hasMore === true,
-            before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
-            beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
-          },
-        }));
+        setPageState((previous) => {
+          const existing = previous[id];
+          if (!older && existing) {
+            const existingTs = existing.before ? Date.parse(existing.before) : Number.NaN;
+            const incomingTs = incomingBefore ? Date.parse(incomingBefore) : Number.NaN;
+            if (
+              (!Number.isNaN(existingTs) && !Number.isNaN(incomingTs) && existingTs < incomingTs) ||
+              (existing.before === incomingBefore && existing.hasMore === false)
+            ) {
+              return previous;
+            }
+          }
+          return {
+            ...previous,
+            [id]: {
+              hasMore: body.hasMore === true,
+              before: incomingBefore,
+              beforeId: incomingBeforeId,
+            },
+          };
+        });
       } catch (err) {
         setErrorsById((previous) => ({
           ...previous,
@@ -685,6 +701,109 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
       router.refresh();
     },
     [fetchMessages, router, waitForPersistedOutbound],
+  );
+
+  const handleSendMedia = useCallback(
+    async (
+      conversationId: string,
+      file: File,
+      caption: string,
+      ptt: boolean,
+      requestId: string,
+      onProgress: (progress: number) => void,
+    ): Promise<string | null> => {
+      const formData = new FormData();
+      formData.set("file", file);
+      formData.set("caption", caption);
+      formData.set("ptt", ptt ? "true" : "false");
+      formData.set("requestId", requestId);
+
+      const { ok, result } = await new Promise<{
+        ok: boolean;
+        result: { accepted?: boolean; mediaStored?: boolean; error?: string };
+      }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `/api/conversations/${conversationId}/media`);
+        xhr.timeout = 95_000;
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) {
+            onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          let parsed: { accepted?: boolean; mediaStored?: boolean; error?: string } = {};
+          try {
+            parsed = JSON.parse(xhr.responseText || "{}");
+          } catch {
+            parsed = {};
+          }
+          resolve({ ok: xhr.status >= 200 && xhr.status < 300, result: parsed });
+        };
+        xhr.onerror = () => reject(new Error("Não foi possível confirmar o envio do arquivo."));
+        xhr.ontimeout = () =>
+          reject(
+            new Error(
+              "O envio demorou além do esperado. Confira a conversa antes de tentar novamente.",
+            ),
+          );
+        xhr.send(formData);
+      });
+
+      if (!ok || result.accepted !== true) {
+        throw new Error(result.error || "Não foi possível confirmar o envio do arquivo.");
+      }
+
+      await fetchMessages(conversationId, { force: true });
+      router.refresh();
+
+      if (result.mediaStored !== true) {
+        return "O arquivo foi entregue no WhatsApp, mas a cópia no painel ficou pendente. Reenvie para arquivar sem duplicar a entrega.";
+      }
+      return null;
+    },
+    [fetchMessages, router],
+  );
+
+  const [forwardingState, setForwardingState] = useState<{
+    conversationId: string;
+    message: Message;
+  } | null>(null);
+
+  const handleForwardMessage = useCallback(
+    async (targetConversationId: string, requestId: string) => {
+      if (!forwardingState) return;
+      const response = await fetch(
+        `/api/conversations/${forwardingState.conversationId}/messages/${forwardingState.message.id}/forward`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ targetConversationId, requestId }),
+          cache: "no-store",
+        },
+      );
+      const result = (await response.json().catch(() => ({}))) as {
+        accepted?: boolean;
+        error?: string;
+      };
+      if (!response.ok || result.accepted !== true) {
+        throw new Error(result.error || "Não foi possível confirmar o encaminhamento.");
+      }
+
+      if (messagesRef.current[targetConversationId]) {
+        await fetchMessages(targetConversationId, { force: true });
+      }
+      router.refresh();
+
+      const targetConv = conversations.find((item) => item.id === targetConversationId);
+      setToast({
+        id: `forwarded-${requestId}`,
+        tone: "success",
+        message: targetConv
+          ? `Mensagem encaminhada para ${targetConv.customer_name}.`
+          : "Mensagem encaminhada com sucesso.",
+      });
+    },
+    [conversations, fetchMessages, forwardingState, router],
   );
 
   const handleLogout = useCallback(async () => {
@@ -1165,8 +1284,19 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
                         onLoadOlder={() => void fetchMessages(chatId, { older: true })}
                         onRetry={() => void fetchMessages(chatId, { force: true })}
                         onSendMessage={
-                          data.mode === "supabase"
+                          data.mode === "supabase" && data.isAdmin
                             ? (text) => handleSendMessage(chatId, text)
+                            : undefined
+                        }
+                        onSendMedia={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (file, caption, ptt, requestId, onProgress) =>
+                                handleSendMedia(chatId, file, caption, ptt, requestId, onProgress)
+                            : undefined
+                        }
+                        onForwardMessage={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (message) => setForwardingState({ conversationId: chatId, message })
                             : undefined
                         }
                       />
@@ -1480,6 +1610,15 @@ export function DashboardShell({ data, initialConversationId }: DashboardShellPr
           Assim que você digitar o código no celular, a conexão fica ativa automaticamente.
         </p>
       </Dialog>
+
+      <ForwardMessageDialog
+        open={Boolean(forwardingState)}
+        message={forwardingState?.message ?? null}
+        sourceConversationId={forwardingState?.conversationId ?? null}
+        conversations={conversations}
+        onClose={() => setForwardingState(null)}
+        onConfirm={handleForwardMessage}
+      />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

@@ -70,7 +70,7 @@ function createFakeSocket() {
   return socket;
 }
 
-// Banco simulado com a mesma semântica da migração 0032/0033 relevante aos
+// Banco simulado com a mesma semântica da migração 0035/0036 relevante aos
 // cenários: outbox com transições estritas, mensagens deduplicadas por
 // (conversation, external_message_id) e perfis com as regras de precedência
 // (nome manual intocável; avatar existente nunca apagado por null).
@@ -110,7 +110,7 @@ function createSupabaseFake(bank) {
     async syncCustomerProfile(connectionId, profile) {
       bank.profileLookups += 1;
       calls.push({ op: "syncCustomerProfile", profile });
-      // Regras da migration 0033 (contrato testado no banco de verdade em
+      // Regras da migration 0036 (contrato testado no banco de verdade em
       // supabase/rls-audit; aqui simulamos para o teste de fluxo).
       const phone = String(profile.phone ?? "").replace(/\D/g, "");
       const existing = bank.profiles.get(phone) ?? {
@@ -376,7 +376,7 @@ test("Cenário 2: mesmo evento upsert e histórico entregue N vezes resulta em 1
   }
 });
 
-test("Cenário 3: 150 contatos, 10 falhas de foto — todos processados, regras 0033 respeitadas", async () => {
+test("Cenário 3: 150 contatos, 10 falhas de foto — todos processados, regras 0036 respeitadas", async () => {
   const bank = createFakeBank();
   // Dois clientes com nome manual definido ANTES do sync (o fake do banco
   // honra manual_name; o contrato real está auditado no Postgres).
@@ -436,11 +436,11 @@ test("Cenário 3: 150 contatos, 10 falhas de foto — todos processados, regras 
     assert.equal(stats.completed + stats.failed, 150);
 
     // Contatos com foto null/ausente não perdem avatar existente: o RPC é
-    // chamado com avatarUrl null e o banco (0033) preserva o valor anterior.
+    // chamado com avatarUrl null e o banco (0036) preserva o valor anterior.
     const avatarCalls = bank.profiles.size;
     assert.ok(avatarCalls >= 150 || stats.completed >= 140, "todos os contatos sincronizados");
 
-    // Regra 0033 (simulada): nomes manuais preservados.
+    // Regra 0036 (simulada): nomes manuais preservados.
     for (const phone of ["5547999990101", "5547999990102"]) {
       assert.equal(bank.profiles.get(phone).name, "Manual");
     }
@@ -479,7 +479,7 @@ test("Cenário 3b: avatar existente nunca é apagado quando o lookup volta vazio
     await runtime.profileQueue.drain({ timeoutMs: 5_000 });
 
     const profile = bank.profiles.get(phone);
-    // 0033: avatar pré-existente sobrevive ao lookup vazio; nome pushName
+    // 0036: avatar pré-existente sobrevive ao lookup vazio; nome pushName
     // atualiza normalmente (não é manual).
     assert.equal(profile.avatar_url, "https://media.whatsapp.net/dp/antigo.jpg");
     assert.equal(profile.name, "Cliente Novo");

@@ -1,4 +1,4 @@
-// Auditoria da autorização de destino de envio (migration 0034) e da
+// Auditoria da autorização de destino de envio (migration 0037) e da
 // persistência outbound de grupos/listas (ingest_baileys_message_v3 +
 // message_outbox). Executa contra o PostgreSQL descartável local:
 //

@@ -11,7 +11,7 @@
 // atualiza o payload sem duplicar a entrada. A gravação final no banco é
 // igualmente idempotente (unique (conversation_id, external_message_id) +
 // ON CONFLICT DO NOTHING na RPC), e o espelho durável em
-// public.ingestion_queue (migration 0032) registra o estado para operação.
+// public.ingestion_queue (migration 0035) registra o estado para operação.
 //
 // Dead letter: após `maxAttempts` frustrados, a entrada sai da fila ativa e
 // vai para um arquivo de dead letter com motivo explícito — nunca some em

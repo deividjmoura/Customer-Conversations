@@ -18,14 +18,15 @@ function sendJson(response, status, payload) {
 }
 
 const MAX_JSON_BODY_BYTES = 32 * 1024;
+const MAX_MEDIA_JSON_BODY_BYTES = 36 * 1024 * 1024;
 
-async function readJson(request) {
+async function readJson(request, maxBytes = MAX_JSON_BODY_BYTES) {
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of request) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     totalBytes += buf.length;
-    if (totalBytes > MAX_JSON_BODY_BYTES) throw new Error("request_too_large");
+    if (totalBytes > maxBytes) throw new Error("request_too_large");
     chunks.push(buf);
   }
   const body = Buffer.concat(chunks).toString("utf8");
@@ -166,9 +167,25 @@ export function createWhatsAppApp({ config, runtime, logger }) {
   async function handleSend(connectionId, body, response) {
     if (requireEnabled(response)) return;
     try {
-      const result = await runtime.send(connectionId, body?.target ?? body?.phone, body?.text, {
-        idempotencyKey: typeof body?.idempotencyKey === "string" ? body.idempotencyKey : undefined,
-      });
+      // Uma única forma de opções: chave de idempotência explícita (painel,
+      // uma por ação do operador) OU metadados de encaminhamento (#61:
+      // requestId/isForwarded/forwardedFromMessageId — o requestId vira a
+      // chave de idempotência do outbox no runtime). O destino pode ser um
+      // corpo tipado `{jid}`/`{type, phone}` (autorizado pelo BFF via RPC
+      // send_outbound_target) ou um telefone legado.
+      const options = {};
+      if (typeof body?.idempotencyKey === "string") options.idempotencyKey = body.idempotencyKey;
+      if (body?.requestId !== undefined) options.requestId = body.requestId;
+      if (body?.isForwarded === true) options.isForwarded = true;
+      if (body?.forwardedFromMessageId !== undefined) {
+        options.forwardedFromMessageId = body.forwardedFromMessageId;
+      }
+      const result = await runtime.send(
+        connectionId,
+        body?.target ?? body?.phone,
+        body?.text,
+        Object.keys(options).length > 0 ? options : undefined,
+      );
       const deliveryStatus =
         typeof result.deliveryStatus === "string" ? result.deliveryStatus : "completed";
       const status = deliveryStatus === "completed" ? 200 : 202;
@@ -177,10 +194,38 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         messageId: typeof result.messageId === "string" ? result.messageId : null,
         outboxId: typeof result.outboxId === "string" ? result.outboxId : null,
         deliveryStatus,
-        ...(result.deduplicated === true ? { deduplicated: true } : {}),
+        ...(result.deduplicated === true || result.duplicate === true
+          ? { deduplicated: true, duplicate: true }
+          : {}),
       });
     } catch (error) {
       return failed(response, error, { connectionId, action: "send" });
+    }
+  }
+
+  async function handleSendMedia(connectionId, body, response) {
+    if (requireEnabled(response)) return;
+    try {
+      const payload = {
+        base64: body?.base64,
+        mimeType: body?.mimeType,
+        filename: body?.filename,
+        caption: body?.caption,
+        ptt: body?.ptt === true,
+        requestId: body?.requestId,
+        ...(body?.isGif === true ? { isGif: true } : {}),
+        ...(body?.isForwarded === true ? { isForwarded: true } : {}),
+        ...(body?.forwardedFromMessageId ? { forwardedFromMessageId: body.forwardedFromMessageId } : {}),
+      };
+      const result = await runtime.sendMedia(connectionId, body?.phone, payload);
+      return sendJson(response, 200, {
+        accepted: true,
+        messageId: result.messageId,
+        mediaStored: result.mediaStored === true,
+        ...(result.duplicate === true ? { duplicate: true } : {}),
+      });
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "send-media" });
     }
   }
 
@@ -244,6 +289,19 @@ export function createWhatsAppApp({ config, runtime, logger }) {
         }
         return handleSend(scoped.connectionId, body, response);
       }
+      if (scoped.action === "send-media" && request.method === "POST") {
+        let body = {};
+        try {
+          body = await readJson(request, MAX_MEDIA_JSON_BODY_BYTES);
+        } catch (error) {
+          const tooLarge = error?.message === "request_too_large";
+          return sendJson(response, tooLarge ? 413 : 400, {
+            error: tooLarge ? "Arquivo acima do limite permitido." : "Corpo da solicitação inválido.",
+            code: tooLarge ? "request_too_large" : "invalid_body",
+          });
+        }
+        return handleSendMedia(scoped.connectionId, body, response);
+      }
       return sendJson(response, 405, { error: "method_not_allowed", code: "method_not_allowed" });
     }
 
@@ -270,7 +328,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
 export function createWhatsAppServer({ config, runtime, logger }) {
   const server = createServer(createWhatsAppApp({ config, runtime, logger }));
-  server.requestTimeout = 55_000;
+  server.requestTimeout = 120_000;
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
   return server;

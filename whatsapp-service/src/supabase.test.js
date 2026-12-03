@@ -301,3 +301,65 @@ test("não chama a RPC de nomes quando não há contato válido", async () => {
     stub.restore();
   }
 });
+
+test("faz upload de documentos preservando attach_baileys_message_media_v2 e chatJid", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    const result = await rpc.uploadMedia(
+      CONFIG.connectionId,
+      "DOC-MSG-1",
+      Buffer.from("%PDF-1.7\nproposta"),
+      {
+        mimeType: "application/pdf",
+        filename: "proposta.pdf",
+        chatJid: "5547999999999@s.whatsapp.net",
+      },
+    );
+    assert.match(result.storagePath, new RegExp(`^${CONFIG.connectionId}/[A-Za-z0-9_-]+\\.pdf$`));
+    assert.equal(stub.calls.length, 2);
+    assert.match(stub.calls[0].url, /\/storage\/v1\/object\/whatsapp-media\//);
+    assert.match(stub.calls[1].url, /attach_baileys_message_media_v2$/);
+    assert.equal(stub.calls[1].body.p_chat_jid, "5547999999999@s.whatsapp.net");
+    assert.equal(stub.calls[1].body.p_media_mime_type, "application/pdf");
+    assert.equal(stub.calls[1].body.p_media_filename, "proposta.pdf");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("encapsula RPCs de idempotência de mídia/texto, encaminhamento e limpeza de órfãos", async () => {
+  const stub = stubFetch(() => jsonResponse({ claimed: true, status: "pending" }));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await rpc.claimOutboundMediaRequest(CONFIG.connectionId, "22222222-2222-4222-8222-222222222222", "a".repeat(64));
+    await rpc.completeOutboundMediaRequest(CONFIG.connectionId, "22222222-2222-4222-8222-222222222222", "MSG-1", true);
+    await rpc.claimOutboundTextRequest(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "b".repeat(64));
+    await rpc.completeOutboundTextRequest(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "MSG-2");
+    await rpc.markMessageForwarded(
+      CONFIG.connectionId,
+      "5547999999999@s.whatsapp.net",
+      "MSG-2",
+      "44444444-4444-4444-8444-444444444444",
+    );
+    assert.match(stub.calls[0].url, /claim_whatsapp_outbound_media_request$/);
+    assert.match(stub.calls[1].url, /complete_whatsapp_outbound_media_request$/);
+    assert.match(stub.calls[2].url, /claim_whatsapp_outbound_text_request$/);
+    assert.match(stub.calls[3].url, /complete_whatsapp_outbound_text_request$/);
+    assert.match(stub.calls[4].url, /mark_baileys_message_forwarded$/);
+    assert.deepEqual(stub.calls[4].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_chat_jid: "5547999999999@s.whatsapp.net",
+      p_external_message_id: "MSG-2",
+      p_forwarded_from_message_id: "44444444-4444-4444-8444-444444444444",
+    });
+
+    // Rejeita paths inválidos antes de tocar o Storage
+    const rejected = await rpc.deleteMediaObject("../escape/file.pdf");
+    assert.equal(rejected, false);
+    assert.equal(stub.calls.length, 5);
+  } finally {
+    stub.restore();
+  }
+});
+

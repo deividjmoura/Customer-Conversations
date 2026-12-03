@@ -1,4 +1,4 @@
-// Máquina de estados do outbox de envio (migration 0032) em regras puras,
+// Máquina de estados do outbox de envio (migration 0035) em regras puras,
 // testáveis sem socket, banco ou timers. O banco replica estas transições em
 // private.outbox_transition_allowed; este módulo é a fonte de verdade do
 // runtime e do worker de reconciliação.
@@ -134,7 +134,7 @@ export function deliveryStatusOf(outboxStatus) {
 // ---------------------------------------------------------------------------
 // Destinos de envio tipados (individual | group | broadcast)
 // ---------------------------------------------------------------------------
-// Os padrões de JID são os MESMOS da ingestão (0033) e do outbox (0032):
+// Os padrões de JID são os MESMOS da ingestão (0036) e do outbox (0035):
 //   individual -> <telefone>@s.whatsapp.net
 //   grupo      -> <números/hífens>@g.us
 //   lista      -> <números/hífens>@broadcast (status@broadcast é recusado:

@@ -1,4 +1,4 @@
--- 0033: Unified customer identity resolution (names, avatars, display order).
+-- 0036 (renumbered from 0033): Unified customer identity resolution (names, avatars, display order).
 --
 -- Identity model (single source of truth):
 --   * public.customers.phone_number is the canonical E.164 identity

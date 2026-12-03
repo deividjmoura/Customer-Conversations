@@ -16,8 +16,8 @@ envio real é feito em testes.
 | Lista de transmissão | `<dígitos/hífens>@broadcast` | `jid-utils.js` — `isJidBroadcast = (jid) => jid?.endsWith('@broadcast')` |
 | Status (NUNCA destino) | `status@broadcast` | `jid-utils.js` — `isJidStatusBroadcast`; tratado como caso especial em `messages-send.js` (`relayMessage`), nunca como lista |
 
-Os três padrões são os MESMOS usados pela ingestão (migração 0033), pelo
-outbox (0032), pela autorização de envio (0034) e pelo normalizador do
+Os três padrões são os MESMOS usados pela ingestão (migração 0036), pelo
+outbox (0035), pela autorização de envio (0037) e pelo normalizador do
 serviço (`whatsapp-service/src/outbox.js` → `classifyJid` /
 `normalizeSendTarget`). Um JID que não bate com nenhum dos três é recusado
 com `400 invalid_send_request` antes de qualquer efeito colateral.
@@ -25,7 +25,7 @@ com `400 invalid_send_request` antes de qualquer efeito colateral.
 ### Regra de ouro
 
 O JID de envio **nunca** vem do navegador. O painel envia apenas o UUID da
-conversa aberta; a RPC `send_outbound_target` (0034) resolve o destino a
+conversa aberta; a RPC `send_outbound_target` (0037) resolve o destino a
 partir da própria linha da conversa (`chat_type`/`chat_jid`/`chat_name`),
 valida tenant (conversa + conexão na mesma organização do usuário) e devolve
 `{connection_id, chat_type, target_jid, phone, chat_name}`. O BFF repassa só
@@ -67,8 +67,8 @@ ciclo de reconciliação do outbox classifica o desfecho pelo eco
 (erro do serviço) de "falha de persistência" (202 + `persist_pending`), e
 nunca oferece reenvio automático em estado ambíguo.
 
-`status@broadcast` é recusado em TODAS as camadas (ingestão 0031/0033,
-outbox 0032, autorização 0034, normalizador do serviço): atualização de
+`status@broadcast` é recusado em TODAS as camadas (ingestão 0031/0036,
+outbox 0035, autorização 0037, normalizador do serviço): atualização de
 status não é lista de transmissão.
 
 ## 3. Grupos
@@ -109,17 +109,18 @@ Composer (qualquer chat_type)
   devolve o estado do outbox sem novo disparo (coberto por
   `send-target-audit.mjs` D4 e testes de serviço/runtime).
 - Rollout: `send_outbound_message` (0028) permanece intocada; o BFF cai
-  para ela quando a 0034 ainda não foi aplicada (`route.test.ts`: caso de
+  para ela quando a 0037 ainda não foi aplicada (`route.test.ts`: caso de
   fallback). O serviço aceita `target` (novo) ou `phone` puro (legado).
 
 ## 5. Limitações reais (documentadas, não escondidas na UI)
 
-1. **Anexos em grupo/lista:** o compositor desta branch não possui UI de
-   anexos; o envio de mídia outbound está no PR #69 (rascunho). Quando
-   mergeado, a validação MIME/tamanho/bucket privado e a idempotência já
-   existem — habilitar anexos para coletivos deve reutilizar o mesmo
-   destino tipado `target_jid` e reavaliar suporte real do Baileys por tipo
-   de mídia em `@g.us`/`@broadcast` antes de expor a opção.
+1. **Anexos em grupo/lista:** o envio de mídia outbound (migrations
+   0032/0033 da main) valida MIME/tamanho/bucket privado e tem idempotência
+   por `requestId`, porém o compositor expõe anexos apenas para conversas
+   `direct`. Isso é intencional até reavaliar o suporte real do Baileys por
+   tipo de mídia em `@g.us`/`@broadcast`: habilitar anexos para coletivos
+   deve reutilizar o destino tipado `target` e validar cada tipo de mídia
+   no grupo/lista antes de expor a opção na UI.
 2. **Listas de transmissão:** entrega a `@broadcast` arbitrário depende do
    servidor do WhatsApp (seção 2); o painel mostra o desfecho real
    (enviado / pendente de persistência / falha) e nunca promete entrega.
@@ -128,9 +129,11 @@ Composer (qualquer chat_type)
 
 ## 6. Migrações
 
-- `0034_outbound_target_authorization.sql` — nova RPC
+- `0037_outbound_target_authorization.sql` (renumerada de 0034 no merge
+  com a main, que trouxe as 0032/0033 de mídia e encaminhamento) — nova RPC
   `send_outbound_target(uuid)` (security definer, `search_path=''`,
   somente `authenticated` com EXECUTE; admin-only; tenant fail-closed;
   JID validado por tipo a partir da linha da conversa).
-- Nenhuma migração aplicada foi editada; 0032/0033 não mudaram (o outbox e a
-  ingestão já aceitavam JIDs coletivos — verificado na auditoria).
+- Nenhuma migração aplicada foi editada; as 0035/0036 não mudaram (o outbox
+  e a ingestão já aceitavam JIDs coletivos — verificado na auditoria) e as
+  0032/0033 da main (mídia outbound, encaminhamento) foram preservadas.

@@ -75,6 +75,8 @@ export interface Message {
   media_storage_path?: string | null;
   media_download_status?: "pending" | "ready" | "failed" | "skipped" | null;
   media_is_gif?: boolean;
+  is_forwarded?: boolean;
+  forwarded_from_message_id?: string | null;
   status: MessageStatus | null;
   sender_name: string | null;
   sender_jid?: string | null;

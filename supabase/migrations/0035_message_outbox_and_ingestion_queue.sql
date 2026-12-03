@@ -1,4 +1,4 @@
--- 0032: Reliability layer for outbound sends and inbound ingestion.
+-- 0035 (renumbered from 0032): Reliability layer for outbound sends and inbound ingestion.
 --
 -- message_outbox implements the transactional outbox pattern for panel
 -- sends: the dispatch intent is persisted BEFORE socket.sendMessage() is

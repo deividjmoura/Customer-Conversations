@@ -1,4 +1,4 @@
-// Auditoria da camada de confiabilidade (migrations 0032/0033) em um
+// Auditoria da camada de confiabilidade (migrations 0035/0036) em um
 // PostgreSQL descartável local, no mesmo padrão dos demais audits: uma única
 // conexão troca de role entre owner (leituras diretas — service_role não tem
 // grant direto nas tabelas, por convenção do repositório), service_role
@@ -195,7 +195,7 @@ try {
   check("lista de reidratação ignora finais", pendingList, 0);
 
   // ------------------------------------------------------------------
-  // 5. Resolução de identidade do cliente (0033)
+  // 5. Resolução de identidade do cliente (0036)
   // ------------------------------------------------------------------
   // Cliente manual (fixture da fase de limpeza): sync nunca sobrescreve.
   await asOwner();

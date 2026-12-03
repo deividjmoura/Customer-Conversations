@@ -15,6 +15,7 @@ Cada deployment pode atender **uma ou várias** conexões WhatsApp. Cada conexã
 | `WHATSAPP_STATE_DIR` | Não | Diretório do estado durável da camada de confiabilidade (WAL da fila de ingestão + dead letter). Padrão: `<pasta-pai-do-WHATSAPP_AUTH_DIR>/whatsapp-state` — deliberadamente **fora** do auth dir, para que reset de sessão nunca apague mensagens pendentes. Aponte para o mesmo volume persistente (`/app/data`). |
 | `WHATSAPP_OUTBOX_RECONCILE_INTERVAL_MS` | Não | Intervalo do worker que reconcilia o outbox (`persist_pending`, `ambiguous`, pendências stale). Padrão: `15000` (15s). Limitado a 1000–3600000. |
 | `WHATSAPP_OUTBOX_AMBIGUOUS_GRACE_MS` | Não | Carência antes de marcar um envio `ambiguous` como `failed` quando nenhum eco é encontrado no histórico. Padrão: `600000` (10min). Limitado a 30000–86400000. Durante a carência o reconciliador só adia a decisão. |
+| `WHATSAPP_MEDIA_MAX_BYTES` | Não | Limite por arquivo de mídia em bytes; padrão e teto operacional `26214400` (25 MB). |
 | `PORT` | Sim (Railway injeta) | `8080`. O domínio público deve usar o mesmo target port. |
 | `LOG_LEVEL` | Não | Nível Pino; padrão `warn`. |
 
@@ -53,8 +54,10 @@ $WHATSAPP_STATE_DIR/                     <- estado durável da confiabilidade (i
 - Ingestão em lotes de até 5 chamadas concorrentes; a RPC usa `ON CONFLICT DO NOTHING` por `(conversation_id, external_message_id)`.
 - **Outbox de envio**: toda mensagem do painel é registrada em `public.message_outbox` (chave de idempotência do operador) ANTES do `socket.sendMessage()`. Falha de gravação pós-envio vira `persist_pending` (HTTP 202) e o worker conclui quando o banco recupera; timeout durante o disparo vira `ambiguous` (HTTP 202) e o reconciliador decide pelo histórico — **reenvio automático de `ambiguous` é impossível por construção**.
 - **Fila durável de ingestão**: evento com falha de persistência entra no WAL local (`WHATSAPP_STATE_DIR`) + espelho em `public.ingestion_queue`, com backoff exponencial e jitter; dreno a cada 5s e após reconexões/`messaging-history.set`; esgotamento vira dead letter com motivo explícito.
-- **Fila de perfis**: nomes/fotos de TODOS os contatos de um lote de histórico passam por fila rate-limited (concorrência 5, pacing 150ms, até 3 tentativas) — sem o antigo teto de 50 por sincronização. Nome manual e avatar existente nunca são sobrescritos (regra do banco, migration 0033).
-- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect` e `/reset` exigem Bearer.
+- **Fila de perfis**: nomes/fotos de TODOS os contatos de um lote de histórico passam por fila rate-limited (concorrência 5, pacing 150ms, até 3 tentativas) — sem o antigo teto de 50 por sincronização. Nome manual e avatar existente nunca são sobrescritos (regra do banco, migration 0036).
+- **Mídia outbound (anexos)**: arquivos/áudio/vídeo seguem por `public.whatsapp_outbound_media_requests` com claim idempotente por `requestId`; o bucket `whatsapp-media` é privado e o download só ocorre sob a sessão autenticada (RLS).
+- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect`, `/reset`, `/send`, `/connections/:id/send` e `/connections/:id/send-media` exigem Bearer.
+- Áudio gravado no navegador em `audio/webm` é convertido para `audio/ogg` (Opus) via `ffmpeg` antes do envio como mensagem de voz (`ptt: true`). O Dockerfile do serviço inclui `ffmpeg`.
 
 ## Métricas do /health (camada de confiabilidade)
 

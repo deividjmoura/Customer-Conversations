@@ -12,7 +12,7 @@
 //   * falha de um contato nunca afeta os demais (fallback seguro: o nome
 //     já foi sincronizado pela RPC de nomes; a foto é enriquecimento);
 //   * o banco decide a precedência (nome manual intocável, avatar nunca
-//     apagado por NULL — migration 0033), então reprocessar é seguro.
+//     apagado por NULL — migration 0036), então reprocessar é seguro.
 
 const DEFAULT_CONCURRENCY = 5;
 const DEFAULT_PACING_MS = 150;

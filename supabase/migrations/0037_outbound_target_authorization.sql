@@ -1,4 +1,4 @@
--- 0034_outbound_target_authorization.sql
+-- 0037_outbound_target_authorization.sql (renumbered from 0034)
 -- Autorização de envio com destino tipado (individual | group | broadcast).
 --
 -- A 0028 (`send_outbound_message`) só representava conversas individuais:
@@ -15,7 +15,7 @@
 --     conversa: chat_type/chat_jid/chat_name) — o navegador nunca escolhe
 --     conexão nem JID;
 --   * valida o JID por tipo de conversa com os MESMES padrões usados pela
---     ingestão (0033) e pelo outbox (0032);
+--     ingestão (0036) e pelo outbox (0035);
 --   * para conversas individuais, exige que o chat_jid seja derivado do
 --     telefone validado do cliente (falha fechado em inconsistência);
 --   * rejeita `status@broadcast` (atualizações de status não são listas de
@@ -107,7 +107,7 @@ begin
       raise exception 'invalid_outbound_target' using errcode = '22023';
     end if;
   elsif v_chat_type = 'group' then
-    -- Mesmo padrão da ingestão (0033) e do outbox (0032).
+    -- Mesmo padrão da ingestão (0036) e do outbox (0035).
     if v_chat_jid !~ '^[0-9-]+@g[.]us$' then
       raise exception 'invalid_outbound_target' using errcode = '22023';
     end if;

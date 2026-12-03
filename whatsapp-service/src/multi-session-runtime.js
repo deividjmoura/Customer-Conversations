@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
@@ -12,6 +12,8 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { validateOutboundMedia } from "./media-validation.js";
+import { transcodeWebmToOgg } from "./audio-transcode.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
 import { promiseWithTimeout } from "./http-helpers.js";
 import {
@@ -1253,7 +1255,7 @@ export class WhatsAppSession {
 
   /**
    * Envia texto pela SESSÃO desta conexão com o padrão Outbox transacional
-   * (migration 0032):
+   * (migration 0035):
    *
    *   1. registra a intenção em public.message_outbox (pending) ANTES de
    *      tocar no socket — falha de registro aborta o envio sem efeito
@@ -1277,6 +1279,12 @@ export class WhatsAppSession {
    * normalizador — um destino de grupo nunca vira telefone individual e
    * `status@broadcast` nunca é aceito. A mensagem é disparada com o JID real
    * do destino e persistida no contexto correto da conversa.
+   *
+   * Encaminhamento (#61): `options.requestId` (UUID validado) vira a chave
+   * de idempotência do outbox quando não há chave explícita — o retry de um
+   * MESMO encaminhamento nunca dispara duas vezes; `isForwarded` acrescenta
+   * o contextInfo no disparo e `forwardedFromMessageId` grava o vínculo de
+   * origem após a persistência (reafirmado de forma idempotente no dedupe).
    */
   async sendText(destination, text, options = {}) {
     const target = normalizeSendTarget(destination);
@@ -1286,6 +1294,23 @@ export class WhatsAppSession {
         "Informe um destinatário válido: telefone individual, JID de grupo (@g.us) ou de lista de transmissão (@broadcast).",
         400,
       );
+    }
+    const requestId = options?.requestId ?? null;
+    const isForwarded = options?.isForwarded === true;
+    const forwardedFromMessageId = options?.forwardedFromMessageId ?? null;
+    if (
+      requestId !== null &&
+      (typeof requestId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))
+    ) {
+      throw new PairingError("invalid_text_request", "Identificador de envio inválido.", 400);
+    }
+    if (
+      forwardedFromMessageId !== null &&
+      (typeof forwardedFromMessageId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(forwardedFromMessageId))
+    ) {
+      throw new PairingError("invalid_text_request", "Identificador de origem inválido.", 400);
     }
     if (this.stopping) {
       throw new PairingError("service_stopping", "O serviço está reiniciando. Tente novamente em alguns segundos.", 503);
@@ -1306,10 +1331,10 @@ export class WhatsAppSession {
     }
     if (typeof this.supabase?.registerOutboxSend !== "function") {
       // Sem outbox não há como garantir idempotência nem recuperação: falha
-      // fechada ANTES de qualquer disparo (migração 0032 pendente).
+      // fechada ANTES de qualquer disparo (migração 0035 pendente).
       throw new PairingError(
         "outbox_unavailable",
-        "O outbox de envio não está disponível neste deployment. Aplique a migração 0032 e tente novamente.",
+        "O outbox de envio não está disponível neste deployment. Aplique a migração 0035 e tente novamente.",
         503,
       );
     }
@@ -1317,8 +1342,10 @@ export class WhatsAppSession {
     const remoteJid = target.jid;
     const phone = target.phone ?? null;
     const conversationPhone = target.type === "individual" && phone ? `+${phone}` : null;
+    // Uma chave por ação do operador: idempotencyKey explícita (painel) ou
+    // requestId (encaminhamento). Retry da MESMA chamada nunca dispara de novo.
     const idempotencyKey =
-      normalizeOutboxIdempotencyKey(options.idempotencyKey) ?? randomUUID();
+      normalizeOutboxIdempotencyKey(options.idempotencyKey ?? requestId) ?? randomUUID();
     const requestedAt = new Date().toISOString();
 
     // 1. Registro da intenção (fail-closed: sem registro, sem disparo).
@@ -1327,7 +1354,14 @@ export class WhatsAppSession {
       registration = await this.supabase.registerOutboxSend(this.connectionId, {
         idempotencyKey,
         remoteJid,
-        payload: { requestedAt, jid: remoteJid, chatType: target.type, phone, text },
+        payload: {
+          requestedAt,
+          jid: remoteJid,
+          chatType: target.type,
+          phone,
+          text,
+          ...(isForwarded ? { isForwarded: true, forwardedFromMessageId } : {}),
+        },
       });
     } catch {
       this.telemetry?.warn(TELEMETRY_EVENTS.OUTBOX_SWEEP_FAILED, {
@@ -1348,6 +1382,23 @@ export class WhatsAppSession {
       // A requisição já pertence a um disparo anterior/concorrente
       // (completed, persist_pending, ambiguous ou pending em voo): jamais
       // dispara de novo — devolve o estado atual para o chamador reconciliar.
+      // No encaminhamento, reafirma o vínculo de origem (idempotente) e
+      // devolve o contrato `duplicate` esperado pela rota de forwarding.
+      if (
+        isForwarded &&
+        forwardedFromMessageId &&
+        typeof registration?.external_message_id === "string" &&
+        typeof this.supabase?.markMessageForwarded === "function"
+      ) {
+        await this.supabase
+          .markMessageForwarded(
+            this.connectionId,
+            remoteJid,
+            registration.external_message_id,
+            forwardedFromMessageId,
+          )
+          .catch(() => {});
+      }
       this.runtime.metrics.outboundDeduplicated += 1;
       this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_REGISTERED, {
         session_id: this.connectionId,
@@ -1363,6 +1414,7 @@ export class WhatsAppSession {
         chatType: target.type,
         conversationPhone,
         deduplicated: true,
+        duplicate: true,
       };
     }
     this.telemetry?.info(TELEMETRY_EVENTS.OUTBOX_REGISTERED, {
@@ -1374,10 +1426,14 @@ export class WhatsAppSession {
     });
 
     // 2. Disparo com classificação de erro: timeout => ambiguous, erro
-    //    seguro => failed (reenvio manual permitido).
+    //    seguro => failed (reenvio manual permitido). Encaminhamento
+    //    acrescenta o contextInfo para o WhatsApp exibir a origem.
+    const messagePayload = isForwarded
+      ? { text, contextInfo: { isForwarded: true, forwardingScore: 1 } }
+      : { text };
     let result;
     try {
-      result = await promiseWithTimeout(this.socket.sendMessage(remoteJid, { text }), 30_000);
+      result = await promiseWithTimeout(this.socket.sendMessage(remoteJid, messagePayload), 30_000);
     } catch (error) {
       const dispatchState = classifyDispatchError(error);
       const timedOut = dispatchState === "ambiguous";
@@ -1465,6 +1521,23 @@ export class WhatsAppSession {
         jid: remoteJid,
         state: "completed",
       });
+      // Encaminhamento: grava o vínculo de origem (best-effort; se a
+      // gravação ainda estiver pendente, a reafirmação idempotente no
+      // dedupe de um retry cobre o caso).
+      if (isForwarded && forwardedFromMessageId && typeof this.supabase?.markMessageForwarded === "function") {
+        try {
+          await this.supabase.markMessageForwarded(
+            this.connectionId,
+            event.chat_jid ?? remoteJid,
+            messageId,
+            forwardedFromMessageId,
+          );
+        } catch {
+          this.logger.warn("Outbound forwarded metadata persistence failed.", {
+            connectionId: this.connectionId,
+          });
+        }
+      }
       return {
         messageId,
         outboxId,
@@ -1496,6 +1569,264 @@ export class WhatsAppSession {
         conversationPhone: event.customer_phone ?? conversationPhone,
       };
     }
+  }
+
+  async sendMedia(phone, media) {
+    if (this.stopping || this.disabled || !this.socket?.user) {
+      throw new PairingError(
+        this.stopping ? "service_stopping" : this.disabled ? "connection_disabled" : "session_not_connected",
+        this.stopping
+          ? "O serviço está reiniciando. Tente novamente em alguns segundos."
+          : this.disabled
+            ? "Esta conexão está desconectada. Reconecte antes de enviar mensagens."
+            : "A conta WhatsApp selecionada não está conectada e verificada.",
+        this.stopping ? 503 : 409,
+      );
+    }
+
+    if (
+      typeof media.requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(media.requestId)
+    ) {
+      throw new PairingError("invalid_media_request", "Identificador de envio inválido.", 400);
+    }
+
+    const jid = `${phone}@s.whatsapp.net`;
+    const isForwarded = media.isForwarded === true;
+    const forwardedFromMessageId = media.forwardedFromMessageId ?? null;
+
+    let claim;
+    try {
+      claim = await this.supabase.claimOutboundMediaRequest(
+        this.connectionId,
+        media.requestId,
+        media.requestHash,
+      );
+    } catch (error) {
+      throw new PairingError(
+        "media_idempotency_unavailable",
+        error?.status === 404
+          ? "O envio de arquivos e áudio aguarda a aplicação da migration 0032 no Supabase."
+          : "Não foi possível proteger este envio contra duplicidade. Tente novamente mais tarde.",
+        503,
+      );
+    }
+    if (claim?.payloadMismatch === true) {
+      throw new PairingError(
+        "media_request_payload_mismatch",
+        "Esta chave de envio já foi usada com outro arquivo ou legenda. Selecione o anexo novamente para criar um novo envio.",
+        409,
+      );
+    }
+    if (claim?.status === "sent" && typeof claim.messageId === "string") {
+      let mediaStored = claim.mediaStored === true;
+      if (!mediaStored) {
+        try {
+          await this.supabase.uploadMedia(
+            this.connectionId,
+            claim.messageId,
+            media.buffer,
+            {
+              mimeType: media.mimeType,
+              filename: media.filename,
+              isGif: media.isGif === true,
+              chatJid: jid,
+            },
+          );
+          await this.supabase.completeOutboundMediaRequest(
+            this.connectionId,
+            media.requestId,
+            claim.messageId,
+            true,
+          );
+          mediaStored = true;
+        } catch {
+          mediaStored = false;
+        }
+      }
+      if (isForwarded && typeof this.supabase?.markMessageForwarded === "function") {
+        await this.supabase
+          .markMessageForwarded(this.connectionId, jid, claim.messageId, forwardedFromMessageId)
+          .catch(() => {});
+      }
+      return {
+        messageId: claim.messageId,
+        conversationPhone: `+${phone}`,
+        mediaStored,
+        duplicate: true,
+      };
+    }
+    if (claim?.claimed !== true) {
+      throw new PairingError(
+        "media_request_in_progress",
+        "Este anexo já está sendo processado. Confira a conversa antes de tentar enviá-lo novamente.",
+        409,
+      );
+    }
+
+    const forwardContext = isForwarded
+      ? { contextInfo: { isForwarded: true, forwardingScore: 1 } }
+      : {};
+
+    let content;
+    if (media.kind === "image") {
+      content = {
+        image: media.buffer,
+        mimetype: media.mimeType,
+        caption: media.caption || undefined,
+        ...forwardContext,
+      };
+    } else if (media.kind === "document") {
+      content = {
+        document: media.buffer,
+        mimetype: media.mimeType,
+        fileName: media.filename,
+        caption: media.caption || undefined,
+        ...forwardContext,
+      };
+    } else if (media.kind === "audio") {
+      content = {
+        audio: media.buffer,
+        mimetype:
+          media.ptt === true && media.mimeType === "audio/ogg"
+            ? "audio/ogg; codecs=opus"
+            : media.mimeType,
+        ptt: media.ptt === true,
+        ...forwardContext,
+      };
+    } else if (media.kind === "video") {
+      content = {
+        video: media.buffer,
+        mimetype: media.mimeType,
+        gifPlayback: media.isGif === true || undefined,
+        caption: media.caption || undefined,
+        ...forwardContext,
+      };
+    } else {
+      throw new PairingError("unsupported_media_type", "Este tipo de arquivo não é suportado.", 415);
+    }
+
+    let result;
+    try {
+      result = await promiseWithTimeout(this.socket.sendMessage(jid, content), 60_000);
+    } catch (error) {
+      // Quedas de socket ou timeouts após invocar sendMessage são ambíguos:
+      // o Baileys pode já ter transmitido os bytes ao WhatsApp. Preservamos a
+      // reivindicação pendente para impedir entrega duplicada; só liberamos
+      // quando o erro comprovar explicitamente ausência de transmissão.
+      if (error?.notTransmitted === true) {
+        await this.supabase.releaseOutboundMediaRequest(this.connectionId, media.requestId).catch(() => {});
+      }
+      this.logger.warn("WhatsApp outbound media request failed or timed out.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "send_media_failed",
+        "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
+    const event = normalizeBaileysMessage(result);
+    if (!messageId || !event) {
+      throw new PairingError(
+        "send_media_persist_unverified",
+        "A mídia pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    const chatJid = event.chat_jid ?? jid;
+
+    try {
+      await this.supabase.ingest(this.connectionId, { ...event, source: "live" });
+      this.runtime.metrics.outboundSent += 1;
+    } catch {
+      this.runtime.metrics.outboundPersistFailures += 1;
+      this.logger.warn("Outbound WhatsApp media persistence failed.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "send_media_persist_failed",
+        "A mídia pode ter sido enviada, mas não foi possível confirmar sua gravação. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    if (isForwarded && typeof this.supabase?.markMessageForwarded === "function") {
+      try {
+        await this.supabase.markMessageForwarded(
+          this.connectionId,
+          chatJid,
+          messageId,
+          forwardedFromMessageId,
+        );
+      } catch {
+        this.logger.warn("Outbound forwarded media metadata persistence failed.", {
+          connectionId: this.connectionId,
+          mediaType: media.kind,
+        });
+      }
+    }
+
+    let mediaStored = false;
+    try {
+      await this.supabase.uploadMedia(
+        this.connectionId,
+        messageId,
+        media.buffer,
+        {
+          mimeType: media.mimeType,
+          filename: media.filename,
+          isGif: media.isGif === true,
+          chatJid,
+        },
+      );
+      mediaStored = true;
+    } catch {
+      try {
+        await this.supabase.setMediaStatus(
+          this.connectionId,
+          messageId,
+          "failed",
+          {
+            mimeType: media.mimeType,
+            filename: media.filename,
+            sizeBytes: media.buffer.length,
+            isGif: media.isGif === true,
+            chatJid,
+          },
+        );
+      } catch {}
+      this.logger.warn("Outbound WhatsApp media archive failed after delivery.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+    }
+
+    try {
+      await this.supabase.completeOutboundMediaRequest(
+        this.connectionId,
+        media.requestId,
+        messageId,
+        mediaStored,
+      );
+    } catch {
+      this.logger.warn("Outbound media idempotency completion failed.", {
+        connectionId: this.connectionId,
+        mediaType: media.kind,
+      });
+      throw new PairingError(
+        "media_request_completion_pending",
+        "A mídia foi enviada, mas a confirmação final ficou pendente. Confira a conversa antes de tentar novamente.",
+        502,
+      );
+    }
+
+    return { messageId, conversationPhone: event.customer_phone, mediaStored };
   }
 
   status() {
@@ -1613,7 +1944,7 @@ export class MultiSessionRuntime {
     });
 
     // Worker de reconciliação do outbox: só existe quando o cliente Supabase
-    // expõe as RPCs da migração 0032.
+    // expõe as RPCs da migração 0035.
     this.outboxReconciler =
       typeof supabase?.claimOutboxSweep === "function"
         ? new OutboxReconciler({
@@ -1625,7 +1956,7 @@ export class MultiSessionRuntime {
           })
         : null;
     if (!this.outboxReconciler) {
-      logger.warn("Outbox reconciliation disabled: Supabase RPCs unavailable (migration 0032?).");
+      logger.warn("Outbox reconciliation disabled: Supabase RPCs unavailable (migration 0035?).");
     }
 
     this.ingestionWorkerTimer = null;
@@ -1676,6 +2007,7 @@ export class MultiSessionRuntime {
       mediaDownloadFailed: 0,
       mediaDownloadSkipped: 0,
     };
+    this.mediaCleanupTimer = null;
   }
 
   async resolveVersion() {
@@ -1735,6 +2067,145 @@ export class MultiSessionRuntime {
     const session = this.getSession(connectionId);
     const outcome = await session.sendText(target, message, options);
     return { connectionId: session.connectionId, ...outcome };
+  }
+
+  async sendMedia(connectionId, phone, input) {
+    const normalizedPhone = String(phone ?? "").replace(/\D/g, "");
+    if (
+      !isConnectionId(connectionId) ||
+      !/^[1-9]\d{9,14}$/.test(normalizedPhone) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        String(input?.requestId ?? ""),
+      )
+    ) {
+      throw new PairingError("invalid_send_request", "Informe uma conexão e um destinatário válidos.", 400);
+    }
+    const session = this.getSession(connectionId);
+    if (session.stopping || session.disabled || !session.socket?.user) {
+      throw new PairingError(
+        session.stopping ? "service_stopping" : session.disabled ? "connection_disabled" : "session_not_connected",
+        session.stopping
+          ? "O serviço está reiniciando. Tente novamente em alguns segundos."
+          : session.disabled
+            ? "Esta conexão está desconectada. Reconecte antes de enviar mensagens."
+            : "A conta WhatsApp selecionada não está conectada e verificada.",
+        session.stopping ? 503 : 409,
+      );
+    }
+    let buffer;
+    try {
+      const rawBase64 = String(input?.base64 ?? "");
+      buffer = Buffer.from(rawBase64, "base64");
+      if (buffer.toString("base64").replace(/=+$/, "") !== rawBase64.replace(/=+$/, "")) {
+        throw new Error("invalid_base64");
+      }
+      let metadata = validateOutboundMedia({
+        buffer,
+        mimeType: input?.mimeType,
+        filename: input?.filename,
+      });
+      const caption =
+        typeof input?.caption === "string"
+          ? input.caption.replace(/\u0000/g, "").trim().slice(0, 1024)
+          : "";
+      const isForwarded = input?.isForwarded === true;
+      const forwardedFromMessageId =
+        typeof input?.forwardedFromMessageId === "string" && input.forwardedFromMessageId
+          ? input.forwardedFromMessageId
+          : null;
+      if (
+        forwardedFromMessageId !== null &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(forwardedFromMessageId)
+      ) {
+        throw new Error("invalid_forward_source");
+      }
+      const hashBuilder = createHash("sha256")
+        .update(normalizedPhone)
+        .update(Buffer.from([0]))
+        .update(buffer)
+        .update(Buffer.from([0]))
+        .update(metadata.mimeType)
+        .update(Buffer.from([0]))
+        .update(metadata.filename)
+        .update(Buffer.from([0]))
+        .update(caption)
+        .update(Buffer.from([0]))
+        .update(input?.ptt === true ? "ptt" : "file");
+      if (isForwarded) {
+        hashBuilder
+          .update(Buffer.from([0]))
+          .update("forwarded")
+          .update(Buffer.from([0]))
+          .update(forwardedFromMessageId ?? "");
+      }
+      const requestHash = hashBuilder.digest("hex");
+
+      if (metadata.mimeType === "audio/webm") {
+        buffer = await transcodeWebmToOgg(buffer);
+        metadata = {
+          ...metadata,
+          mimeType: "audio/ogg",
+          extension: "ogg",
+          filename: metadata.filename.replace(/\.webm$/i, ".ogg"),
+          sizeBytes: buffer.length,
+        };
+      }
+      if (
+        input?.ptt === true &&
+        (metadata.mimeType !== "audio/ogg" || !buffer.includes(Buffer.from("OpusHead")))
+      ) {
+        throw new Error("unsupported_voice_note_format");
+      }
+      const outcome = await session.sendMedia(normalizedPhone, {
+        ...metadata,
+        buffer,
+        caption,
+        ptt: input?.ptt === true,
+        isGif: input?.isGif === true || metadata.mimeType === "image/gif",
+        isForwarded,
+        forwardedFromMessageId,
+        requestId: input.requestId,
+        requestHash,
+      });
+      return { connectionId: session.connectionId, ...outcome };
+    } catch (error) {
+      if (error instanceof PairingError) throw error;
+      const code = typeof error?.message === "string" ? error.message : "";
+      const known = new Set([
+        "invalid_media_size",
+        "unsupported_media_type",
+        "media_mime_mismatch",
+        "media_extension_mismatch",
+        "unsupported_voice_note_format",
+        "audio_transcoder_unavailable",
+        "audio_transcode_timeout",
+        "audio_transcode_too_large",
+        "audio_transcode_failed",
+        "audio_transcode_invalid_output",
+      ]);
+      const message = known.has(code) ? code : "invalid_media";
+      const status = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
+        ? 503
+        : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
+          ? 413
+          : message === "unsupported_media_type" ||
+              message === "audio_transcode_failed" ||
+              message === "audio_transcode_invalid_output" ||
+              message === "unsupported_voice_note_format"
+            ? 415
+            : 400;
+      const description = ["audio_transcoder_unavailable", "audio_transcode_timeout"].includes(message)
+        ? "A conversão de áudio está temporariamente indisponível. Tente novamente."
+        : ["invalid_media_size", "audio_transcode_too_large"].includes(message)
+          ? "O arquivo deve ter até 25 MB."
+          : message === "unsupported_media_type" ||
+              message === "audio_transcode_failed" ||
+              message === "audio_transcode_invalid_output" ||
+              message === "unsupported_voice_note_format"
+            ? "Formato de mídia não suportado."
+            : "O arquivo não corresponde ao tipo declarado ou está inválido.";
+      throw new PairingError(message, description, status);
+    }
   }
 
   getSession(connectionId) {
@@ -1803,6 +2274,34 @@ export class MultiSessionRuntime {
     return { targets, byId };
   }
 
+  async cleanupOrphanedMedia() {
+    if (
+      typeof this.supabase?.listOrphanedMedia !== "function" ||
+      typeof this.supabase?.deleteMediaObject !== "function"
+    ) {
+      return 0;
+    }
+
+    try {
+      const orphans = await this.supabase.listOrphanedMedia(100);
+      if (!Array.isArray(orphans) || orphans.length === 0) return 0;
+      let deleted = 0;
+      for (const item of orphans) {
+        if (typeof item?.storage_path !== "string") continue;
+        try {
+          if (await this.supabase.deleteMediaObject(item.storage_path)) deleted += 1;
+        } catch {
+          this.logger.warn("Orphaned WhatsApp media cleanup failed for one object.");
+        }
+      }
+      if (deleted > 0) this.logger.info("Orphaned WhatsApp media objects cleaned.", { deleted });
+      return deleted;
+    } catch {
+      this.logger.warn("Orphaned WhatsApp media cleanup query failed.");
+      return 0;
+    }
+  }
+
   async init() {
     const { targets } = await this.restoreTargets();
     for (const [connectionId, row] of targets) {
@@ -1838,6 +2337,11 @@ export class MultiSessionRuntime {
     await this.rehydrateIngestionRetries();
     this.startIngestionWorker();
     this.outboxReconciler?.start();
+    if (!this.mediaCleanupTimer && typeof this.supabase?.listOrphanedMedia === "function") {
+      void this.cleanupOrphanedMedia();
+      this.mediaCleanupTimer = setInterval(() => void this.cleanupOrphanedMedia(), 6 * 60 * 60 * 1000);
+      this.mediaCleanupTimer.unref?.();
+    }
     return this.listStatus();
   }
 
@@ -1898,7 +2402,7 @@ export class MultiSessionRuntime {
     // do lote entram na fila rate-limited (concorrência 5 + pacing), sem o
     // antigo teto de 50 entradas por sincronização. Reexecutar é seguro: a
     // precedência (nome manual intocável, avatar nunca apagado por NULL) é
-    // decidida pelo banco (migration 0033).
+    // decidida pelo banco (migration 0036).
     const profileEntries = entries.map((entry) => ({
       key: `${session.connectionId}:${entry.phone_number}`,
       session,
@@ -1953,7 +2457,7 @@ export class MultiSessionRuntime {
         const event = normalizeBaileysMessage(candidate);
         if (event) {
           events.push(event);
-          if (["image", "audio", "video"].includes(event.message_type)) {
+          if (["image", "audio", "video", "document"].includes(event.message_type)) {
             mediaCandidates.set(`${event.chat_jid}:${event.external_message_id}`, {
               message,
               metadata: {
@@ -1984,6 +2488,11 @@ export class MultiSessionRuntime {
         const event = events[index];
         const media = mediaCandidates.get(`${event.chat_jid}:${event.external_message_id}`);
         if (media) this.enqueueMediaDownload(session, event, media.message, media.metadata);
+        if (event.is_forwarded === true && typeof this.supabase?.markMessageForwarded === "function") {
+          void this.supabase
+            .markMessageForwarded(session.connectionId, event.chat_jid, event.external_message_id, null)
+            .catch(() => {});
+        }
         if (event.direction === "inbound") {
           // Foto/nome nunca podem bloquear a persistência da mensagem.
           void this.syncCustomerProfile(session, event);
@@ -2194,7 +2703,7 @@ export class MultiSessionRuntime {
    * foi concluído (incluindo cache e "cliente não encontrado", que é um
    * resultado terminal), `false` quando vale retry (socket substituído,
    * falha de RPC/rede). A precedência nome manual vs. WhatsApp e a
-   * preservação de avatar existente são decididas pelo banco (0033).
+   * preservação de avatar existente são decididas pelo banco (0036).
    */
   async syncCustomerProfile(session, event, force = false) {
     if (typeof this.supabase?.syncCustomerProfile !== "function") return false;
@@ -2433,6 +2942,8 @@ export class MultiSessionRuntime {
     }
     this.outboxReconciler?.stop();
     this.profileQueue.stop();
+    if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
+    this.mediaCleanupTimer = null;
     await Promise.all([...this.sessions.values()].map((session) => session.shutdown()));
     // Persiste o WAL pendente antes de sair: o próximo boot reidrata.
     await this.ingestionQueue?.close?.();
