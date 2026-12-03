@@ -200,4 +200,59 @@ describe("MessageComposer (anexos e mensagens de voz)", () => {
     expect(onSendMedia.mock.calls[0][2]).toBe(true); // ptt = true
     expect(stopTrack).toHaveBeenCalled();
   });
+
+  it("usa o placeholder curto e não mostra botão dedicado de respostas rápidas", async () => {
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <MessageComposer
+          quickReplies={[]}
+          onSendMessage={async () => undefined}
+        />,
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe("Sua mensagem...");
+    expect(container.querySelector('button[aria-label="Inserir resposta rápida"]')).toBeNull();
+  });
+
+  it("abre respostas rápidas somente quando a barra é digitada no campo", async () => {
+    const quickReply = {
+      id: "reply-1",
+      organization_id: "org-1",
+      shortcut: "ola",
+      content: "Olá! Como posso ajudar?",
+      created_by: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <MessageComposer
+          quickReplies={[quickReply]}
+          onSendMessage={async () => undefined}
+        />,
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(textarea, "/");
+      textarea.setSelectionRange(1, 1);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+    expect(container.textContent).toContain("Olá! Como posso ajudar?");
+    expect(container.querySelector('button[aria-label="Inserir resposta rápida"]')).toBeNull();
+  });
 });

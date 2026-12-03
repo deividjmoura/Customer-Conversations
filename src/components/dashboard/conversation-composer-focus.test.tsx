@@ -40,12 +40,17 @@ describe("ConversationComposerFocus", () => {
     expect(focus).toHaveBeenCalledTimes(2);
   });
 
-  it("não rouba o foco em atualizações da mesma conversa", () => {
-    render();
-    const button = container.querySelector("button")!;
-    button.focus();
-    render();
-    expect(document.activeElement).toBe(button);
+  it("não rouba o foco externo em atualizações da mesma conversa", () => {
+    const externalButton = document.createElement("button");
+    document.body.append(externalButton);
+    try {
+      render();
+      externalButton.focus();
+      render();
+      expect(document.activeElement).toBe(externalButton);
+    } finally {
+      externalButton.remove();
+    }
   });
 
   it("não foca o painel secundário/inativo, mas foca quando ele é ativado", () => {
