@@ -203,6 +203,9 @@ export function ConnectionsContent({
                       {serviceDown && (
                         <StatusPill tone="neutral" label="Indisponível" />
                       )}
+                      {connection.deletion_requested_at && (
+                        <StatusPill tone="danger" label="Exclusão pendente" title="Exclusão definitiva iniciada e não concluída. A conexão está bloqueada; use o menu ⋯ para retomar." />
+                      )}
                     </div>
 
                     <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-aux text-ink-2">

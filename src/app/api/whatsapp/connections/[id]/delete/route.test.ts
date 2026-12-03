@@ -13,7 +13,7 @@ const SITE = "https://customer-conversations.example";
 
 // Supabase client mock com a cadeia de consulta usada pela verificação de
 // pertencimento (RLS-scoped: `from().select().eq().maybeSingle()`).
-let ownedRow: { id: string } | null = { id: SECOND_ID };
+let ownedRow: { id: string; deletion_requested_at?: string | null } | null = { id: SECOND_ID };
 let ownershipError: { message: string } | null = null;
 const supabase = {
   rpc: vi.fn(),
@@ -181,5 +181,13 @@ describe("DELETE /api/whatsapp/connections/[id]/delete", () => {
     expect(supabase.from).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRestore();
+  });
+  it("cadastro em exclusão definitiva não usa o atalho de exclusão limitada", async () => {
+    ownedRow = { id: SECOND_ID, deletion_requested_at: "2026-12-03T10:00:00Z" };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+    const response = await call(SECOND_ID, { expectedPhone: "+5547992209877" });
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("connection_deleting");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

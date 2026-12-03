@@ -10,6 +10,7 @@ interface ConnectionRecord {
   connection_status: WhatsAppConnectionStatus;
   auto_connect: boolean | null;
   disconnected_at: string | null;
+  deletion_requested_at?: string | null;
   sellers: { name: string } | { name: string }[] | null;
 }
 
@@ -45,7 +46,7 @@ export async function getConnectionOverview(
   const { data, error } = await supabase
     .from("whatsapp_connections")
     .select(
-      "id, seller_id, phone_number, account_type, connection_status, auto_connect, disconnected_at, sellers ( name )",
+      "id, seller_id, phone_number, account_type, connection_status, auto_connect, disconnected_at, deletion_requested_at, sellers ( name )",
     )
     .order("created_at", { ascending: true });
 
@@ -78,6 +79,7 @@ export async function getConnectionOverview(
       service_registered: flag("registered"),
       service_pairing_pending: flag("pairingPending"),
       service_last_close_code: typeof closeCode === "number" ? closeCode : null,
+      deletion_requested_at: row.deletion_requested_at ?? null,
     } satisfies ConnectionOverview;
   });
 
