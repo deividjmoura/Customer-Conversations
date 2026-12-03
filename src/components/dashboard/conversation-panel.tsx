@@ -3,17 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConversationSummary, ConversationTag, Message, QuickReply } from "@/lib/types";
 import {
-  ACCOUNT_TYPE_LABELS,
-  CONNECTION_STATUS_LABELS,
-  CONVERSATION_STATUS_LABELS,
   MESSAGE_TYPE_LABELS,
 } from "@/lib/types";
 import { cn, formatBytes } from "@/lib/utils";
-import { prettyPhone } from "@/lib/design";
 import { formatDaySeparator, formatMessageTime } from "@/lib/format";
-import { conversationTone } from "@/lib/status";
 import { Avatar } from "@/components/ui/avatar";
-import { StatusPill } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState, Skeleton, Spinner } from "@/components/ui/feedback";
 import {
@@ -41,7 +35,6 @@ import { MessageComposer } from "./message-composer";
 import { isMessageForwardable } from "./forward-message-dialog";
 import { ConversationComposerFocus } from "./conversation-composer-focus";
 import { ExpandableMedia } from "./expandable-media";
-import { TagChips } from "./tag-chips";
 
 interface ConversationPanelProps {
   conversation: ConversationSummary;
@@ -928,9 +921,6 @@ export function ConversationPanel({
     setNewCount(0);
   };
 
-  const hasTags = (conversation.tag_ids?.length ?? 0) > 0;
-  const chatType = conversation.chat_type ?? "direct";
-
   return (
     <section
       aria-label={`Conversa com ${conversation.customer_name}`}
@@ -966,55 +956,9 @@ export function ConversationPanel({
               size="md"
             />
 
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="min-w-0 truncate text-base font-semibold tracking-tight text-ink">
-                  {conversation.customer_name}
-                </span>
-                <StatusPill
-                  tone={conversationTone(conversation.status)}
-                  label={CONVERSATION_STATUS_LABELS[conversation.status]}
-                />
-                {mode === "demo" && (
-                  <span className="hidden h-6 items-center rounded-full border border-warn-border bg-warn-tint px-2.5 text-caption font-medium text-warn sm:inline-flex">
-                    Demonstração
-                  </span>
-                )}
-                {hasTags && (
-                  <TagChips
-                    tags={tags}
-                    tagIds={conversation.tag_ids}
-                    max={2}
-                    className="hidden min-[900px]:inline-flex"
-                  />
-                )}
-              </div>
-
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-aux">
-                {chatType === "direct" ? (
-                  <span className="whitespace-nowrap font-medium tabular-nums text-ink-2">
-                    {prettyPhone(conversation.customer_phone)}
-                  </span>
-                ) : (
-                  <span className="whitespace-nowrap font-medium text-ink-2">
-                    {chatType === "group" ? "Grupo do WhatsApp" : "Lista de transmissão"}
-                  </span>
-                )}
-                <span className="text-ink-3" aria-hidden="true">·</span>
-                <span
-                  className="inline-flex items-center whitespace-nowrap tabular-nums text-ink-3"
-                  title={`${prettyPhone(conversation.connection_phone)} · ${CONNECTION_STATUS_LABELS[conversation.connection_status]}`}
-                >
-                  {ACCOUNT_TYPE_LABELS[conversation.connection_type]} · {prettyPhone(conversation.connection_phone)}
-                </span>
-              </div>
-
-              {hasTags && (
-                <div className="mt-1.5 min-[900px]:hidden">
-                  <TagChips tags={tags} tagIds={conversation.tag_ids} max={2} />
-                </div>
-              )}
-            </div>
+            <span className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight text-ink">
+              {conversation.customer_name}
+            </span>
 
             <ChevronRightIcon
               className={cn(
