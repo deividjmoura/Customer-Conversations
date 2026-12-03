@@ -253,6 +253,7 @@ export class WhatsAppSession {
     this.lastIngestionAt = null;
     this.pairingInFlight = new Map();
     this.groupMetadataCache = new Map();
+    this.broadcastMetadataCache = new Map();
     this.historyMessages = 0;
     this.liveMessages = 0;
     this.ignoredHistoryEvents = 0;
@@ -1567,6 +1568,20 @@ export class MultiSessionRuntime {
             }
           }
           if (groupName) candidate = { ...candidate, chatName: groupName };
+        }
+
+        if (remoteJid.endsWith("@broadcast") && !candidate.broadcastName) {
+          let broadcastName = session.broadcastMetadataCache.get(remoteJid);
+          if (!broadcastName && typeof session.socket?.getBroadcastListInfo === "function") {
+            try {
+              const metadata = await promiseWithTimeout(session.socket.getBroadcastListInfo(remoteJid), 5_000);
+              broadcastName = normalizeBaileysContactName({ name: metadata?.name });
+              if (broadcastName) session.broadcastMetadataCache.set(remoteJid, broadcastName);
+            } catch {
+              // A mensagem permanece válida mesmo se a lista não expuser metadados.
+            }
+          }
+          if (broadcastName) candidate = { ...candidate, broadcastName };
         }
 
         const event = normalizeBaileysMessage(candidate);
