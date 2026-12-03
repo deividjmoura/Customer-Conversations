@@ -190,7 +190,7 @@ describe("inbox lifecycle isolation", () => {
 
 const C = "empty-2";
 const singleA = { mode: "single", connectionIds: [A] } as const;
-const both = { mode: "multiple", connectionIds: [A, B] } as const;
+const both: import("@/lib/phone-scope").PhoneScope = { mode: "multiple", connectionIds: [A, B] };
 async function inbound(id: string, connection: string, conversationId = connection === A ? "a" : connection === B ? "b" : "c") {
   await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: {
     id, conversation_id: conversationId, origin_connection_id: connection, direction: "inbound", source: "live", content: "Synthetic incoming",
