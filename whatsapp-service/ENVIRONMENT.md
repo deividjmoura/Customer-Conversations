@@ -63,3 +63,6 @@ Logout e divergência de identidade nunca são reconectados automaticamente e nu
 - O bucket `whatsapp-media` permanece privado e a leitura continua passando pela rota autenticada que emite URL assinada.
 - O container Docker instala FFmpeg para converter gravações WebM do navegador em Ogg/Opus antes do envio como áudio/nota de voz.
 - As migrations `20261202210000_whatsapp_document_media.sql` e `20261202220000_whatsapp_outbound_media_idempotency.sql` precisam estar aplicadas no Supabase de destino antes de habilitar o envio de documentos. A segunda migration também cria a RPC de varredura de objetos órfãos; o serviço executa a limpeza na inicialização e a cada seis horas.
+
+
+- `WHATSAPP_MEDIA_MAX_BYTES` (optional, default `26214400`): maximum outbound media size in bytes. The private Storage bucket imposes a hard ceiling of 25 MiB; values outside `1..26214400` fall back to the default.
