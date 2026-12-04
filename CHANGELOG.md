@@ -40,7 +40,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
 ### Changed
-- O fallback de atualização integral do painel só executa quando algum canal Realtime não está inscrito; com os dois canais ativos, os eventos continuam atualizando a interface sem polling que re-renderiza a página inteira a cada 20 segundos.
+- O fallback de atualização integral do painel foi reduzido de 20 para 60 segundos e só roda com a aba visível; eventos Realtime continuam atualizando a interface imediatamente.
 - Diálogos participam do histórico nativo do navegador; seletores e menus usam portal e posicionamento fixo para não serem cortados por contêineres com overflow ou pela viewport mobile.
 - Inventário do Supabase documenta explicitamente as duas migrations locais `0040` distintas e sua ordem timestampada; a migration `0043` foi validada no PostgreSQL 17 descartável do CI e aplicada em produção em 2026-12-04 (versão remota `20261204125357`).
 - Documentação de deploy e testes alinhada à política de orçamento zero: PostgreSQL descartável, GitHub Actions e Supabase local/mocks, sem exigir staging hospedado.

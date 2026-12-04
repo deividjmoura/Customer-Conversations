@@ -100,5 +100,5 @@ real de cliente foi usada nos testes ou no rollout.
 
 - A lista principal usa `conversations` com relações `customers`, `sellers`, `whatsapp_connections` e um único item mais recente de `messages`. Isso evita executar as subconsultas de contagem e de última mensagem da view `conversation_summaries` para todas as conversas.
 - A quantidade total de mensagens é buscada apenas quando `CustomerInfoPanel` abre, por `GET /api/conversations/:id/messages?countOnly=1`. A rota exige `x-whatsapp-connection-id`, valida que a conversa pertence à conexão e deixa a RLS restringir a contagem à organização autenticada.
-- O fallback de `router.refresh()` permanece ativo quando algum dos canais Realtime não está inscrito; quando ambos estão `SUBSCRIBED`, não há refresh integral periódico. A busca de mensagens em conversas abertas continua com o polling já existente.
+- O fallback de `router.refresh()` permanece como reconciliação a cada 60 segundos, somente com a aba visível. Eventos Realtime continuam atualizando a interface imediatamente; a busca de mensagens em conversas abertas mantém o polling já existente.
 - Não há migration nem mudança de schema. A contagem e a listagem continuam sob RLS; o endpoint não retorna conteúdo de mensagens.

@@ -638,8 +638,6 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     if (!supabase) return;
 
     let listening = true;
-    let conversationsRealtimeReady = false;
-    let connectionsRealtimeReady = false;
     const token = eventGate.token();
     const isCurrent = () => listening && scopeActive.current && eventGate.isCurrent(token);
     const channel = supabase
@@ -661,29 +659,19 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           if (isCurrent() && eventGate.allows(incoming, origin, token)) scheduleRefresh();
         });
       })
-      .subscribe((status) => {
-        conversationsRealtimeReady = status === "SUBSCRIBED";
-      });
+      .subscribe();
 
     const connectionChannel = supabase
       .channel("dashboard:whatsapp-connections")
       .on("postgres_changes", { event: "*", schema: "public", table: "whatsapp_connections" }, () => {
         router.refresh();
       })
-      .subscribe((status) => {
-        connectionsRealtimeReady = status === "SUBSCRIBED";
-      });
+      .subscribe();
 
-    // Full server refresh is only a fallback when Realtime has not subscribed.
-    // With both channels healthy, a periodic refresh would rerun every dashboard query.
+    // Preserve a reconciliation fallback, but avoid a full dashboard refresh every 20s.
     const fallbackTimer = window.setInterval(() => {
-      if (
-        document.visibilityState === "visible" &&
-        (!conversationsRealtimeReady || !connectionsRealtimeReady)
-      ) {
-        scheduleRefresh();
-      }
-    }, 20_000);
+      if (document.visibilityState === "visible") scheduleRefresh();
+    }, 60_000);
     return () => {
       listening = false;
       void supabase.removeChannel(channel);
