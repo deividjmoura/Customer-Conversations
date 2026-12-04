@@ -48,7 +48,7 @@ O runtime agora limita cada categoria por hash de conexão/origem/tipo/causa/sta
 
 Nos primeiros minutos após o deployment da correção, a amostra de logs do Baileys registrou 51 falhas de download: 40 respostas 403, 2 respostas 404 e 9 respostas 412. O rate limiter suprimiu 115 mensagens repetidas nesse intervalo.
 
-Na Baileys 7.0.0, o status 412 também é usado quando o telefone vinculado responde `MediaRetryNotification.ResultType.DECRYPTION_ERROR` durante o pedido de reupload. Portanto, 412 não deve ser tratado como mais um erro HTTP transitório: ele pode indicar que o dispositivo não conseguiu decifrar a solicitação de reenvio.
+Na Baileys 7.0.0, o status 412 também é usado quando o telefone vinculado responde `MediaRetryNotification.ResultType.DECRYPTION_ERROR` durante o pedido de reupload. Porém, nos logs observados, `mediaRetryResult=null`; portanto, não está comprovado que esses 412 sejam respostas do dispositivo. Eles também podem ser HTTP 412 do servidor de mídia. O diagnóstico agora diferencia a origem quando o erro fornece essa evidência.
 
 A mensagem bruta é mantida no WAL criptografado. A tipagem da Baileys define `mediaKey` como bytes (`Uint8Array`), mas o serializador anterior só preservava `Buffer`; um `Uint8Array` puro poderia ser gravado como objeto numérico e perder a semântica binária. A correção complementar:
 - grava qualquer `Uint8Array` como `BufferBase64`;
@@ -57,6 +57,16 @@ A mensagem bruta é mantida no WAL criptografado. A tipagem da Baileys define `m
 - registra apenas `mediaRetryResult`, tipo e tamanho da chave, nunca os bytes.
 
 A relação entre o 412 observado e a serialização de `mediaKey` é uma hipótese técnica forte, ainda não comprovada em cada registro histórico. Os novos campos de diagnóstico permitem confirmar o formato real sem expor a chave. A correção preserva também o WAL já existente; não reescreve nem apaga arquivos em produção.
+
+## Normalização Base64 da mediaKey (PR #120)
+
+Após o deployment da PR #119, os logs passaram a registrar `mediaKeyKind=string` e `mediaKeyLength=44` em falhas 412. Isso é compatível com uma chave de 32 bytes codificada em Base64 padrão, mas o conteúdo não é logado.
+
+A PR #120 converte o campo `mediaKey` somente quando:
+- Base64 padrão tem 44 caracteres, padding válido e decodificação canônica para exatamente 32 bytes; ou
+- Base64url tem 43 caracteres e decodifica canonicamente para exatamente 32 bytes.
+
+A conversão acontece no write do WAL e no read de registros legados. Strings que não passarem na validação permanecem intactas; nenhum outro campo string é convertido. Testes cobrem Base64, Base64url, valores malformados, WAL novo e WAL legado.
 
 ## Limitações
 
