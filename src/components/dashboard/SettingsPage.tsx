@@ -43,7 +43,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [tab, setTab] = useState<Tab>("account");
   const [deleteOrganizationOpen, setDeleteOrganizationOpen] = useState(false);
   const launch = (action: () => void) => { props.onClose(); action(); };
-  return <><Dialog open={props.open} onClose={props.onClose} title="Configurações" size="xl" className="wa-workspace" description="Preferências de atendimento e ferramentas da organização.">
+  return <><Dialog open={props.open} onClose={props.onClose} historyAware={false} title="Configurações" size="xl" className="wa-workspace" description="Preferências de atendimento e ferramentas da organização.">
     <div className="grid min-h-[380px] min-w-0 gap-5 md:grid-cols-[190px_minmax(0,1fr)]">
       <div role="tablist" aria-label="Seções de configurações" className="flex gap-1 overflow-x-auto md:flex-col">
         {TABS.map(({ id, title, Icon }, index) => <button key={id} id={`settings-tab-${id}`} role="tab" type="button" aria-selected={tab === id} aria-controls={`settings-panel-${tab}`} tabIndex={tab === id ? 0 : -1}
