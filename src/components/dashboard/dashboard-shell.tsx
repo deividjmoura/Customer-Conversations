@@ -668,7 +668,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       })
       .subscribe();
 
-    const fallbackTimer = window.setInterval(() => scheduleRefresh(), 20_000);
+    // Preserve a reconciliation fallback, but avoid a full dashboard refresh every 20s.
+    const fallbackTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") scheduleRefresh();
+    }, 60_000);
     return () => {
       listening = false;
       void supabase.removeChannel(channel);

@@ -26,6 +26,42 @@ const MAX_MESSAGE_PAGE_SIZE = 200;
 
 type TagLinkRow = { conversation_id: string; tag_id: string };
 
+type DashboardConversationRow = {
+  id: string;
+  organization_id: string;
+  status: ConversationSummary["status"];
+  unread_count: number;
+  last_message_at: string | null;
+  created_at: string;
+  chat_type?: ConversationSummary["chat_type"];
+  chat_jid?: string;
+  chat_name?: string | null;
+  whatsapp_connection_id: string;
+  archived_at?: string | null;
+  customers: { name: string | null; phone_number: string | null; avatar_url: string | null } | null;
+  sellers: { id: string; name: string; avatar_url: string | null } | null;
+  whatsapp_connections: {
+    phone_number: string;
+    account_type: ConversationSummary["connection_type"];
+    connection_status: ConversationSummary["connection_status"];
+  } | null;
+  messages: Array<{
+    content: string | null;
+    message_type: ConversationSummary["last_message_type"];
+    direction: ConversationSummary["last_message_direction"];
+    status: ConversationSummary["last_message_status"];
+  }>;
+};
+
+const DASHBOARD_CONVERSATION_SELECT = [
+  "id", "organization_id", "status", "unread_count", "last_message_at", "created_at",
+  "chat_type", "chat_jid", "chat_name", "whatsapp_connection_id", "archived_at",
+  "customers(name,phone_number,avatar_url)",
+  "sellers!inner(id,name,avatar_url)",
+  "whatsapp_connections!inner(phone_number,account_type,connection_status)",
+  "messages(content,message_type,direction,status,sent_at,id)",
+].join(",");
+
 export async function getDashboardData(options: { connectionId?: string; phoneScope?: PhoneScope; archived?: boolean } = {}): Promise<DashboardData | null> {
   const requestedScope = options.phoneScope ? normalizePhoneScope(options.phoneScope) : undefined;
   const requestedConnection = requestedScope?.mode === "single" ? requestedScope.connectionIds[0] ?? options.connectionId : options.connectionId;
@@ -77,19 +113,25 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
   const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
   const authorizedIds = overview.connections.map((connection) => connection.id);
   const scopedIds = authorizedIds.filter((id) => isConnectionInPhoneScope(phoneScope, id, authorizedIds));
-  // Query predicates match the UI contract; RLS remains the authorization boundary.
-  let query = supabase.from("conversation_summaries").select("*");
+  // One latest message per conversation; avoid the summary view's repeated correlated scans.
+  // The total message count is fetched only when a contact profile opens.
+  let query = supabase.from("conversations").select(DASHBOARD_CONVERSATION_SELECT);
   if (scopedIds.length === 1) query = query.eq("whatsapp_connection_id", scopedIds[0]);
   else if (scopedIds.length > 1) query = query.in("whatsapp_connection_id", scopedIds);
   else query = query.eq("whatsapp_connection_id", "00000000-0000-0000-0000-000000000000");
   query = options.archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
   const [conversationsResult, sellersResult, tagsResult, quickRepliesResult] = await Promise.all([
-    query.order("last_message_at", { ascending: false }),
+    query
+      .order("last_message_at", { ascending: false })
+      .order("sent_at", { ascending: false, referencedTable: "messages" })
+      .order("id", { ascending: false, referencedTable: "messages" })
+      .limit(1, { referencedTable: "messages" }),
     supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
     supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
     supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
   ]);
-  const ids = (conversationsResult.data ?? []).map((row) => row.id);
+  const conversationRows = (conversationsResult.data ?? []) as unknown as DashboardConversationRow[];
+  const ids = conversationRows.map((row) => row.id);
   const linksResult = ids.length
     ? await supabase.from("conversation_tag_links").select("conversation_id, tag_id").in("conversation_id", ids)
     : { data: [], error: null };
@@ -114,10 +156,38 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
     tagsByConversation.set(link.conversation_id, current);
   }
 
-  const conversations = ((conversationsResult.data ?? []) as ConversationSummary[]).map((item) => ({
-    ...item,
-    tag_ids: tagsByConversation.get(item.id) ?? [],
-  }));
+  const conversations = conversationRows
+    .filter((item) => item.sellers !== null && item.whatsapp_connections !== null)
+    .map((item): ConversationSummary => {
+      const latestMessage = item.messages[0];
+      return {
+        id: item.id,
+        organization_id: item.organization_id,
+        status: item.status,
+        unread_count: item.unread_count,
+        last_message_at: item.last_message_at,
+        created_at: item.created_at,
+        customer_name: item.chat_name ?? item.customers?.name ?? "Conversa WhatsApp",
+        customer_phone: item.customers?.phone_number ?? "",
+        customer_avatar: item.customers?.avatar_url ?? null,
+        chat_type: item.chat_type,
+        chat_jid: item.chat_jid,
+        chat_name: item.chat_name,
+        seller_id: item.sellers!.id,
+        seller_name: item.sellers!.name,
+        seller_avatar: item.sellers!.avatar_url,
+        connection_phone: item.whatsapp_connections!.phone_number,
+        connection_type: item.whatsapp_connections!.account_type,
+        connection_status: item.whatsapp_connections!.connection_status,
+        whatsapp_connection_id: item.whatsapp_connection_id,
+        archived_at: item.archived_at ?? null,
+        last_message_content: latestMessage?.content ?? null,
+        last_message_type: latestMessage?.message_type ?? null,
+        last_message_direction: latestMessage?.direction,
+        last_message_status: latestMessage?.status ?? null,
+        tag_ids: tagsByConversation.get(item.id) ?? [],
+      };
+    });
 
   return {
     mode: "supabase",

@@ -104,3 +104,14 @@ A migration 0041 não remove dados durante sua aplicação: instala guardas de e
 - O estado persistente do PostgreSQL é a fonte de verdade. Após reinicialização, o administrador deve poder retomar a purga; a trava em memória não substitui o estado persistente.
 - Monitorar logs dos dois serviços por \`connectionId\`, \`purge\`, \`timeout\`, \`storage\` e \`purge_in_progress\`, sem registrar telefone, credenciais, tokens ou conteúdo de mensagens.
 - Não remover o volume persistente nem limpar diretórios manualmente como workaround.
+
+
+## Diagnóstico e correção de lentidão na entrada — 2026-12-04
+
+- Os registros HTTP do Railway mostraram respostas de `GET /dashboard` frequentemente entre 10 e 13 segundos, com picos acima de 30 segundos. Os registros repetiam-se aproximadamente a cada 20 segundos.
+- A aplicação web está implantada na região US East (`iad`); o projeto Supabase está em São Paulo (`sa-east-1`). A documentação atual do Railway lista quatro regiões de deploy (US West, US East, EU West e Southeast Asia), sem região de São Paulo. Portanto, não foi feita uma mudança de região nem uma alteração de infraestrutura.
+- Os logs do Postgres registraram `canceling statement due to statement timeout` na consulta de `conversation_summaries`. A view executava três subconsultas correlacionadas por conversa: contagem de todas as mensagens, conteúdo da última mensagem e tipo da última mensagem.
+- Com RLS e 402 conversas, o plano de execução da view consumiu cerca de 24.000 blocos de buffer e levou aproximadamente 1,2 s na amostra. Uma consulta equivalente com `conversations`, relacionamentos e um único `LEFT JOIN LATERAL` da mensagem mais recente levou aproximadamente 12 ms e consumiu cerca de 3.000 blocos de buffer na amostra. Os valores são medições pontuais, não uma garantia de latência de rede.
+- A aplicação passa a consultar a tabela de conversas com os relacionamentos necessários e limita a relação de mensagens ao último registro. A contagem total, usada somente no perfil, é feita sob demanda e protegida por validação de conexão + RLS.
+- O refresh integral de fallback permanece como reconciliação a cada 60 segundos, somente com a aba visível; os eventos Realtime continuam atualizando a interface imediatamente.
+- Nenhuma migration, política RLS, autenticação, integração, variável Railway ou arquivo de `whatsapp-service/` foi alterado. A validação pós-publicação deve comparar novamente a duração de `/dashboard`, erros `57014` e disponibilidade dos dois canais Realtime.

@@ -94,3 +94,11 @@ A produção Supabase está em PostgreSQL 17.12. A migration `0043` foi aplicada
 em 2026-12-04 como versão remota `20261204125357`; consulta pós-aplicação
 confirmou a coluna, a RPC e a ausência de permissão para `anon`. Nenhuma conexão
 real de cliente foi usada nos testes ou no rollout.
+
+
+## Desempenho de entrada do painel
+
+- A lista principal usa `conversations` com relações `customers`, `sellers`, `whatsapp_connections` e um único item mais recente de `messages`. Isso evita executar as subconsultas de contagem e de última mensagem da view `conversation_summaries` para todas as conversas.
+- A quantidade total de mensagens é buscada apenas quando `CustomerInfoPanel` abre, por `GET /api/conversations/:id/messages?countOnly=1`. A rota exige `x-whatsapp-connection-id`, valida que a conversa pertence à conexão e deixa a RLS restringir a contagem à organização autenticada.
+- O fallback de `router.refresh()` permanece como reconciliação a cada 60 segundos, somente com a aba visível. Eventos Realtime continuam atualizando a interface imediatamente; a busca de mensagens em conversas abertas mantém o polling já existente.
+- Não há migration nem mudança de schema. A contagem e a listagem continuam sob RLS; o endpoint não retorna conteúdo de mensagens.

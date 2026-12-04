@@ -20,8 +20,8 @@ describe("server inbox query + user preference", () => {
       auth: { getUser: async () => ({ data: { user: { id: "alice", email: "alice@example.test" } } }) },
       from: (table: string) => {
         const result = { data: table === "profiles" ? { role: "admin", organization_id: "org" } : [], error: null };
-        const chain = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue(result), then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-        if (table === "conversation_summaries") { calls.eq = chain.eq; calls.in = chain.in; calls.is = chain.is; calls.not = chain.not; }
+        const chain = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue(result), then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
+        if (table === "conversations") { calls.eq = chain.eq; calls.in = chain.in; calls.is = chain.is; calls.not = chain.not; calls.limit = chain.limit; }
         return chain;
       },
     });
@@ -31,6 +31,7 @@ describe("server inbox query + user preference", () => {
     expect(data?.selectedConnectionId).toBe(connA);
     expect(calls.eq).toHaveBeenCalledWith("whatsapp_connection_id", connA);
     expect(calls.is).toHaveBeenCalledWith("archived_at", null);
+    expect(calls.limit).toHaveBeenCalledWith(1, { referencedTable: "messages" });
     expect(mocks.cookie).toHaveBeenCalledWith("cc-inbox-alice");
   });
   it("restores the user's valid saved choice including an empty connection", async () => {
