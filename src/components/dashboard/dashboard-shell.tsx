@@ -638,10 +638,13 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         }
 
         const metadataChanged = hasMetadataOnlyConversationUpdate(current, row as RealtimeConversationRow);
+        if (metadataChanged) {
+          scheduleRefresh();
+          return;
+        }
         setConversations((previous) => previous.map((item) =>
           item.id === row.id ? mergeRealtimeConversationRow(item, row as RealtimeConversationRow) : item,
         ));
-        if (metadataChanged) scheduleRefresh();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
         if (!isCurrent()) return;
