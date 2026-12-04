@@ -19,6 +19,7 @@ import {
   type LaneId,
 } from "@/lib/design";
 import { createClient } from "@/lib/supabase/client";
+import { requestServerLogout } from "@/lib/auth/logout-client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
@@ -924,17 +925,27 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   );
 
   const handleLogout = useCallback(async () => {
-    scopeActive.current = false;
-    eventGate.setActive(false);
-    activeOsNotificationsRef.current.forEach((item) => item.close());
-    activeOsNotificationsRef.current.clear();
-    if (isSupabaseConfigured()) {
-      await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-      const supabase = createClient();
-      if (supabase) await supabase.auth.signOut().catch(() => undefined);
+    try {
+      if (isSupabaseConfigured()) {
+        await requestServerLogout();
+        // O Route Handler já revogou a sessão e limpou os cookies no servidor.
+        // Esta segunda chamada sincroniza o cliente local, mas não substitui a confirmação HTTP.
+        const supabase = createClient();
+        if (supabase) await supabase.auth.signOut().catch(() => undefined);
+      }
+
+      scopeActive.current = false;
+      eventGate.setActive(false);
+      activeOsNotificationsRef.current.forEach((item) => item.close());
+      activeOsNotificationsRef.current.clear();
+      router.push("/login");
+      router.refresh();
+    } catch {
+      setToast({
+        tone: "error",
+        message: "Não foi possível encerrar sua sessão. Você continua conectado; tente novamente.",
+      });
     }
-    router.push("/login");
-    router.refresh();
   }, [router, eventGate]);
 
   const refreshConnectionsLive = useCallback(async () => {
