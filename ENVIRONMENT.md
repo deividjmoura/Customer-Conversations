@@ -66,15 +66,12 @@ demonstração. Para o modo real, veja a tabela abaixo.
 - **O que é:** chave secreta dedicada (mínimo recomendado de 32 caracteres aleatórios) para gerar digests `HMAC-SHA256` de e-mail e IP antes de consultar o rate limiter persistente no PostgreSQL (`public.consume_auth_rate_limit` / `private.auth_rate_limits`), evitando armazenar e-mails ou IPs em texto puro.
 - **Padrão:** se omitida, o servidor deriva uma chave isolada por domínio a partir de segredo disponível no runtime.
 
-### `TRUSTED_PROXY_DEPTH` e `TRUST_CLOUDFLARE_HEADERS` *(opcionais, somente servidor)*
+### `TRUST_RAILWAY_EDGE_HEADERS`, `TRUST_CLOUDFLARE_HEADERS` e `TRUSTED_PROXY_DEPTH` *(opcionais, somente servidor)*
 
-- **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`).
-- **Como funciona no Railway e atrás de proxies reversos:**
-  - Na borda HTTP pública do Railway (proxy Envoy), a plataforma anexa o IP TCP que conectou à borda do Railway como o **último salto à direita** de `X-Forwarded-For` (mantendo à esquerda quaisquer valores enviados pelo navegador).
-  - Variáveis de ambiente como `RAILWAY_ENVIRONMENT` **não** são usadas para presumir automaticamente o cabeçalho de IP, pois sozinhas não informam se existe um CDN intermediário (ex.: Cloudflare) antes do Railway — caso em que `depth=1` leria o IP compartilhado do CDN.
-  - Defina `TRUSTED_PROXY_DEPTH=1` somente quando o tráfego chegar diretamente à borda pública do Railway (ou `2` quando houver exatamente 1 proxy/CDN confiável antes da borda do Railway). O servidor lê `X-Forwarded-For` da **direita para a esquerda** (`hops[hops.length - depth]`), ignorando prefixos falsificados pelo cliente.
-  - Alternativamente, defina `TRUST_CLOUDFLARE_HEADERS=1` apenas quando a origem aceitar tráfego exclusivamente pela borda autenticada da Cloudflare (`CF-Connecting-IP`).
-- **Comportamento seguro sem IP confiável:** quando `TRUSTED_PROXY_DEPTH` / `TRUST_CLOUDFLARE_HEADERS` não estão configurados ou o cabeçalho é ausente/inválido, o sistema **não** usa bucket global compartilhado (evitando bloqueio coletivo entre usuários distintos): aplica o limite atômico individual por e-mail (`60s` de cooldown + `5` envios / `15 min`). Em produção aberta sem `TRUSTED_PROXY_DEPTH`, recomenda-se proteção complementar na borda/WAF e limites de envio do provedor SMTP / Supabase Auth.
+- **Railway:** a documentação pública recomenda `X-Real-IP` para o IP remoto; a borda HTTP pública sobrescreve esse cabeçalho. Defina `TRUST_RAILWAY_EDGE_HEADERS=1` somente após confirmar que o tráfego chega pela borda pública Railway e que os serviços no mesmo ambiente são confiáveis. Chamadas por `*.railway.internal` não passam pela sanitização da borda.
+- **Não use `TRUSTED_PROXY_DEPTH` para presumir a topologia Railway:** a plataforma não garante uma quantidade fixa de saltos em `X-Forwarded-For`. O parâmetro permanece disponível apenas para outros proxies cuja cadeia e comportamento tenham sido verificados.
+- **Cloudflare:** `TRUST_CLOUDFLARE_HEADERS=1` só deve ser usado se a origem aceitar tráfego exclusivamente pela borda autenticada da Cloudflare e a cadeia IPv4 estiver validada.
+- **Sem configuração confiável:** o sistema ignora cabeçalhos de IP e aplica apenas o limite individual por e-mail (`60s` de cooldown + `5` envios / `15 min`), sem bucket global compartilhado. Em produção aberta, complemente com limites do provedor SMTP/Supabase Auth e controles gratuitos disponíveis na borda.
 
 ---
 
