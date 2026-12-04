@@ -52,7 +52,7 @@ describe("WhatsApp presentation contract", () => {
       expect(container.querySelector('[aria-label="Enviar mensagem"]')).not.toBeNull();
       textarea.setSelectionRange(before.length, before.length);
       await act(async () => (container.querySelector('[aria-label="Inserir emoji"]') as HTMLButtonElement).click());
-      await act(async () => (container.querySelector('[aria-label="Inserir 😀"]') as HTMLButtonElement).click());
+      await act(async () => (document.body.querySelector('[aria-label="Inserir 😀"]') as HTMLButtonElement).click());
       expect(textarea.value).toBe(`${before}😀`);
       expect(send).not.toHaveBeenCalled(); expect(sendMedia).not.toHaveBeenCalled();
       await act(async () => (container.querySelector('[aria-label="Anexar arquivo"]') as HTMLButtonElement).click());
