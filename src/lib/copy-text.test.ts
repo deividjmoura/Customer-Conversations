@@ -32,7 +32,7 @@ describe("copyTextWithFallback", () => {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("permission denied")) },
     });
-    vi.spyOn(document, "execCommand").mockReturnValue(false);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn().mockReturnValue(false) });
     await expect(copyTextWithFallback("id")).resolves.toBe(false);
   });
 });
