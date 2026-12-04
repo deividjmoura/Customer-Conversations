@@ -18,8 +18,6 @@ async function as(role) {
   if (role === "service_role") {
     await c.query("set local role service_role");
     await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ role: "service_role" })]);
-  } else {
-    await c.query("set local role postgres");
   }
 }
 const one = async (sql, params) => (await c.query(sql, params)).rows[0];
