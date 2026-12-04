@@ -56,7 +56,7 @@ describe("WhatsApp presentation contract", () => {
       expect(textarea.value).toBe(`${before}😀`);
       expect(send).not.toHaveBeenCalled(); expect(sendMedia).not.toHaveBeenCalled();
       await act(async () => (container.querySelector('[aria-label="Anexar arquivo"]') as HTMLButtonElement).click());
-      expect(container.querySelector('[role="menu"]')?.className).toContain("bottom-full");
+      expect(document.body.querySelector('[role="menu"]')?.className).toContain("bottom-full");
     } finally {
       act(() => root.unmount()); container.remove(); vi.unstubAllGlobals();
     }
