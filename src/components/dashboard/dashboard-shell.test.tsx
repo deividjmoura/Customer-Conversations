@@ -29,6 +29,7 @@ describe("DashboardShell", () => {
     // Navegação simplificada, sem cabeçalho e filtros duplicados.
     expect(html).toContain('aria-label="Arquivadas"');
     expect(html).toContain('aria-label="Configurações"');
+    expect(html).toContain('aria-label="Sair da conta"');
     expect(html).not.toContain("Atendimento");
     expect(html).not.toContain(">Filtros<");
     expect(html).toContain("Demonstração");
@@ -80,6 +81,7 @@ describe("LoginPage", () => {
     expect(html).toContain("Modo de demonstração");
     expect(html).toContain("Entrar no modo de demonstração");
     expect(html).not.toContain("E-mail");
+    expect(html).not.toContain("Visão geral");
   });
 
   it("mantém um único h1 visível em todos os breakpoints (coluna aside some no mobile)", () => {

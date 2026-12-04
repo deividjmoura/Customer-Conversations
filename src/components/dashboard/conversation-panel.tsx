@@ -26,6 +26,7 @@ import {
   SplitIcon,
   VideoIcon,
   WifiOffIcon,
+  LogoutIcon,
   XIcon,
 } from "@/components/ui/icons";
 import { DropdownMenu } from "@/components/ui/menu";
@@ -56,6 +57,7 @@ interface ConversationPanelProps {
   splitMode?: boolean;
   onToggleSplit?: () => void;
   onBack: () => void;
+  onLogout?: () => void;
   onClose: () => void;
   onMinimize: () => void;
   onToggleInfo: () => void;
@@ -791,6 +793,7 @@ export function ConversationPanel({
   splitMode = false,
   onToggleSplit,
   onBack,
+  onLogout,
   onClose,
   onMinimize,
   onToggleInfo,
@@ -1023,6 +1026,7 @@ export function ConversationPanel({
               </IconButton>
             )}
             <IconButton label="Ver mídia e documentos" onClick={onToggleInfo}><ImageIcon className="h-5 w-5" /></IconButton>
+            {onLogout && <IconButton label="Sair da conta" onClick={onLogout} variant="ghost" size="icon-md" className="lg:hidden"><LogoutIcon /></IconButton>}
             <DropdownMenu label="Menu da conversa" items={[
               { label: "Informações do contato", onSelect: onToggleInfo },
               { label: "Recolher para o dock", onSelect: onMinimize },

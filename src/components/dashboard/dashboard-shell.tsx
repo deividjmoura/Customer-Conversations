@@ -42,7 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Field, TextInput } from "@/components/ui/inputs";
 import { Alert, Toast, type ToastData } from "@/components/ui/feedback";
 import { Dialog } from "@/components/ui/overlay";
-import { CheckIcon, CopyIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
+import { CheckIcon, CopyIcon, LogoutIcon, PhoneIcon, SmartphoneIcon } from "@/components/ui/icons";
 import { ArrowLeft, Columns3, Settings } from "lucide-react";
 import { AppSidebar } from "./app-sidebar";
 import { ConversationBoard } from "./conversation-board";
@@ -1327,6 +1327,15 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                 >
                   <Settings className="h-5 w-5" aria-hidden="true" />
                 </button>
+                <button
+                  type="button"
+                  aria-label="Sair da conta"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <LogoutIcon className="h-5 w-5" aria-hidden="true" />
+                  <span className="text-xs font-medium">Sair</span>
+                </button>
               </div>
               <div className="min-h-0 min-w-0 flex-1">
               <ConversationBoard
@@ -1412,6 +1421,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                         canSplit={openChatIds.length >= 2}
                         splitMode={splitMode}
                         onToggleSplit={handleToggleSplit}
+                        onLogout={() => void handleLogout()}
                         onBack={() => {
                           setSelectedId(null);
                           setInfoOpen(false);
