@@ -18,6 +18,11 @@ O CI deve concluir os jobs de TypeScript/testes/build, testes do serviço
 Baileys e auditoria PostgreSQL 16 multi-tenant/migrations. Nenhum job
 vermelho pode ser ignorado; classificar falhas preexistentes e regressões.
 
+O harness PostgreSQL aplica a ordem explícita de `supabase/migrations.order`;
+o manifesto é validado contra todos os arquivos SQL locais. Isso é obrigatório
+porque existem dois arquivos distintos com prefixo `0040` e a ordem remota
+timestampada não corresponde à ordem alfabética dos nomes.
+
 ## Cobertura de regressão adicionada nesta entrega
 
 | Área | Teste |
