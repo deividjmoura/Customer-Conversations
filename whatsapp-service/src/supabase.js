@@ -34,12 +34,13 @@ function mediaExtension(mimeType) {
   return known[String(mimeType || "").toLowerCase()] ?? null;
 }
 
-// RPCs da exclusão definitiva (0039) e os códigos de erro que elas emitem.
+// RPCs da exclusão definitiva (0039/0041) e os códigos de erro que elas emitem.
 const PURGE_RPCS = new Set([
   "protect_whatsapp_primary_connection",
   "get_whatsapp_connection_purge_state",
   "list_whatsapp_connection_media_objects",
   "purge_whatsapp_connection_data",
+  "list_whatsapp_connections_pending_deletion",
 ]);
 const PURGE_ERROR_CODES = [
   "primary_connection_protected",
@@ -230,6 +231,9 @@ export function createSupabaseRpc(config) {
     },
     listConnections() {
       return rpc("list_baileys_connections", {});
+    },
+    listDeletingConnectionIds() {
+      return rpc("list_whatsapp_connections_pending_deletion", {});
     },
     deleteUnpairedConnection(connectionId, expectedPhone) {
       return rpc("delete_unpaired_whatsapp_connection", {

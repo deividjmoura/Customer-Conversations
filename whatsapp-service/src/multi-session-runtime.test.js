@@ -2621,3 +2621,62 @@ test("falha ao registrar a principal no boot não derruba o serviço", async () 
   await runtime.init();
   assert.equal(await runtime.ensurePrimaryProtected(), false);
 });
+
+test("boot mantém conexões marcadas para exclusão bloqueadas após reinício", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: SECOND_ID, auto_connect: true }],
+  });
+  supabase.listDeletingConnectionIds = async () => [{ connection_id: SECOND_ID }];
+  await runtime.init();
+  assert.equal(runtime.isPurgeLocked(SECOND_ID), true);
+  assert.equal(runtime.sessions.has(SECOND_ID), false);
+  await runtime.shutdown();
+});
+
+
+
+test("purge integral processa conexões secundárias antes da principal e valida a lista", async () => {
+  const organizationId = "405522e8-56f4-4af5-9bf6-a90cd0e3f754";
+  const runtime = new MultiSessionRuntime({
+    config: { authDir: "/tmp/cc-org-purge-test", connectionId: LEGACY_ID, multiSession: true, managedConnectionIds: [] },
+    supabase: {},
+    logger: silentLogger,
+  });
+  const calls = [];
+  const stopped = [];
+  runtime.stopSessionForPurge = async (id) => {
+    assert.equal(runtime.isPurgeLocked(id), true);
+    stopped.push(id);
+    return { status: "ok", wasActive: true };
+  };
+  runtime.purgeConnection = async (id, phone, options) => {
+    assert.ok([LEGACY_ID, SECOND_ID].every((target) => runtime.isPurgeLocked(target)));
+    calls.push({ id, phone, options });
+    return { complete: true };
+  };
+
+  const result = await runtime.purgeOrganizationConnections(organizationId, [
+    { id: LEGACY_ID, phone_number: `+${MAIN_PHONE}` },
+    { id: SECOND_ID, phone_number: `+${SECOND_PHONE}` },
+  ]);
+
+  assert.equal(result.complete, true);
+  assert.deepEqual(stopped.sort(), [LEGACY_ID, SECOND_ID].sort());
+  assert.deepEqual(calls.map((item) => item.id), [SECOND_ID, LEGACY_ID]);
+  assert.ok(calls.every((item) => item.options.organizationDeletion === true));
+
+  await assert.rejects(
+    () => runtime.purgeOrganizationConnections(organizationId, [
+      { id: SECOND_ID, phone_number: `+${SECOND_PHONE}` },
+      { id: SECOND_ID, phone_number: `+${SECOND_PHONE}` },
+    ]),
+    (error) => error.code === "invalid_organization_purge",
+  );
+  await assert.rejects(
+    () => runtime.purgeOrganizationConnections(organizationId, [
+      { id: SECOND_ID, phone_number: "telefone-inválido" },
+    ]),
+    (error) => error.code === "invalid_organization_purge",
+  );
+});

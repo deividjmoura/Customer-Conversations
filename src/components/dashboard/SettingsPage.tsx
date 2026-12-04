@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { OrganizationDeleteDialog } from "./organization-delete-dialog";
 import { Bell, LockKeyhole, MessageSquare, Plug, UserRound } from "lucide-react";
 import type { ConnectionOverview, ConversationTag } from "@/lib/types";
 import { CONNECTION_STATUS_LABELS } from "@/lib/types";
@@ -26,6 +27,7 @@ export interface SettingsPageProps {
   wallpaper: WallpaperChoice; onWallpaperChange: (value: WallpaperChoice) => void;
   phoneScope: PhoneScope; onPhoneScopeChange: (value: PhoneScope) => void;
   filters: ConversationFilters; onFiltersChange: (value: ConversationFilters) => void; onClearFilters: () => void;
+  onAccountDeleted: () => void;
 }
 const TABS = [
   { id: "account", title: "Conta e perfil", Icon: UserRound },
@@ -39,8 +41,9 @@ type Tab = typeof TABS[number]["id"];
 /** Settings façade delegates all server mutations to the existing audited modules. No second session engine. */
 export function SettingsPage(props: SettingsPageProps) {
   const [tab, setTab] = useState<Tab>("account");
+  const [deleteOrganizationOpen, setDeleteOrganizationOpen] = useState(false);
   const launch = (action: () => void) => { props.onClose(); action(); };
-  return <Dialog open={props.open} onClose={props.onClose} title="Configurações" size="xl" className="wa-workspace" description="Preferências de atendimento e ferramentas da organização.">
+  return <><Dialog open={props.open} onClose={props.onClose} title="Configurações" size="xl" className="wa-workspace" description="Preferências de atendimento e ferramentas da organização.">
     <div className="grid min-h-[380px] min-w-0 gap-5 md:grid-cols-[190px_minmax(0,1fr)]">
       <div role="tablist" aria-label="Seções de configurações" className="flex gap-1 overflow-x-auto md:flex-col">
         {TABS.map(({ id, title, Icon }, index) => <button key={id} id={`settings-tab-${id}`} role="tab" type="button" aria-selected={tab === id} aria-controls={`settings-panel-${tab}`} tabIndex={tab === id ? 0 : -1}
@@ -59,6 +62,11 @@ export function SettingsPage(props: SettingsPageProps) {
           <h3 className="text-lg font-medium text-ink">Conta e perfil</h3>
           <dl className="space-y-3 text-body"><div><dt className="text-ink-3">Conta autenticada</dt><dd className="mt-1 break-all text-ink">{props.userEmail ?? "Demonstração"}</dd></div><div><dt className="text-ink-3">Permissão</dt><dd className="mt-1 text-ink">{props.isAdmin ? "Administrador" : "Membro"}</dd></div></dl>
           <p className="text-body leading-6 text-ink-2">O nome comercial e o recado da conta são gerenciados no aplicativo WhatsApp. Esta integração não publica alterações de perfil.</p>
+          {props.mode === "supabase" && props.isAdmin && <div className="mt-6 space-y-2 border-t border-danger/30 pt-4">
+            <h4 className="text-sm font-semibold text-danger">Zona de exclusão</h4>
+            <p className="text-sm leading-5 text-ink-2">Apaga a organização inteira, todos os números WhatsApp, conversas, arquivos e contas de todos os membros.</p>
+            <Button variant="danger" size="sm" onClick={() => setDeleteOrganizationOpen(true)}>Excluir organização e todas as contas</Button>
+          </div>}
         </>}
         {tab === "connections" && <>
           <h3 className="text-lg font-medium text-ink">Conexões WhatsApp</h3>
@@ -96,5 +104,5 @@ export function SettingsPage(props: SettingsPageProps) {
         </>}
       </section>
     </div>
-  </Dialog>;
+  </Dialog><OrganizationDeleteDialog open={deleteOrganizationOpen} onClose={() => setDeleteOrganizationOpen(false)} onDeleted={props.onAccountDeleted} /></>;
 }

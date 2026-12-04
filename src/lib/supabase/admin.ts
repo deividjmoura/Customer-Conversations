@@ -11,7 +11,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  * Use somente em rotas server-side estritamente escopadas para RPCs
  * exclusivas de `service_role`:
  *   1. solicitação/execução de exclusão definitiva de conexão WhatsApp (`0039`);
- *   2. consumo atômico do rate limit de autenticação (`public.consume_auth_rate_limit` em `0040`).
+ *   2. consumo atômico do rate limit de autenticação (`public.consume_auth_rate_limit` em `0040`);
+ *   3. exclusão integral retomável de organização e usuários Auth (`0041`).
  */
 export function createAdminClient(): SupabaseClient | null {
   if (typeof window !== "undefined") {
