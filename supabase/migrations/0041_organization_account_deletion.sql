@@ -157,9 +157,19 @@ begin
     if exists (
       select 1 from public.messages m
       where m.organization_id <> p_organization_id
-        and m.media_url like v_connection.id::text || '/%'
+        and m.media_storage_path like v_connection.id::text || '/%'
+    ) or exists (
+      select 1 from public.messages m
+      join public.conversations c on c.id = m.conversation_id
+      where c.whatsapp_connection_id = v_connection.id
+        and (c.organization_id <> p_organization_id or m.organization_id <> p_organization_id)
+    ) or exists (
+      select 1 from public.messages m
+      join public.conversations c on c.id = m.conversation_id
+      where m.origin_connection_id = v_connection.id
+        and c.organization_id <> p_organization_id
     ) then
-      v_blockers := array_append(v_blockers, 'cross_tenant_media_reference');
+      v_blockers := array_append(v_blockers, 'cross_tenant_message_reference');
     end if;
   end loop;
   return jsonb_build_object(
@@ -239,7 +249,17 @@ begin
       ) or exists (
         select 1 from public.messages m
         where m.organization_id <> v_org.id
-          and m.media_url like v_connection.id::text || '/%'
+          and m.media_storage_path like v_connection.id::text || '/%'
+      ) or exists (
+        select 1 from public.messages m
+        join public.conversations c on c.id = m.conversation_id
+        where c.whatsapp_connection_id = v_connection.id
+          and (c.organization_id <> v_org.id or m.organization_id <> v_org.id)
+      ) or exists (
+        select 1 from public.messages m
+        join public.conversations c on c.id = m.conversation_id
+        where m.origin_connection_id = v_connection.id
+          and c.organization_id <> v_org.id
       ) then
         raise exception 'organization_cross_tenant_reference' using errcode = '55000';
       end if;
@@ -352,7 +372,7 @@ begin
   v_report := private.whatsapp_connection_purge_report(v_row.id);
   if exists (
     select 1 from jsonb_array_elements_text(coalesce(v_report -> 'blockers', '[]'::jsonb)) b
-    where (not v_organization_deleting) or b = 'cross_tenant_conversations'
+    where (not v_organization_deleting) or b in ('cross_tenant_conversations', 'cross_tenant_message_reference')
   ) then
     raise exception 'purge_blocked' using errcode = '55000', detail = v_report::text;
   end if;
