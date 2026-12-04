@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "./overlay";
@@ -56,4 +56,52 @@ describe("Dialog browser history", () => {
     expect(window.history.state).toEqual({ root: true });
     expect(document.body.querySelector('[role="dialog"]')).toBeTruthy();
   });
+  
+  it("mantém o diálogo de conexões aberto e limpa a entrada do modal pai na transição", async () => {
+    function TransitionHarness() {
+      const [settingsOpen, setSettingsOpen] = useState(true);
+      const [connectionsOpen, setConnectionsOpen] = useState(false);
+      const skipHistoryBackOnCloseRef = useRef(false);
+      return (
+        <>
+          <Dialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            skipHistoryBackOnCloseRef={skipHistoryBackOnCloseRef}
+            title="Configurações"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                skipHistoryBackOnCloseRef.current = true;
+                setSettingsOpen(false);
+                setConnectionsOpen(true);
+              }}
+            >
+              Gerenciar conexões
+            </button>
+          </Dialog>
+          <Dialog
+            open={connectionsOpen}
+            onClose={() => setConnectionsOpen(false)}
+            title="Conexões WhatsApp"
+          >
+            Opções das conexões
+          </Dialog>
+        </>
+      );
+    }
+
+    await act(async () => root.render(<TransitionHarness />));
+    const trigger = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.includes("Gerenciar conexões"));
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain("Conexões WhatsApp");
+    expect(document.body.textContent).toContain("Opções das conexões");
+    expect(window.history.state.__ccDialogHistoryId).toBeTruthy();
+  });
+
 });

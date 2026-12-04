@@ -7,6 +7,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Transição de Configurações para Gerenciar conexões: remove a entrada de histórico do modal pai de forma síncrona, sem emitir `popstate` que feche o modal recém-aberto; o botão Voltar continua funcionando nos dois diálogos.
 - Recuperação de anexos expirados na Baileys 7.0.0: lê `Boom.output.statusCode` para acionar reupload em 404/410 e, em 403, somente quando o parâmetro de expiração `oe` do URL efetivamente solicitado já venceu.
 - Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
 
