@@ -99,7 +99,7 @@ export function mediaFailureDiagnostic(error, stage, message) {
   ).find((value) => Number.isInteger(value) && value >= 100 && value <= 599);
   const retryResult = chain.map((entry) => {
     if (typeof entry.message !== "string") return null;
-    return /^Media re-upload failed by device \( (SUCCESS|DECRYPTION_ERROR|NOT_FOUND|GENERAL_ERROR) \)$/.exec(entry.message)?.[1] ?? null;
+    return /^Media re-upload failed by device \((SUCCESS|DECRYPTION_ERROR|NOT_FOUND|GENERAL_ERROR)\)$/.exec(entry.message)?.[1] ?? null;
   }).find(Boolean) ?? null;
   const keyShape = mediaKeyShape(message);
 
