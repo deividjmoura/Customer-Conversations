@@ -169,7 +169,7 @@ export function EmailAuthScreen({
       setCooldownSeconds(
         typeof payload.cooldownSeconds === "number" && payload.cooldownSeconds > 0
           ? payload.cooldownSeconds
-          : 20,
+          : 60,
       );
     } catch {
       setError(
