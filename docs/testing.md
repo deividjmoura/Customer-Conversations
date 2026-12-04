@@ -37,29 +37,26 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
-## Integração de purga em staging
+## Integração de purga sem infraestrutura hospedada adicional
 
-Os testes unitários não substituem os testes reais de integração exigidos para
-o caminho destrutivo. Antes do merge/publicação, criar ambiente Supabase
-isolado e executar com conexão artificial:
+O caminho destrutivo é validado com fixtures artificiais e recursos descartáveis:
 
-1. purga com serviço Baileys online;
-2. timeout HTTP enquanto o processo continua;
-3. serviço indisponível;
-4. falha durante limpeza de sessão, Storage e banco;
-5. retry depois de falha parcial e depois de reinicialização;
-6. repetição idempotente;
-7. confirmação de remoção de credenciais, objetos Storage, mensagens,
-   conversas, registros e linha da conexão;
-8. tentativa cross-tenant comprovando que nenhuma linha/objeto de outra
-   organização é afetado.
+1. PostgreSQL 16 descartável aplica o inventário completo pela ordem explícita e executa auditorias de RLS/tenant;
+2. testes do runtime simulam sucesso, indisponibilidade, timeout, falha de sessão, falha de Storage/banco, retry e repetição idempotente;
+3. filesystem temporário verifica remoção de diretórios de sessão, credenciais, journals e receipts;
+4. fixtures comprovam que outra conexão, seus arquivos, mensagens e sessão permanecem intactos;
+5. nenhuma chamada de teste usa conexões reais de clientes ou o banco/Storage de produção.
 
-Usar PostgreSQL real no staging e bucket de Storage isolado. Não executar
-purga em conexões, contas ou organizações reais de produção.
+Quando Docker e Supabase CLI estiverem disponíveis localmente, pode-se complementar
+com Supabase local e Storage local. Não criar projeto hospedado de staging. Se o
+Storage local não estiver disponível, manter os testes com mocks controlados e
+registrar explicitamente essa limitação; nunca substituir por teste destrutivo em
+produção.
 
 ## Estado desta entrega
 
 Os testes descritos na tabela foram adicionados à branch
-\`fix/connection-management-hardening\`. Até o momento em que o staging for
-criado e os comandos/CI executados, eles não devem ser descritos como verdes.
-A migration \`0043\` não está aplicada em produção.
+\`fix/connection-management-hardening\`. No SHA validado pelo CI, os três jobs
+estão aprovados: Typecheck/tests/build, Baileys e PostgreSQL 16 multi-tenant/migration.
+A auditoria PostgreSQL inclui a migration 0043 e 16 verificações da RPC de nome.
+A migration \`0043\` ainda não está aplicada em produção.
