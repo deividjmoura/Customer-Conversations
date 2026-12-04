@@ -30,9 +30,10 @@ Uma interface **SaaS profissional** com três áreas:
 - **C. Informações do cliente** (lateral direita): nome, telefone,
   vendedor, última interação, quantidade de mensagens, status e
   **etiquetas** da conversa.
-- **Conexões**: cada número WhatsApp tem sessão própria; o administrador
-  pode parear, desconectar (sem excluir nada) e reconectar um número sem
-  afetar os outros.
+- **Conexões**: cada número WhatsApp tem sessão própria e pode receber
+  um nome visual personalizado (sempre exibido junto ao telefone); o
+  administrador pode parear, renomear, desconectar, reconectar e retomar
+  exclusões definitivas parciais sem afetar outras conexões.
 - **Etiquetas** e **respostas rápidas**: CRUD por organização; `/` no campo
   de rascunho abre sugestões (inserir nunca envia).
 
@@ -55,6 +56,8 @@ O projeto roda automaticamente em um dos dois modos:
 - **[docs/railway-operations.md](./docs/railway-operations.md)** — inventário da
   produção no Railway, checklist de verificação e recomendação sobre o serviço
   de referência `conversations`.
+- **[docs/architecture/connection-management.md](./docs/architecture/connection-management.md)** — arquitetura, ownership multi-tenant, nomes e exclusão retomável de conexões.
+- **[docs/navigation-and-auth.md](./docs/navigation-and-auth.md)** — histórico Voltar/Avançar, diálogos e encerramento de sessão.
 - **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
   — ordem de aplicação das migrações, deploy, verificação e rollback do
   pareamento por número.
@@ -133,7 +136,13 @@ Estrutura em `supabase/migrations/`:
 | `0031`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
 | `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
-| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256`, trilha imutável `legal_acceptances` com versões vigentes em `private.legal_document_versions`, aceite jurídico obrigatório validado no banco e rate limit atômico em PostgreSQL (`private.auth_rate_limits`, RPC somente `service_role`). |
+| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail, convites, aceites legais e rate limit atômico em PostgreSQL. |
+| `0040_backfill_legacy_message_origin.sql` | Backfill conservador da origem de mensagens históricas; registros sem origem comprovável permanecem sem atribuição. |
+| `0041_organization_account_deletion.sql` | Exclusão integral, retomável e multi-tenant da organização e contas associadas. |
+| `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK de aceites legais para a exclusão integral da organização. |
+| `0043_whatsapp_connection_display_name.sql` | Adiciona nome visual opcional por conexão e RPC de renomeação restrita ao admin da mesma organização (pendente de staging/produção). |
+
+**Histórico de migrations:** os dois arquivos locais com prefixo `0040` são migrations distintas, já registradas no Supabase em versões timestampadas diferentes. O histórico remoto registra primeiro `0040_email_auth_provisioning_and_consents` e depois `0040_backfill_legacy_message_origin`. Não renumerar, sobrescrever ou reordenar silenciosamente esses arquivos.
 
 Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
 
