@@ -16,7 +16,7 @@ const TOKEN = "secret-pairing-token";
 const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 
 function createFakeRuntime() {
-  const calls = { pairing: [], send: [], sendMedia: [], status: [] };
+  const calls = { pairing: [], send: [], sendMedia: [], status: [], organizationPurges: [] };
   let pairingBehavior = async (connectionId, phone) => ({
     code: `CODE-${phone.slice(-4)}`,
     expiresInSeconds: 60,
@@ -69,6 +69,10 @@ function createFakeRuntime() {
     async sendMedia(connectionId, phone, payload) {
       calls.sendMedia.push({ connectionId, phone, payload });
       return { messageId: `MEDIA-${calls.sendMedia.length}`, mediaStored: true };
+    },
+    async purgeOrganizationConnections(organizationId, connections) {
+      calls.organizationPurges.push({ organizationId, connections });
+      return { ok: true, complete: true, organizationId, purgedConnections: connections.length };
     },
     async listStatus() {
       return [];
@@ -527,6 +531,50 @@ test("purge: exige token, confirmação explícita e telefone; repassa relatóri
     assert.equal(partial.payload.complete, false);
     assert.equal(partial.payload.failedLayer, "storage");
     assert.equal(partial.payload.retryable, true);
+  } finally {
+    server.close();
+  }
+});
+
+
+test("exclusão integral de organização exige bearer e confirmação e encaminha a lista", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const organizationId = "405522e8-56f4-4af5-9bf6-a90cd0e3f754";
+    const connections = [{ id: SECOND_ID, phone_number: "+5547992209877" }];
+    const unauthorized = await call(server, `/organizations/${organizationId}/purge`, {
+      headers: { "content-type": "application/json" },
+      body: { confirm: true, connections },
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const missingConfirmation = await call(server, `/organizations/${organizationId}/purge`, {
+      body: { connections },
+    });
+    assert.equal(missingConfirmation.status, 400);
+    assert.equal(missingConfirmation.payload.code, "organization_purge_confirmation_required");
+
+    const accepted = await call(server, `/organizations/${organizationId}/purge`, {
+      body: { confirm: true, connections },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.payload.complete, true);
+    assert.deepEqual(runtime.calls.organizationPurges, [{ organizationId, connections }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("exclusão integral recusa identificador de organização inválido", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const result = await call(server, "/organizations/not-a-uuid/purge", {
+      body: { confirm: true, connections: [] },
+    });
+    assert.equal(result.status, 400);
+    assert.equal(result.payload.code, "invalid_organization_id");
   } finally {
     server.close();
   }
