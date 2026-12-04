@@ -109,6 +109,35 @@ export async function POST(request: NextRequest) {
   let requestPayload: Record<string, unknown> | null = null;
 
   if (profile?.role === "admin" && profile.organization_id) {
+    const { data: existingJob, error: existingJobError } = await admin
+      .from("organization_deletion_jobs")
+      .select("state")
+      .eq("organization_id", profile.organization_id)
+      .neq("state", "complete")
+      .maybeSingle();
+    if (existingJobError) return json({ error: "Não foi possível verificar o estado da exclusão.", code: "deletion_job_unavailable" }, 503);
+
+    if (!existingJob || existingJob.state === "connections_pending") {
+      const service = getServiceConfig();
+      if (!service.url || !service.token) {
+        return json({ error: "O serviço WhatsApp precisa estar atualizado e disponível antes de iniciar a exclusão. Nenhum dado foi removido.", code: "service_not_ready" }, 503);
+      }
+      try {
+        const readiness = await fetch(`${service.url}/organizations/${profile.organization_id}/purge`, {
+          method: "GET",
+          headers: { authorization: `Bearer ${service.token}` },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        });
+        const readinessBody = await readiness.json().catch(() => ({})) as Record<string, unknown>;
+        if (!readiness.ok || readinessBody.organizationPurge !== true || readinessBody.available !== true) {
+          return json({ error: "O serviço WhatsApp ainda não oferece suporte à exclusão integral. Nenhum dado foi removido; aguarde a atualização do serviço.", code: "service_not_ready" }, 503);
+        }
+      } catch {
+        return json({ error: "O serviço WhatsApp está indisponível. Nenhum dado foi removido; tente novamente quando estiver online.", code: "service_not_ready" }, 503);
+      }
+    }
+
     const { data, error } = await admin.rpc("request_organization_deletion", {
       p_requested_by: user.id,
       p_expected_slug: body.expectedSlug.trim(),
