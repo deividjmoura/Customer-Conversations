@@ -65,6 +65,7 @@ Os testes descritos na tabela foram adicionados à branch
   integralmente na ordem explícita; auditoria de purga com 88 verificações,
   rename com 16 verificações e auditorias RLS/tenant complementares.
 
-A produção Supabase também está em PostgreSQL 17.12. A migration
-\`0043\` ainda não está aplicada em produção; a lista remota termina na
-\`0042\`.
+A produção Supabase está em PostgreSQL 17.12. A migration `0043` foi aplicada
+em 2026-12-04 como versão remota `20261204125357`; consulta pós-aplicação
+confirmou a coluna, a RPC e a ausência de permissão para `anon`. Nenhuma conexão
+real de cliente foi usada nos testes ou no rollout.
