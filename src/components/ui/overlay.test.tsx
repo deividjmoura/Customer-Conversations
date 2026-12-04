@@ -56,4 +56,50 @@ describe("Dialog browser history", () => {
     expect(window.history.state).toEqual({ root: true });
     expect(document.body.querySelector('[role="dialog"]')).toBeTruthy();
   });
+  
+  it("mantém o diálogo de conexões aberto ao trocar diretamente de Configurações", async () => {
+    function TransitionHarness() {
+      const [settingsOpen, setSettingsOpen] = useState(true);
+      const [connectionsOpen, setConnectionsOpen] = useState(false);
+      return (
+        <>
+          <Dialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            historyAware={false}
+            title="Configurações"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setConnectionsOpen(true);
+              }}
+            >
+              Gerenciar conexões
+            </button>
+          </Dialog>
+          <Dialog
+            open={connectionsOpen}
+            onClose={() => setConnectionsOpen(false)}
+            title="Conexões WhatsApp"
+          >
+            Opções das conexões
+          </Dialog>
+        </>
+      );
+    }
+
+    await act(async () => root.render(<TransitionHarness />));
+    const trigger = document.body.querySelector("button");
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain("Conexões WhatsApp");
+    expect(document.body.textContent).toContain("Opções das conexões");
+    expect(window.history.state.__ccDialogHistoryId).toBeTruthy();
+  });
+
 });
