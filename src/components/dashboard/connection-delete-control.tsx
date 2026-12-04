@@ -81,7 +81,7 @@ export function ConnectionDeleteControl({
   return (
     <>
       <DropdownMenu
-        label={`Mais ações para ${prettyPhone(connection.phone_number)}`}
+        label={`Mais ações para ${connectionLabel}`}
         items={menuItems}
       />
 
