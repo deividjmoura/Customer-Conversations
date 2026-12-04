@@ -503,7 +503,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
   it("limita a solicitação integral ao service_role e revalida admin + slug no banco", () => {
     const body = functionBody(sql0041, "create or replace function public.request_organization_deletion(");
     expect(body).toContain("coalesce(current_setting('role', true), '') <> 'service_role'");
-    expect(body).toContain("v_profile.role is distinct from 'admin'");
+    expect(body).toContain("v_org.owner_user_id is distinct from p_requested_by");
     expect(body).toContain("v_org.slug is distinct from btrim(p_expected_slug)");
     expect(sql0041).toContain("grant execute on function public.request_organization_deletion(uuid, text) to service_role;");
     expect(sql0041).toContain("revoke all on function public.request_organization_deletion(uuid, text) from public, anon, authenticated;");
