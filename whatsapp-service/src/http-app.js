@@ -290,7 +290,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
     if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized", code: "unauthorized" });
 
-    const organizationPurge = /^\\/organizations\\/([^/]+)\\/purge\\/?$/.exec(path);
+    const organizationPurge = /^\/organizations\/([^/]+)\/purge\/?$/.exec(path);
     if (organizationPurge && request.method === "POST") {
       if (!isConnectionId(organizationPurge[1])) {
         return sendJson(response, 400, { error: "Identificador de organização inválido.", code: "invalid_organization_id" });
