@@ -69,7 +69,7 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
   const blocked = preflight?.blockers.includes("cross_tenant_conversations") === true;
   const canDelete = Boolean(preflight?.organizationSlug)
     && typedSlug.trim() === preflight?.organizationSlug
-    && acknowledged && !busy && !loading && !blocked && !failure;
+    && acknowledged && !busy && !loading && !blocked;
 
   const remove = async () => {
     if (!canDelete || !preflight) return;
@@ -140,7 +140,7 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
             <strong className="block break-all font-mono text-ink">{preflight.organizationSlug}</strong>
             <input
               value={typedSlug}
-              onChange={(event) => setTypedSlug(event.target.value)}
+              onChange={(event) => { setTypedSlug(event.target.value); setFailure(null); }}
               autoComplete="off"
               spellCheck={false}
               className="h-11 w-full rounded-md border border-line bg-surface px-3 font-mono text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-primary"
