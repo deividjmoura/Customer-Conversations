@@ -12,6 +12,19 @@ export const maxDuration = 300;
 const NO_STORE = { "cache-control": "no-store" };
 const json = (body: Record<string, unknown>, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
 
+async function deleteAuthUserIfPresent(admin: NonNullable<ReturnType<typeof createAdminClient>>, userId: string) {
+  const lookup = await admin.auth.admin.getUserById(userId);
+  if (lookup.error) {
+    const code = String((lookup.error as { code?: string }).code ?? "");
+    const message = lookup.error.message.toLowerCase();
+    if (lookup.error.status === 404 || code === "user_not_found" || message.includes("user not found")) return null;
+    return lookup.error;
+  }
+  if (!lookup.data.user) return null;
+  const removed = await admin.auth.admin.deleteUser(userId);
+  return removed.error;
+}
+
 type DeletionJob = {
   id: string;
   organization_id: string;
@@ -170,7 +183,7 @@ export async function POST(request: NextRequest) {
   if (job.state === "auth_cleanup_pending") {
     const remaining = [...(job.remaining_user_ids ?? job.member_user_ids)].filter((id) => id !== job.owner_user_id);
     for (const memberId of remaining) {
-      const { error } = await admin.auth.admin.deleteUser(memberId);
+      const error = await deleteAuthUserIfPresent(admin, memberId);
       if (error) {
         const keep = remaining.slice(remaining.indexOf(memberId));
         await admin.from("organization_deletion_jobs").update({
@@ -192,7 +205,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (job.state === "owner_cleanup_pending") {
-    const { error } = await admin.auth.admin.deleteUser(job.owner_user_id);
+    const error = await deleteAuthUserIfPresent(admin, job.owner_user_id);
     if (error) {
       await admin.from("organization_deletion_jobs").update({ last_error_code: "owner_auth_delete_failed", updated_at: new Date().toISOString() }).eq("id", job.id);
       return json({ error: "A organização e os membros foram removidos, mas a conta administradora ainda não foi excluída. A operação pode ser retomada.", code: "owner_auth_delete_failed", complete: false }, 503);
