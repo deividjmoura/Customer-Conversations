@@ -1529,7 +1529,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         </div>
       )}
 
-      <SettingsPage open={settingsOpen} onClose={() => setSettingsOpen(false)} userEmail={data.userEmail} isAdmin={data.isAdmin} mode={data.mode}
+      <SettingsPage onAccountDeleted={() => void handleLogout()} open={settingsOpen} onClose={() => setSettingsOpen(false)} userEmail={data.userEmail} isAdmin={data.isAdmin} mode={data.mode}
         connections={connections} serviceAvailable={serviceAvailable} quickReplyCount={quickReplies.length} tags={tags}
         onOpenConnections={() => setConnectionsOpen(true)} onOpenPairing={() => openPairing()} onOpenQuickReplies={() => setQuickRepliesOpen(true)}
         preferences={notificationPreferences} onPreferencesChange={handleNotificationPreferencesChange} permission={notificationPermission}
