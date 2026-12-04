@@ -61,10 +61,9 @@ Seguir `whatsapp-service/docs/multi-session-rollout.md`:
 
 ## IP do cliente e rate limit de autenticação (web)
 
-- **O que o Railway fornece:** a borda HTTP pública do Railway (proxy Envoy) acrescenta o IP TCP que se conectou à borda como **último item à direita** de `X-Forwarded-For`. Valores à esquerda podem ter sido enviados pelo próprio navegador e nunca são confiáveis. O app não presume essa topologia a partir de `RAILWAY_ENVIRONMENT`/`RAILWAY_SERVICE_ID`.
-- **Configuração explícita (requer autorização do titular; nada foi alterado no Railway nesta entrega):**
-  - tráfego direto na borda do Railway → `TRUSTED_PROXY_DEPTH=1`;
-  - exatamente 1 CDN/proxy confiável antes do Railway → `TRUSTED_PROXY_DEPTH=2`, ou `TRUST_CLOUDFLARE_HEADERS=1` somente se a origem aceitar tráfego exclusivamente pela Cloudflare.
-- **Sem configuração (padrão atual):** nenhum cabeçalho de IP é usado e não existe bucket global compartilhado; vale o limite individual por e-mail (`60s` de cooldown e `5` envios a cada `15 min`). Proteção complementar recomendada: WAF/limite na borda e limites de envio do SMTP/Supabase Auth.
+- **Domínio verificado no Railway:** o serviço web possui somente o domínio gerado `customer-conversations-prod.up.railway.app`; não há custom domain cadastrado no serviço. Portanto, não há CDN externo configurado neste serviço pelo Railway.
+- **Cabeçalho correto:** a documentação pública Railway recomenda `X-Real-IP`, sobrescrito pela borda HTTP pública. A plataforma não garante quantidade fixa de saltos em `X-Forwarded-For`; não definir `TRUSTED_PROXY_DEPTH=1/2` para esta topologia.
+- **Configuração opcional:** `TRUST_RAILWAY_EDGE_HEADERS=1` habilita o uso de `X-Real-IP`. Só ativar quando o acesso à rota vier pela borda pública e os serviços no mesmo ambiente forem considerados confiáveis. Tráfego privado `*.railway.internal` não recebe sanitização dos cabeçalhos.
+- **Estado seguro até validação operacional:** manter `TRUST_RAILWAY_EDGE_HEADERS` ausente; sem IP confiável, o rate limit individual por e-mail (cooldown de 60s e 5 solicitações por 15 min) continua ativo, sem bucket global. A proteção por IP fica desativada intencionalmente.
 - **Segredo obrigatório:** `SUPABASE_SERVICE_ROLE_KEY` precisa estar presente no serviço web (nunca como `NEXT_PUBLIC_*`), pois a RPC `consume_auth_rate_limit` é exclusiva de `service_role`; sem ela, `POST /api/auth/magic-link` responde `503` (fail-closed).
-- **Verificação antes de definir `TRUSTED_PROXY_DEPTH`:** confirmar no painel do Railway e no DNS se existe CDN à frente do domínio (pendente de confirmação pelo titular).
+- **Proteção gratuita complementar:** avaliar limites gratuitos do Supabase Auth e controles de borda disponíveis no plano Railway; não presumir que exista WAF gratuito habilitado.
