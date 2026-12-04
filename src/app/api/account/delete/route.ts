@@ -235,6 +235,12 @@ export async function POST(request: NextRequest) {
     }
     const { error: completeError } = await admin.from("organization_deletion_jobs").update({
       state: "complete",
+      organization_id: "00000000-0000-0000-0000-000000000000",
+      requested_by: "00000000-0000-0000-0000-000000000000",
+      organization_name: "Excluída",
+      organization_slug: "excluida",
+      owner_user_id: "00000000-0000-0000-0000-000000000000",
+      member_user_ids: [],
       remaining_user_ids: [],
       last_error_code: null,
       completed_at: new Date().toISOString(),
