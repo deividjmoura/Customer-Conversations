@@ -55,8 +55,16 @@ describe("WhatsApp presentation contract", () => {
       await act(async () => (document.body.querySelector('[aria-label="Inserir 😀"]') as HTMLButtonElement).click());
       expect(textarea.value).toBe(`${before}😀`);
       expect(send).not.toHaveBeenCalled(); expect(sendMedia).not.toHaveBeenCalled();
-      await act(async () => (container.querySelector('[aria-label="Anexar arquivo"]') as HTMLButtonElement).click());
-      expect(document.body.querySelector('[role="menu"]')?.className).toContain("bottom-full");
+      const attachButton = container.querySelector('[aria-label="Anexar arquivo"]') as HTMLButtonElement;
+      const menuAnchor = attachButton.parentElement as HTMLElement;
+      Object.defineProperty(menuAnchor, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ top: 720, bottom: 760, left: 16, right: 56, width: 40, height: 40, x: 16, y: 720, toJSON: () => ({}) }),
+      });
+      await act(async () => attachButton.click());
+      const attachmentMenu = document.body.querySelector('[role="menu"]') as HTMLDivElement;
+      expect(attachmentMenu.className).toContain("fixed");
+      expect(Number.parseFloat(attachmentMenu.style.top)).toBeLessThan(720);
     } finally {
       act(() => root.unmount()); container.remove(); vi.unstubAllGlobals();
     }
