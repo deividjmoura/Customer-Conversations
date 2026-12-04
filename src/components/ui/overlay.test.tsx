@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "./overlay";
@@ -61,7 +61,7 @@ describe("Dialog browser history", () => {
     function TransitionHarness() {
       const [settingsOpen, setSettingsOpen] = useState(true);
       const [connectionsOpen, setConnectionsOpen] = useState(false);
-      const skipHistoryBackOnCloseRef = { current: false };
+      const skipHistoryBackOnCloseRef = useRef(false);
       return (
         <>
           <Dialog
@@ -93,7 +93,7 @@ describe("Dialog browser history", () => {
     }
 
     await act(async () => root.render(<TransitionHarness />));
-    const trigger = document.body.querySelector("button");
+    const trigger = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.includes("Gerenciar conexões"));
     expect(trigger).toBeTruthy();
     await act(async () => {
       trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
