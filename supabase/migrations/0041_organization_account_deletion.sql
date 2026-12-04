@@ -154,6 +154,13 @@ begin
     from unnest(v_blockers || array(
       select jsonb_array_elements_text(coalesce(v_report -> 'blockers', '[]'::jsonb))
     )) item;
+    if exists (
+      select 1 from public.messages m
+      where m.organization_id <> p_organization_id
+        and m.media_url like v_connection.id::text || '/%'
+    ) then
+      v_blockers := array_append(v_blockers, 'cross_tenant_media_reference');
+    end if;
   end loop;
   return jsonb_build_object(
     'organizationId', v_org.id,
@@ -229,6 +236,10 @@ begin
       if exists (
         select 1 from jsonb_array_elements_text(coalesce(v_report -> 'blockers', '[]'::jsonb)) b
         where b = 'cross_tenant_conversations'
+      ) or exists (
+        select 1 from public.messages m
+        where m.organization_id <> v_org.id
+          and m.media_url like v_connection.id::text || '/%'
       ) then
         raise exception 'organization_cross_tenant_reference' using errcode = '55000';
       end if;
