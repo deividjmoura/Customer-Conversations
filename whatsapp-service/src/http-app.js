@@ -157,6 +157,25 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  async function handleOrganizationPurge(organizationId, request, response) {
+    if (requireEnabled(response)) return;
+    let body = {};
+    try {
+      body = await readJson(request, 1024 * 1024);
+    } catch {
+      return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" });
+    }
+    if (body?.confirm !== true || !Array.isArray(body.connections)) {
+      return sendJson(response, 400, { error: "Confirmação explícita e lista de conexões são obrigatórias.", code: "organization_purge_confirmation_required" });
+    }
+    try {
+      const result = await runtime.purgeOrganizationConnections(organizationId, body.connections);
+      return sendJson(response, result?.complete === true ? 200 : 502, result);
+    } catch (error) {
+      return failed(response, error, { organizationId, action: "organization-purge" });
+    }
+  }
+
   async function handleReset(connectionId, request, response) {
     if (requireEnabled(response)) return;
     let body = {};
@@ -270,6 +289,14 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
 
     if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized", code: "unauthorized" });
+
+    const organizationPurge = /^\\/organizations\\/([^/]+)\\/purge\\/?$/.exec(path);
+    if (organizationPurge && request.method === "POST") {
+      if (!isConnectionId(organizationPurge[1])) {
+        return sendJson(response, 400, { error: "Identificador de organização inválido.", code: "invalid_organization_id" });
+      }
+      return handleOrganizationPurge(organizationPurge[1], request, response);
+    }
 
     if (request.method === "GET" && (path === "/connections" || path === "/connections/")) {
       return sendJson(response, 200, {
