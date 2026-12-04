@@ -212,6 +212,33 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
   const [boardOpen, setBoardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const dashboardUrlRef = useRef<string | null>(null);
+
+  // Mantém navegação interna do App Router intacta. Só intercepta o Voltar
+  // quando ele sair da tela principal do dashboard, oferecendo logout explícito.
+  useEffect(() => {
+    dashboardUrlRef.current = window.location.href;
+    const handlePopState = () => {
+      if (window.location.pathname === "/dashboard") {
+        dashboardUrlRef.current = window.location.href;
+        return;
+      }
+      const returnUrl = dashboardUrlRef.current ?? `${window.location.origin}/dashboard`;
+      const currentState =
+        window.history.state && typeof window.history.state === "object"
+          ? window.history.state
+          : {};
+      window.history.pushState(
+        { ...currentState, __ccDashboardExitGuard: true },
+        "",
+        returnUrl,
+      );
+      setExitConfirmOpen(true);
+    };
+    window.addEventListener("popstate", handlePopState, true);
+    return () => window.removeEventListener("popstate", handlePopState, true);
+  }, []);
   const [wallpaper, setWallpaper] = useState<WallpaperChoice>("doodle");
   const [presentation, setPresentation] = useState<InboxPresentation>(EMPTY_INBOX_PRESENTATION);
   const presentationRef = useRef(presentation);
@@ -1892,6 +1919,29 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           placeholder="Ex.: Atendimento principal"
         />
         <p className="mt-1.5 text-caption text-ink-3">Até 80 caracteres. Se continuar sem nome, o telefone será usado como identificação.</p>
+      </Dialog>
+
+      <Dialog
+        open={exitConfirmOpen}
+        onClose={() => setExitConfirmOpen(false)}
+        historyAware={false}
+        title="Deseja sair do sistema?"
+        description="Ao sair, sua sessão será encerrada e será necessário fazer login novamente para acessar o sistema."
+        size="confirm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setExitConfirmOpen(false)}>
+              Permanecer no sistema
+            </Button>
+            <Button variant="danger-solid" onClick={() => void handleLogout()}>
+              Sair da conta
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body leading-6 text-ink-2">
+          Sua sessão só será encerrada se você confirmar a saída.
+        </p>
       </Dialog>
 
       <ForwardMessageDialog
