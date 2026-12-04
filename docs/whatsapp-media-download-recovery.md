@@ -44,6 +44,20 @@ A consulta histórica Railway também encontrou 186 avisos de rate limit de logs
 
 O runtime agora limita cada categoria por hash de conexão/origem/tipo/causa/status a um log por minuto e inclui `suppressedSinceLastLog` no próximo evento liberado. O limite de chaves em memória é 500. Isso afeta somente observabilidade; não remove WAL, não reduz tentativas e não altera a persistência das mensagens ou arquivos.
 
+## Sinal novo após a publicação de #118 (2026-12-04)
+
+Nos primeiros minutos após o deployment da correção, a amostra de logs do Baileys registrou 51 falhas de download: 40 respostas 403, 2 respostas 404 e 9 respostas 412. O rate limiter suprimiu 115 mensagens repetidas nesse intervalo.
+
+Na Baileys 7.0.0, o status 412 também é usado quando o telefone vinculado responde `MediaRetryNotification.ResultType.DECRYPTION_ERROR` durante o pedido de reupload. Portanto, 412 não deve ser tratado como mais um erro HTTP transitório: ele pode indicar que o dispositivo não conseguiu decifrar a solicitação de reenvio.
+
+A mensagem bruta é mantida no WAL criptografado. A tipagem da Baileys define `mediaKey` como bytes (`Uint8Array`), mas o serializador anterior só preservava `Buffer`; um `Uint8Array` puro poderia ser gravado como objeto numérico e perder a semântica binária. A correção complementar:
+- grava qualquer `Uint8Array` como `BufferBase64`;
+- recupera registros legados somente quando o campo `mediaKey` tem exatamente 32 índices numéricos contíguos, cada um entre 0 e 255;
+- não converte outros objetos numéricos;
+- registra apenas `mediaRetryResult`, tipo e tamanho da chave, nunca os bytes.
+
+A relação entre o 412 observado e a serialização de `mediaKey` é uma hipótese técnica forte, ainda não comprovada em cada registro histórico. Os novos campos de diagnóstico permitem confirmar o formato real sem expor a chave. A correção preserva também o WAL já existente; não reescreve nem apaga arquivos em produção.
+
 ## Limitações
 
 - Uma resposta `NOT_FOUND` do telefone ao pedido de reupload significa que o dispositivo vinculado não conseguiu fornecer aquele arquivo; o sistema não pode recuperar bytes que não estejam disponíveis no WhatsApp/telefone.

@@ -38,6 +38,12 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
+## Integridade de bytes no journal
+
+Os testes de `whatsapp-service/src/ingestion-journal.test.js` também cobrem `Uint8Array` em `mediaKey`: escrita criptografada, leitura após reinício e recuperação compatível de WAL legado com objeto numérico de 32 bytes. Objetos numéricos não relacionados não são convertidos.
+
+`whatsapp-service/src/ingestion-diagnostics.test.js` verifica que logs podem classificar `DECRYPTION_ERROR`, `mediaKeyKind` e `mediaKeyLength` sem incluir os bytes da chave.
+
 ## Recuperação de mídia Baileys sem WhatsApp real
 
 `npm test` em `whatsapp-service` executa:

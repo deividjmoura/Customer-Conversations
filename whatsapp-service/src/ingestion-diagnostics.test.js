@@ -15,6 +15,9 @@ test("diagnóstico de mídia expõe apenas estágio, nome/código allowlisted e 
     mediaErrorName: "TypeError",
     mediaErrorCode: "ECONNRESET",
     mediaHttpStatus: 502,
+    mediaRetryResult: null,
+    mediaKeyKind: "missing",
+    mediaKeyLength: null,
   });
   assert.equal(JSON.stringify(result).includes("secret"), false);
   assert.equal(JSON.stringify(result).includes("wa.example"), false);
@@ -30,6 +33,9 @@ test("diagnóstico não aceita códigos arbitrários nem imprime mensagem de exc
     mediaErrorName: "Error",
     mediaErrorCode: "unclassified",
     mediaHttpStatus: null,
+    mediaRetryResult: null,
+    mediaKeyKind: "missing",
+    mediaKeyLength: null,
   });
   assert.equal(JSON.stringify(result).includes("5511999999999"), false);
 });
@@ -64,4 +70,39 @@ test("diagnostic limiter bounds retained keys", () => {
   assert.equal(limit("b").allowed, true);
   assert.equal(limit("c").allowed, true);
   assert.equal(limit("c").allowed, false);
+});
+
+
+test("diagnóstico identifica resultado de retry e formato da mediaKey sem revelar bytes", () => {
+  const mediaKey = Buffer.from(Array.from({ length: 32 }, (_, index) => index));
+  const error = Object.assign(new Error("Media re-upload failed by device (DECRYPTION_ERROR)"), {
+    output: { statusCode: 412 },
+  });
+  const message = {
+    message: {
+      ephemeralMessage: {
+        message: { imageMessage: { mediaKey } },
+      },
+    },
+  };
+  const result = mediaFailureDiagnostic(error, "download", message);
+  assert.equal(result.mediaHttpStatus, 412);
+  assert.equal(result.mediaRetryResult, "DECRYPTION_ERROR");
+  assert.equal(result.mediaKeyKind, "buffer");
+  assert.equal(result.mediaKeyLength, 32);
+  assert.equal(JSON.stringify(result).includes(mediaKey.toString("hex")), false);
+});
+
+test("diagnóstico reconhece mediaKey Uint8Array e objeto numérico legado sem expor conteúdo", () => {
+  const bytes = new Uint8Array(32);
+  const typed = mediaFailureDiagnostic(new Error("failure"), "download", {
+    message: { imageMessage: { mediaKey: bytes } },
+  });
+  assert.equal(typed.mediaKeyKind, "uint8array");
+  assert.equal(typed.mediaKeyLength, 32);
+  const legacy = mediaFailureDiagnostic(new Error("failure"), "download", {
+    message: { imageMessage: { mediaKey: Object.fromEntries(Array.from({ length: 32 }, (_, i) => [String(i), i])) } },
+  });
+  assert.equal(legacy.mediaKeyKind, "numeric-object");
+  assert.equal(legacy.mediaKeyLength, 32);
 });

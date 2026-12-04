@@ -185,3 +185,56 @@ test("falha de download de mídia preserva o WAL e não bloqueia mensagens sem m
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("WAL preserva Uint8Array de mediaKey como bytes após reinício", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-media-key-"));
+  const key = new Uint8Array(Array.from({ length: 32 }, (_, index) => (index * 7) % 256));
+  const original = {
+    connectionId: "connection-a",
+    raw: { message: { imageMessage: { mediaKey: key } } },
+    event: { external_message_id: "media-key-roundtrip" },
+  };
+  const id = journalId("connection-a", "chat", "media-key-roundtrip");
+  const journal = new IngestionJournal({
+    directory,
+    process: async () => { throw new Error("keep record for recovery"); },
+  });
+  try {
+    await assert.rejects(journal.submit(id, original), /keep record/);
+    const restarted = new IngestionJournal({ directory, process: async () => {} });
+    await restarted.init();
+    const recovered = await restarted.read(id);
+    const mediaKey = recovered.payload.raw.message.imageMessage.mediaKey;
+    assert(Buffer.isBuffer(mediaKey));
+    assert.deepEqual([...mediaKey], [...key]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("WAL recupera mediaKey numérica de registros legados sem converter objetos arbitrários", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-media-key-legacy-"));
+  const numericKey = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [String(index), (index * 11) % 256]));
+  const id = journalId("legacy-media-key");
+  const journal = new IngestionJournal({ directory, process: async () => {} });
+  try {
+    await journal.init();
+    await journal.write(id, {
+      raw: {
+        message: {
+          imageMessage: {
+            mediaKey: numericKey,
+            unrelated: Object.fromEntries([[ "0", 1 ], [ "1", 2 ]]),
+          },
+        },
+      },
+    });
+    const recovered = await journal.read(id);
+    assert(Buffer.isBuffer(recovered.raw.message.imageMessage.mediaKey));
+    assert.deepEqual([...recovered.raw.message.imageMessage.mediaKey], Array.from({ length: 32 }, (_, index) => (index * 11) % 256));
+    assert.deepEqual(recovered.raw.message.imageMessage.unrelated, { "0": 1, "1": 2 });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

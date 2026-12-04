@@ -2769,7 +2769,7 @@ export class MultiSessionRuntime {
         : error;
       const diagnostic = {
         ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
-        ...mediaFailureDiagnostic(error, mediaStage),
+        ...mediaFailureDiagnostic(error, mediaStage, message),
       };
       const logKey = [
         "media",
@@ -2779,6 +2779,8 @@ export class MultiSessionRuntime {
         diagnostic.reason,
         diagnostic.mediaStage,
         diagnostic.mediaHttpStatus ?? "none",
+        diagnostic.mediaRetryResult ?? "none",
+        diagnostic.mediaKeyKind ?? "unknown",
       ].join(":");
       const logRate = this.diagnosticLogRateLimit(logKey);
       if (logRate.allowed) {
