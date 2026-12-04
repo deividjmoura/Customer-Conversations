@@ -521,6 +521,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
   it("bloqueia referências cruzadas e mantém um job retomável para remover todos os usuários Auth", () => {
     expect(sql0041).toContain("cross_tenant_conversations");
     expect(sql0041).toContain("cross_tenant_media_reference");
+    expect(sql0041).toContain("cross_tenant_related_record");
     expect(sql0041).toContain("organization_deletion_jobs_one_active");
     expect(sql0041).toContain("member_user_ids uuid[]");
     expect(sql0041).toContain("remaining_user_ids uuid[]");
