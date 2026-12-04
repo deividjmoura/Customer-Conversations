@@ -57,21 +57,23 @@ describe("Dialog browser history", () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeTruthy();
   });
   
-  it("mantém o diálogo de conexões aberto ao trocar diretamente de Configurações", async () => {
+  it("mantém o diálogo de conexões aberto e limpa a entrada do modal pai na transição", async () => {
     function TransitionHarness() {
       const [settingsOpen, setSettingsOpen] = useState(true);
       const [connectionsOpen, setConnectionsOpen] = useState(false);
+      const skipHistoryBackOnCloseRef = { current: false };
       return (
         <>
           <Dialog
             open={settingsOpen}
             onClose={() => setSettingsOpen(false)}
-            historyAware={false}
+            skipHistoryBackOnCloseRef={skipHistoryBackOnCloseRef}
             title="Configurações"
           >
             <button
               type="button"
               onClick={() => {
+                skipHistoryBackOnCloseRef.current = true;
                 setSettingsOpen(false);
                 setConnectionsOpen(true);
               }}
