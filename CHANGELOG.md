@@ -7,6 +7,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Perfil do contato: suspende e desfoca o compositor enquanto as informações estão abertas, sem reabrir o teclado ao fechar o perfil; o foco automático continua restrito à abertura/ativação de uma conversa.
+- Listas de Mídia, Links e Documentos no perfil passam a ter rolagem horizontal própria, responsiva e contida, preservando abertura e visualização dos itens.
 - Botão **Arquivadas** restaurado no cabeçalho mobile da caixa de conversas, com alternância para a caixa de entrada e estado acessível; o dock desktop existente permanece inalterado.
 - Transição de Configurações para Gerenciar conexões: remove a entrada de histórico do modal pai de forma síncrona, sem emitir `popstate` que feche o modal recém-aberto; o botão Voltar continua funcionando nos dois diálogos.
 - Recuperação de anexos expirados na Baileys 7.0.0: lê `Boom.output.statusCode` para acionar reupload em 404/410 e, em 403, somente quando o parâmetro de expiração `oe` do URL efetivamente solicitado já venceu.

@@ -38,7 +38,13 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
-## Perfil do contato e navegação de recursos\n\n- `ConversationComposerFocus` mantém o foco automático ao abrir/ativar uma conversa, mas aceita suspensão pelo painel de informações: ao abrir o perfil, desfoca somente o textarea do próprio compositor e não o refoca ao fechar o perfil.\n- `ContactInfo` mantém as abas Mídia, Links e Documentos; cada aba renderiza seu próprio contêiner `overflow-x-auto`, com itens não encolhíveis, contenção de overscroll e indicador discreto de conteúdo lateral. Os links e componentes `AttachmentCard` permanecem com seus handlers originais.\n- Testes de regressão em `conversation-composer-focus.test.tsx` cobrem suspensão, ausência de foco ao abrir o perfil, ausência de refoco ao fechá-lo e foco ao abrir uma conversa diferente.\n\n## mediaKey em Base64
+## Perfil do contato e navegação de recursos\n\n- `ConversationComposerFocus` mantém o foco automático ao abrir/ativar uma conversa, mas aceita suspensão pelo painel de informações: ao abrir o perfil, desfoca somente o textarea do próprio compositor e não o refoca ao fechar o perfil.\n- `ContactInfo` mantém as abas Mídia, Links e Documentos; cada aba renderiza seu próprio contêiner `overflow-x-auto`, com itens não encolhíveis, contenção de overscroll e indicador discreto de conteúdo lateral. Os links e componentes `AttachmentCard` permanecem com seus handlers originais.\n- Testes de regressão em `conversation-composer-focus.test.tsx` cobrem suspensão, ausência de foco ao abrir o perfil, ausência de refoco ao fechá-lo e foco ao abrir uma conversa diferente.\n\n## Perfil do contato e navegação de recursos
+
+- `ConversationComposerFocus` mantém o foco automático ao abrir/ativar uma conversa, mas aceita suspensão pelo painel de informações: ao abrir o perfil, desfoca somente o textarea do próprio compositor e não o refoca ao fechar o perfil.
+- `ContactInfo` mantém as abas Mídia, Links e Documentos; cada aba renderiza seu próprio contêiner `overflow-x-auto`, com itens não encolhíveis, contenção de overscroll e indicador discreto de conteúdo lateral. Os links e componentes `AttachmentCard` permanecem com seus handlers originais.
+- Testes de regressão em `conversation-composer-focus.test.tsx` cobrem suspensão, ausência de foco ao abrir o perfil, ausência de refoco ao fechá-lo e foco ao abrir uma conversa diferente.
+
+## mediaKey em Base64
 
 Os testes do journal verificam Base64 padrão e Base64url canônicos de 32 bytes, preservação como Buffer no WAL, recuperação de registros legados e rejeição de strings malformadas. A conversão é restrita ao campo `mediaKey`.
 
