@@ -252,19 +252,13 @@ export function EmailAuthScreen({
       </aside>
 
       {/* Coluna principal com cartão de acesso e rodapé jurídico discreto */}
-      <main className="relative flex min-h-[100dvh] flex-col justify-between px-5 pb-6 pt-16 sm:px-8">
+      <main className="relative flex min-h-[100dvh] flex-col justify-between px-5 pb-6 pt-8 sm:px-8 sm:pt-10 lg:pt-16">
         <div className="absolute right-5 top-5 flex items-center gap-2">
-          <Link
-            href="/bem-vindo"
-            className="rounded-md px-3 py-2 text-aux font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
-          >
-            Visão geral
-          </Link>
           <ThemeToggle />
         </div>
 
-        <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-6">
-          <div className="mb-6 lg:hidden">
+        <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-3 sm:py-6">
+          <div className="mb-4 lg:hidden">
             <Link href="/bem-vindo" className="inline-flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-control bg-primary text-on-primary">
                 <MessageSquareIcon className="h-4 w-4" />
