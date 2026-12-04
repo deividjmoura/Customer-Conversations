@@ -63,7 +63,7 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
         open={open}
         onClose={close}
         title="Redefinir sessão WhatsApp"
-        description="Esta ação apaga as credenciais locais e encerra a sessão somente deste número. Conversas e mensagens ficam preservadas; outras conexões não são alteradas."
+        description={`Esta ação apaga as credenciais locais e encerra a sessão somente de ${connection.display_name ? `${connection.display_name} · ` : ""}${prettyPhone(connection.phone_number)}. Conversas e mensagens ficam preservadas; outras conexões não são alteradas.`}
         size="confirm"
         disableOverlayClose
         footer={
