@@ -43,6 +43,8 @@ describe("OrganizationDeleteDialog clipboard", () => {
     container.remove();
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "clipboard");
+    window.history.replaceState({}, "", "/");
   });
 
   it("copia exatamente a identificação exibida no diálogo de exclusão da conta", async () => {
