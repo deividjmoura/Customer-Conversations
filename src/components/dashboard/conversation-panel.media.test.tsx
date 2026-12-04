@@ -41,9 +41,14 @@ describe("ConversationPanel — abertura e mídia", () => {
     ));
   }
 
-  it("mostra a ação de sair no cabeçalho mobile quando a sessão oferece logout", async () => {
+  it("mantém somente a pesquisa entre as ações do cabeçalho da conversa", async () => {
     await render("text");
-    expect(container.querySelector('button[aria-label="Sair da conta"]')).toBeTruthy();
+    const header = container.querySelector("header");
+    expect(header?.querySelector('button[aria-label="Pesquisar na conversa"]')).toBeTruthy();
+    expect(header?.querySelector('button[aria-label="Sair da conta"]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Ver mídia e documentos"]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Menu da conversa"]')).toBeNull();
+    expect(header?.querySelector('button[aria-label="Dividir visualização"]')).toBeNull();
   });
 
   it.each(["image", "video"] as const)("foca o compositor e expande %s obtida do endpoint privado", async (kind) => {

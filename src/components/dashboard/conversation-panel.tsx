@@ -23,13 +23,10 @@ import {
   PauseIcon,
   PlayIcon,
   RefreshIcon,
-  SplitIcon,
   VideoIcon,
   WifiOffIcon,
-  LogoutIcon,
   XIcon,
 } from "@/components/ui/icons";
-import { DropdownMenu } from "@/components/ui/menu";
 import { DeliveryStatus } from "./DeliveryStatus";
 import { MessageContent } from "./MessageContent";
 import { Search, X } from "lucide-react";
@@ -789,13 +786,7 @@ export function ConversationPanel({
   infoOpen,
   splitActive = false,
   active = true,
-  canSplit = false,
-  splitMode = false,
-  onToggleSplit,
   onBack,
-  onLogout,
-  onClose,
-  onMinimize,
   onToggleInfo,
   onLoadOlder,
   onRetry,
@@ -1013,25 +1004,6 @@ export function ConversationPanel({
 
           <div className="flex shrink-0 items-center gap-1">
             <IconButton label="Pesquisar na conversa" aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}><Search className="h-5 w-5" /></IconButton>
-            {canSplit && onToggleSplit && (
-              <IconButton
-                label={splitMode ? "Sair do modo dividido" : "Dividir visualização"}
-                aria-pressed={splitMode}
-                onClick={onToggleSplit}
-                variant={splitMode ? "tint" : "ghost"}
-                size="icon-md"
-                className="hidden min-[1600px]:inline-flex"
-              >
-                <SplitIcon />
-              </IconButton>
-            )}
-            <IconButton label="Ver mídia e documentos" onClick={onToggleInfo}><ImageIcon className="h-5 w-5" /></IconButton>
-            {onLogout && <IconButton label="Sair da conta" onClick={onLogout} variant="ghost" size="icon-md" className="lg:hidden"><LogoutIcon /></IconButton>}
-            <DropdownMenu label="Menu da conversa" items={[
-              { label: "Informações do contato", onSelect: onToggleInfo },
-              { label: "Recolher para o dock", onSelect: onMinimize },
-              { label: "Fechar conversa", onSelect: onClose },
-            ]} />
           </div>
         </div>
       </header>

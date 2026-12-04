@@ -7,6 +7,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Cabeçalho da conversa: remove ações redundantes de sair, galeria/atalho para o perfil, menu de três pontos e alternância de divisão; mantém a identidade clicável, o botão Voltar e somente a pesquisa nas ações à direita.
+- Nomes de contatos: corrige a resolução na consulta otimizada da caixa de entrada; conversas individuais priorizam o nome salvo em `customers`, grupos/transmissões priorizam o título do chat e valores vazios/genéricos não escondem o nome real nem o telefone formatado.
 - Entrada do painel: substitui a view de resumo por uma consulta RLS com relacionamentos e somente a última mensagem por conversa; a contagem total de mensagens agora é carregada sob demanda ao abrir o perfil do contato.
 - Contagem do perfil: consulta somente o total da conversa selecionada, com validação da conexão e RLS, sem varrer as mensagens de todas as conversas na entrada do painel.
 - Perfil do contato: suspende e desfoca o compositor enquanto as informações estão abertas, sem reabrir o teclado ao fechar o perfil; o foco automático continua restrito à abertura/ativação de uma conversa.
