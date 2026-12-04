@@ -125,11 +125,17 @@ language plpgsql
 security definer
 set search_path = ''
 as $guard$
+declare
+  v_deleting boolean;
 begin
-  if exists (
-    select 1 from public.organizations o
-    where o.id = new.organization_id and o.deletion_requested_at is not null
-  ) then
+  -- FOR SHARE serializa writes concorrentes com a transação que marca a
+  -- organização para exclusão. Um insert/update anterior termina primeiro;
+  -- um posterior enxerga a marca e é recusado.
+  select o.deletion_requested_at is not null into v_deleting
+  from public.organizations o
+  where o.id = new.organization_id
+  for share;
+  if coalesce(v_deleting, false) then
     raise exception 'organization_deleting' using errcode = '55000';
   end if;
   return new;
