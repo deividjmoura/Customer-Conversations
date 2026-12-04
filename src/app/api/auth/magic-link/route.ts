@@ -24,7 +24,6 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
 const RATE_LIMIT_UNAVAILABLE_SECONDS = 30;
-const MAGIC_LINK_COOLDOWN_SECONDS = 20;
 
 interface MagicLinkRequestBody {
   email?: unknown;
@@ -276,7 +275,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
-      cooldownSeconds: MAGIC_LINK_COOLDOWN_SECONDS,
+      cooldownSeconds: rateCheck.cooldownSeconds,
     },
     { status: 200, headers: NO_STORE_HEADERS },
   );
