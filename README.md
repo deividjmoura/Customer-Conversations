@@ -58,7 +58,7 @@ O projeto roda automaticamente em um dos dois modos:
   de referência `conversations`.
 - **[docs/architecture/connection-management.md](./docs/architecture/connection-management.md)** — arquitetura, ownership multi-tenant, nomes e exclusão retomável de conexões.
 - **[docs/navigation-and-auth.md](./docs/navigation-and-auth.md)** — histórico Voltar/Avançar, diálogos e encerramento de sessão.
-- **[docs/testing.md](./docs/testing.md)** — comandos de CI, cobertura de regressão e matriz de integração em staging.
+- **[docs/testing.md](./docs/testing.md)** — comandos de CI, cobertura de regressão e integração local/descartável sem staging hospedado.
 - **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
   — ordem de aplicação das migrações, deploy, verificação e rollback do
   pareamento por número.
@@ -141,7 +141,7 @@ Estrutura em `supabase/migrations/`:
 | `0040_backfill_legacy_message_origin.sql` | Backfill conservador da origem de mensagens históricas; registros sem origem comprovável permanecem sem atribuição. |
 | `0041_organization_account_deletion.sql` | Exclusão integral, retomável e multi-tenant da organização e contas associadas. |
 | `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK de aceites legais para a exclusão integral da organização. |
-| `0043_whatsapp_connection_display_name.sql` | Adiciona nome visual opcional por conexão e RPC de renomeação restrita ao admin da mesma organização (pendente de staging/produção). |
+| `0043_whatsapp_connection_display_name.sql` | Adiciona nome visual opcional por conexão e RPC de renomeação restrita ao admin da mesma organização (validada em PostgreSQL 16 descartável no CI; pendente de aplicação em produção). |
 
 **Histórico de migrations:** os dois arquivos locais com prefixo `0040` são migrations distintas, já registradas no Supabase em versões timestampadas diferentes. O histórico remoto registra primeiro `0040_email_auth_provisioning_and_consents` e depois `0040_backfill_legacy_message_origin`. Não renumerar, sobrescrever ou reordenar silenciosamente esses arquivos.
 
