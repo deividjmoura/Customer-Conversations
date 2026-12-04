@@ -20,12 +20,18 @@ import {
 let openDialogCount = 0;
 let bodyOverflowBeforeDialogs: string | null = null;
 
-function useLockedDialog(open: boolean, onClose: () => void, historyAware: boolean) {
+function useLockedDialog(
+  open: boolean,
+  onClose: () => void,
+  historyAware: boolean,
+  skipHistoryBackOnCloseRef?: { current: boolean },
+) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const historyId = useId();
   const historyEntryActive = useRef(false);
+  const previousHistoryEntry = useRef<{ state: unknown; url: string } | null>(null);
   onCloseRef.current = onClose;
 
   useEffect(() => {
@@ -37,6 +43,7 @@ function useLockedDialog(open: boolean, onClose: () => void, historyAware: boole
         window.history.state && typeof window.history.state === "object"
           ? window.history.state
           : {};
+      previousHistoryEntry.current = { state: currentState, url: window.location.href };
       window.history.pushState(
         { ...currentState, __ccDialogHistoryId: historyId },
         "",
@@ -75,7 +82,18 @@ function useLockedDialog(open: boolean, onClose: () => void, historyAware: boole
       if (historyEntryActive.current) {
         historyEntryActive.current = false;
         if (window.history.state?.__ccDialogHistoryId === historyId) {
-          window.history.back();
+          if (skipHistoryBackOnCloseRef?.current && previousHistoryEntry.current) {
+            // Troca para outro modal: remove a entrada deste diálogo sem emitir
+            // um popstate assíncrono que poderia fechar o diálogo recém-aberto.
+            window.history.replaceState(
+              previousHistoryEntry.current.state,
+              "",
+              previousHistoryEntry.current.url,
+            );
+            skipHistoryBackOnCloseRef.current = false;
+          } else {
+            window.history.back();
+          }
         }
       }
       popOverlayLayer(layer);
@@ -117,6 +135,8 @@ export interface DialogProps {
   disableOverlayClose?: boolean;
   /** Integra a abertura ao histórico Voltar/Avançar do navegador. */
   historyAware?: boolean;
+  /** Remove a entrada atual sem history.back() ao trocar para outro modal. */
+  skipHistoryBackOnCloseRef?: { current: boolean };
   className?: string;
 }
 
@@ -147,11 +167,12 @@ export function Dialog({
   size = "md",
   disableOverlayClose = false,
   historyAware = true,
+  skipHistoryBackOnCloseRef,
   className,
 }: DialogProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const panelRef = useLockedDialog(open, onClose, historyAware);
+  const panelRef = useLockedDialog(open, onClose, historyAware, skipHistoryBackOnCloseRef);
 
   if (!open || typeof document === "undefined") return null;
 
