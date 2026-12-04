@@ -7,7 +7,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
-- Inicialização Baileys: não restaura nem tenta proteger uma sessão legada quando a listagem confirmada do banco já não contém sua conexão; evita sockets órfãos e chamadas repetidas de status para IDs removidos.
+- Inicialização Baileys: quando a listagem do banco contém outras conexões, não restaura nem tenta proteger uma sessão legada cujo ID não aparece nela; evita sockets órfãos e chamadas repetidas de status para IDs removidos, preservando o fallback legado se a lista estiver vazia/indisponível.
 - Mensagens em tempo real: elimina a assinatura duplicada por conversa e atualizações completas do dashboard a cada mensagem; o canal global atualiza o histórico aberto e a prévia localmente, deixando o refresh completo para mudanças de metadados e novas conversas.
 - Histórico em segundo plano: reconciliação agora é deduplicada, ocorre em intervalo maior e mantém as mensagens já visíveis; falhas de atualização não substituem o histórico carregado por tela de erro.
 - Nomes de contatos: o Baileys agora aproveita Conversation.name/displayName de messaging-history.set, chats.upsert e chats.update, além dos eventos contacts.*; nomes sincronizados notificam o dashboard pela atualização da conversa associada, sem sobrescrever nomes manuais.
