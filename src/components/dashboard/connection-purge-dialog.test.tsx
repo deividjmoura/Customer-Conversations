@@ -114,7 +114,11 @@ describe("Excluir permanentemente", () => {
 
     const finalButton = dialogButton("Excluir permanentemente");
     expect(finalButton?.disabled).toBe(true);
-    const checkbox = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!;
+    const checkbox = document.body.querySelector<HTMLInputElement>('[data-testid="purge-acknowledgement"]')!;
+    expect(checkbox).toBeTruthy();
+    expect(checkbox.className).toContain("h-4");
+    expect(checkbox.className).toContain("w-4");
+    expect(checkbox.style.appearance).toBe("auto");
     act(() => checkbox.click());
     expect(dialogButton("Excluir permanentemente")?.disabled).toBe(false);
 
