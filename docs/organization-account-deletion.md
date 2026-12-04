@@ -1,6 +1,6 @@
 # Exclusão integral de organização e contas
 
-**Status:** implementado na branch de trabalho; depende de revisão, CI e publicação da migration.
+**Status:** migration 0041 aplicada e verificada em produção em 2026-12-04; código aguardando merge e deploy da aplicação.
 
 ## Escopo
 
