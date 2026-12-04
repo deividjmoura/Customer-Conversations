@@ -26,14 +26,20 @@ export function mediaLinkExpiry(link) {
   return Number.isSafeInteger(milliseconds) ? milliseconds : null;
 }
 
-function findMediaLink(value, depth = 0, seen = new Set()) {
-  if (!value || typeof value !== "object" || depth > 10 || seen.has(value)) return null;
-  seen.add(value);
-  if (typeof value.directPath === "string" && value.directPath) return value.directPath;
-  if (typeof value.url === "string" && value.url) return value.url;
-  for (const child of Object.values(value)) {
-    const found = findMediaLink(child, depth + 1, seen);
-    if (found) return found;
+function findMediaLink(value) {
+  let node = value;
+  for (let index = 0; index < 4; index += 1) {
+    const wrapped = node?.ephemeralMessage?.message
+      ?? node?.viewOnceMessage?.message
+      ?? node?.viewOnceMessageV2?.message
+      ?? node?.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    node = wrapped;
+  }
+  for (const key of ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage"]) {
+    const media = node?.[key];
+    if (typeof media?.directPath === "string" && media.directPath) return media.directPath;
+    if (typeof media?.url === "string" && media.url) return media.url;
   }
   return null;
 }
