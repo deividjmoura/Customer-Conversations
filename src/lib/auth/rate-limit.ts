@@ -25,7 +25,7 @@ export interface AuthRateLimitRpcClient {
   ): PromiseLike<{ data: unknown; error: { message?: string; code?: string } | null }>;
 }
 
-const DEFAULT_COOLDOWN_SECONDS = 20;
+const DEFAULT_COOLDOWN_SECONDS = 60;
 const UNAVAILABLE_RETRY_SECONDS = 30;
 const MAX_TRUSTED_PROXY_DEPTH = 16;
 
