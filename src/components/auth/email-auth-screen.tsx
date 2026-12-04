@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -62,6 +62,7 @@ export function EmailAuthScreen({
   const [acceptedLegal, setAcceptedLegal] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const requestInFlightRef = useRef(false);
   const [sentToEmail, setSentToEmail] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +109,7 @@ export function EmailAuthScreen({
   }, [mode, nextParam, inviteToken]);
 
   async function requestMagicLink(targetEmail: string) {
+    if (requestInFlightRef.current) return;
     setError(null);
 
     const validated = normalizeAndValidateEmail(targetEmail);
@@ -123,6 +125,7 @@ export function EmailAuthScreen({
       return;
     }
 
+    requestInFlightRef.current = true;
     setLoading(true);
     try {
       const response = await fetch("/api/auth/magic-link", {
@@ -173,6 +176,7 @@ export function EmailAuthScreen({
         "Falha de conexão com o servidor. Verifique sua internet e tente novamente.",
       );
     } finally {
+      requestInFlightRef.current = false;
       setLoading(false);
     }
   }
@@ -478,7 +482,7 @@ export function EmailAuthScreen({
                   {isSignup && (
                     <label
                       htmlFor="signup-legal-consent"
-                      className="flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-bg/50 p-3 text-caption leading-5 text-ink-2 transition-colors hover:border-line-strong"
+                      className="flex cursor-pointer items-start gap-3 rounded-lg border-2 border-primary-border bg-primary-tint/30 p-4 text-body font-medium leading-6 text-ink shadow-sm transition-colors hover:border-primary"
                     >
                       <input
                         id="signup-legal-consent"
@@ -488,7 +492,7 @@ export function EmailAuthScreen({
                           setAcceptedLegal(event.target.checked);
                           if (error) setError(null);
                         }}
-                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-line-strong accent-[var(--primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer appearance-auto rounded border-2 border-ink-3 bg-surface accent-blue-600 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30"
                       />
                       <span>
                         Li e aceito os{" "}
