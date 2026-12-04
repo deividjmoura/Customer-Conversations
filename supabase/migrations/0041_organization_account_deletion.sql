@@ -124,7 +124,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $guard$
 begin
   if exists (
     select 1 from public.organizations o
@@ -134,10 +134,10 @@ begin
   end if;
   return new;
 end;
-$;
+$guard$;
 revoke all on function private.guard_organization_not_deleting() from public, anon, authenticated;
 
-do $
+do $do$
 declare
   v_table text;
 begin
@@ -153,7 +153,7 @@ begin
     );
   end loop;
 end;
-$;
+$do$;
 
 -- Prévia legível somente pelo administrador da própria organização.
 create or replace function public.get_organization_deletion_preflight(p_organization_id uuid)
