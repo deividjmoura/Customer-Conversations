@@ -331,4 +331,4 @@ resultado só pode ser declarado completo após a verificação final.
 **Regra operacional:** nunca testar a purga em um número real de produção.
 Os cenários de serviço online, timeout, indisponibilidade, falha parcial,
 retry, repetição idempotente e isolamento de organização devem usar conexões
-artificiais em staging, com PostgreSQL e Storage isolados.
+artificiais em PostgreSQL descartável e Storage local/mocks controlados; não criar staging hospedado nem usar produção.
