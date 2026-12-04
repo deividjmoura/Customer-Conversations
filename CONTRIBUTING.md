@@ -6,6 +6,8 @@ Este documento orienta como desenvolver alterações, manter o `CHANGELOG.md`, a
 
 ## 1. Fluxo de trabalho em branches e Pull Requests
 
+**Leitura obrigatória:** antes de iniciar qualquer tarefa, todo agente deve seguir a [Política de desenvolvimento — orçamento zero](docs/development-policy-zero-budget.md). Ela prevalece sobre qualquer sugestão de criar ambientes ou serviços adicionais.
+
 1. Sempre crie uma branch dedicada a partir da `main` atualizada.
 2. Não misture correções independentes (por exemplo, ajustes visuais mobile em andamento em outra PR) no mesmo conjunto de arquivos.
 3. Nunca versione credenciais, arquivos `.env.local`, volumes do Baileys, chaves `service_role` ou dados reais de clientes.
