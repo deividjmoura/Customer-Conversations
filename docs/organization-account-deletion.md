@@ -37,7 +37,7 @@ A limpeza é sequencial e idempotente. Se uma sessão, journal, arquivo ou etapa
 
 ## Retomada
 
-A tabela `organization_deletion_jobs` mantém somente os IDs dos usuários, o estado da operação e códigos técnicos de falha, sem conteúdo de conversas, telefones ou credenciais. Ela não possui FK para a organização nem para Auth, para sobreviver à remoção dos dados originais e permitir retomar a limpeza de usuários.
+A tabela `organization_deletion_jobs` mantém temporariamente os IDs dos usuários e da organização, o estado da operação e códigos técnicos de falha, sem conteúdo de conversas, telefones ou credenciais. Ela não possui FK para a organização nem para Auth, para sobreviver à remoção dos dados originais e permitir retomar a limpeza de usuários. Quando a exclusão termina, os identificadores são substituídos por valores neutros e as listas de membros são esvaziadas.
 
 Estados: `connections_pending`, `organization_pending`, `auth_cleanup_pending`, `owner_cleanup_pending` e `complete`.
 
