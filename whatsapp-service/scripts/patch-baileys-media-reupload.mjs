@@ -56,7 +56,7 @@ const HELPER_SOURCE = [
   isExpiredMediaLinkError.toString(),
 ].join("\n\n");
 
-const STATUS_CONDITION = /if\s*\(\s*ctx\s*&&\s*typeof error\?\.status === ['"]number['"]\s*&&\s*REUPLOAD_REQUIRED_STATUS\.includes\(error\.status(?:\s+as\s+number)?\)\s*\)\s*\{/;
+const STATUS_CONDITION = /typeof\s+error\??\.status\s*===\s*['"]number['"]\s*&&\s*REUPLOAD_REQUIRED_STATUS\.includes\(\s*error\??\.status(?:\s+as\s+number)?\s*\)/;
 
 export function patchSource(source) {
   if (typeof source !== "string" || !source.trim()) fail("messages.js is empty or unreadable");
@@ -65,7 +65,7 @@ export function patchSource(source) {
     const valid =
       source.includes("error?.output?.statusCode ?? error?.status") &&
       source.includes("isExpiredMediaLinkError(error, message)") &&
-      source.includes("REUPLOAD_REQUIRED_STATUS.includes(mediaStatus)");
+      source.includes("REUPLOAD_REQUIRED_STATUS.includes(error?.output?.statusCode ?? error?.status)");
     if (!valid) fail("a partial or unexpected media patch marker already exists");
     return { source, changed: false };
   }
@@ -80,20 +80,28 @@ export function patchSource(source) {
     + source.slice(afterAnchor);
 
   const conditions = [...withHelpers.matchAll(new RegExp(STATUS_CONDITION.source, "g"))];
-  if (conditions.length !== 1) fail("the expected downloadMediaMessage retry condition was not found exactly once");
+  if (conditions.length !== 1) fail("the expected downloadMediaMessage status expression was not found exactly once");
   const condition = conditions[0];
   const replacement = [
-    "const mediaStatus = error?.output?.statusCode ?? error?.status;",
-    "const expiredMedia = typeof mediaStatus === 'number' && (",
-    "  REUPLOAD_REQUIRED_STATUS.includes(mediaStatus) ||",
-    "  (mediaStatus === 403 && isExpiredMediaLinkError(error, message))",
-    ");",
-    "if (ctx && expiredMedia) {",
+    "typeof (error?.output?.statusCode ?? error?.status) === 'number' && (",
+    "  REUPLOAD_REQUIRED_STATUS.includes(error?.output?.statusCode ?? error?.status) ||",
+    "  ((error?.output?.statusCode ?? error?.status) === 403 && isExpiredMediaLinkError(error, message))",
+    ")",
   ].join("\n");
   const patched = withHelpers.slice(0, condition.index)
     + replacement
     + withHelpers.slice(condition.index + condition[0].length);
 
+  if (
+    !patched.includes(PATCH_MARKER) ||
+    !patched.includes("error?.output?.statusCode ?? error?.status") ||
+    !patched.includes("isExpiredMediaLinkError(error, message)") ||
+    !patched.includes("REUPLOAD_REQUIRED_STATUS.includes(error?.output?.statusCode ?? error?.status)")
+  ) {
+    fail("the media retry patch could not be verified after insertion");
+  }
+  return { source: patched, changed: true };
+}
   if (
     !patched.includes(PATCH_MARKER) ||
     !patched.includes("error?.output?.statusCode ?? error?.status") ||
