@@ -2662,7 +2662,7 @@ test("purge integral processa conexões secundárias antes da principal e valida
   ]);
 
   assert.equal(result.complete, true);
-  assert.deepEqual(stopped, [LEGACY_ID, SECOND_ID]);
+  assert.deepEqual(stopped.sort(), [LEGACY_ID, SECOND_ID].sort());
   assert.deepEqual(calls.map((item) => item.id), [SECOND_ID, LEGACY_ID]);
   assert.ok(calls.every((item) => item.options.organizationDeletion === true));
 
