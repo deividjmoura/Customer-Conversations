@@ -35,11 +35,16 @@ describe("ConversationPanel — abertura e mídia", () => {
         messages={[{ ...sample, id: "media-test", message_type: messageType, media_download_status: status }]}
         tags={[]} quickReplies={[]} loading={false} loadingOlder={false} hasMore={false}
         error={null} mode="supabase" infoOpen={false} active={active}
-        onBack={noop} onClose={noop} onMinimize={noop} onToggleInfo={noop} onLoadOlder={noop} onRetry={noop}
+        onBack={noop} onLogout={noop} onClose={noop} onMinimize={noop} onToggleInfo={noop} onLoadOlder={noop} onRetry={noop}
         onSendMessage={async () => undefined}
       />,
     ));
   }
+
+  it("mostra a ação de sair no cabeçalho mobile quando a sessão oferece logout", async () => {
+    await render("text");
+    expect(container.querySelector('button[aria-label="Sair da conta"]')).toBeTruthy();
+  });
 
   it.each(["image", "video"] as const)("foca o compositor e expande %s obtida do endpoint privado", async (kind) => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ url: src })));
