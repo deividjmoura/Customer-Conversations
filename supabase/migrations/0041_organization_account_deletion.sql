@@ -517,4 +517,26 @@ $$;
 revoke all on function public.purge_whatsapp_connection_data(uuid, text) from public, anon, authenticated;
 grant execute on function public.purge_whatsapp_connection_data(uuid, text) to service_role;
 
+-- Inventário de exclusões pendentes para o boot do serviço. Se o
+-- processo Baileys reiniciar no meio da exclusão, ele não restaura nem aceita
+-- operações para conexões que já foram marcadas no banco.
+create or replace function public.list_whatsapp_connections_pending_deletion()
+returns table(connection_id uuid)
+language plpgsql
+security definer
+set search_path = ''
+as $pending$
+begin
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+  return query
+    select wc.id
+    from public.whatsapp_connections wc
+    where wc.deletion_requested_at is not null;
+end;
+$pending$;
+revoke all on function public.list_whatsapp_connections_pending_deletion() from public, anon, authenticated;
+grant execute on function public.list_whatsapp_connections_pending_deletion() to service_role;
+
 commit;
