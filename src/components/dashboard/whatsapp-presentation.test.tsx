@@ -44,7 +44,7 @@ describe("WhatsApp presentation contract", () => {
       await act(async () => root.render(<MessageComposer quickReplies={getDemoDashboardData().quickReplies} onSendMessage={send} onSendMedia={sendMedia} />));
       expect(container.querySelector('[aria-label="Gravar áudio"]')).not.toBeNull();
       await act(async () => (container.querySelector('[aria-label="Abrir respostas rápidas"]') as HTMLButtonElement).click());
-      await act(async () => (container.querySelector('[role="dialog"][aria-label="Respostas rápidas"] button') as HTMLButtonElement).click());
+      await act(async () => (document.body.querySelector('[role="dialog"][aria-label="Respostas rápidas"] button') as HTMLButtonElement).click());
       const textarea = container.querySelector("textarea")!;
       const before = textarea.value;
       expect(before).toBe(getDemoDashboardData().quickReplies[0].content);
