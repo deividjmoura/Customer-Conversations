@@ -1749,6 +1749,11 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
         name: "   ",
       },
     ],
+    chats: [
+      { id: "5547990006666@s.whatsapp.net", name: "Nome vindo do histórico de chats" },
+      { id: "opaque-contact@lid", name: "Nome do chat por LID" },
+      { id: "120363012345678901@g.us", name: "Grupo não deve virar contato" },
+    ],
     syncType: "INITIAL_BOOTSTRAP",
     isLatest: true,
     progress: 100,
@@ -1763,6 +1768,7 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
       { phone_number: "+5547990001111", display_name: "Nome salvo na agenda" },
       { phone_number: "+5547990002222", display_name: "Empresa verificada" },
       { phone_number: "+5547991112222", display_name: "Contato identificado por LID" },
+      { phone_number: "+5547990006666", display_name: "Nome vindo do histórico de chats" },
     ],
   });
 
@@ -1772,17 +1778,29 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   await socket.emit("contacts.update", [
     { id: "opaque-contact@lid", notify: "Nome atualizado" },
   ]);
+  await socket.emit("chats.upsert", [
+    { id: "5547990007777@s.whatsapp.net", name: "Nome via chats.upsert" },
+  ]);
+  await socket.emit("chats.update", [
+    { id: "opaque-contact@lid", name: "Nome via chats.update" },
+  ]);
 
   calls = supabase.calls.filter((call) => call.op === "syncContactNames");
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].contacts, [
     { phone_number: "+5547990005555", display_name: "Novo contato" },
   ]);
   assert.deepEqual(calls[2].contacts, [
     { phone_number: "+5547991112222", display_name: "Nome atualizado" },
   ]);
-  assert.equal(runtime.metrics.contactsReceived, 7);
-  assert.equal(runtime.metrics.contactNamesUpdated, 5);
+  assert.deepEqual(calls[3].contacts, [
+    { phone_number: "+5547990007777", display_name: "Nome via chats.upsert" },
+  ]);
+  assert.deepEqual(calls[4].contacts, [
+    { phone_number: "+5547991112222", display_name: "Nome via chats.update" },
+  ]);
+  assert.equal(runtime.metrics.contactsReceived, 12);
+  assert.equal(runtime.metrics.contactNamesUpdated, 9);
   assert.equal(runtime.metrics.contactSyncFailed, 0);
   await runtime.shutdown();
 });

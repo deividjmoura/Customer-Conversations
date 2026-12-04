@@ -21,7 +21,7 @@ export function normalizeBaileysContactName(contact) {
   // "name" is the saved contact label when WhatsApp supplies it.
   // "verifiedName" and "notify" are fallbacks; notify is the remote
   // user's public WhatsApp display name, not the local phonebook label.
-  for (const value of [contact.name, contact.verifiedName, contact.notify]) {
+  for (const value of [contact.name, contact.displayName, contact.verifiedName, contact.notify]) {
     if (typeof value !== "string") continue;
     const name = value
       .replace(/[\u0000-\u001F\u007F]/g, " ")

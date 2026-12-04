@@ -538,7 +538,7 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("messaging-history.set", async ({ messages, contacts, syncType, isLatest, progress }) => {
+    socket.ev.on("messaging-history.set", async ({ messages, contacts, chats, syncType, isLatest, progress }) => {
       if (socket !== this.socket) return;
       const count = Array.isArray(messages) ? messages.length : 0;
       this.historyMessages += count;
@@ -547,14 +547,32 @@ export class WhatsAppSession {
       this.logger.info("WhatsApp history sync received.", {
         connectionId: this.connectionId,
         messages: count,
+        contacts: Array.isArray(contacts) ? contacts.length : 0,
+        chats: Array.isArray(chats) ? chats.length : 0,
         syncType: syncType ?? null,
         isLatest: isLatest ?? null,
         progress: progress ?? null,
       });
-      // A lista de contatos faz parte do próprio evento de histórico. Ela deve
-      // ser processada junto com as mensagens, não descartada silenciosamente.
+      // Conversation.name/displayName também vem no histórico de chats. É
+      // uma fonte de nomes que não aparece em todos os eventos contacts.*.
+      // Grupos e broadcasts são descartados pelo resolvedor de JID.
+      const contactRecords = [
+        ...(Array.isArray(contacts) ? contacts : []),
+        ...(Array.isArray(chats) ? chats : []),
+      ];
+      const contactSync = this.runtime.syncContacts(this, contactRecords);
       await this.runtime.ingest(this, messages, "history");
-      await this.runtime.syncContacts(this, contacts);
+      await contactSync;
+    });
+
+    socket.ev.on("chats.upsert", async (chats) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, chats);
+    });
+
+    socket.ev.on("chats.update", async (chats) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, chats);
     });
 
     socket.ev.on("contacts.upsert", async (contacts) => {

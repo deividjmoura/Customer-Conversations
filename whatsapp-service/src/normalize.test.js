@@ -312,3 +312,11 @@ test("detecta metadados de encaminhamento em texto estendido e mídia", () => {
   assert.equal(forwardedPdf.message_type, "document");
   assert.equal(forwardedPdf.is_forwarded, true);
 });
+
+
+test("usa displayName de chats quando name não está disponível", () => {
+  assert.equal(
+    normalizeBaileysContactName({ id: "5511999999999@s.whatsapp.net", displayName: "Nome público do chat" }),
+    "Nome público do chat",
+  );
+});
