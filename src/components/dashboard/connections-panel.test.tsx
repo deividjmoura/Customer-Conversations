@@ -98,4 +98,21 @@ describe("ConnectionsContent", () => {
     expect(html).toContain("Gerar código");
     expect(html).not.toContain("Reconectar</button>");
   });
+  it("mostra o nome personalizado junto do telefone e oferece renomear", () => {
+    const base = data.connections[0]!;
+    const named = { ...base, display_name: "Atendimento principal" };
+    const html = renderToString(
+      <ConnectionsContent
+        connections={[named]}
+        serviceAvailable={data.serviceAvailable}
+        onPair={noop}
+        onNewConnection={noop}
+        onChanged={noop}
+      />,
+    );
+    expect(html).toContain("Atendimento principal");
+    expect(html).toContain("+55 47 99616-2721");
+    expect(html).toContain("Renomear");
+  });
+
 });
