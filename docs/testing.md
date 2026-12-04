@@ -102,3 +102,11 @@ real de cliente foi usada nos testes ou no rollout.
 - A quantidade total de mensagens é buscada apenas quando `CustomerInfoPanel` abre, por `GET /api/conversations/:id/messages?countOnly=1`. A rota exige `x-whatsapp-connection-id`, valida que a conversa pertence à conexão e deixa a RLS restringir a contagem à organização autenticada.
 - O fallback de `router.refresh()` permanece como reconciliação a cada 60 segundos, somente com a aba visível. Eventos Realtime continuam atualizando a interface imediatamente; a busca de mensagens em conversas abertas mantém o polling já existente.
 - Não há migration nem mudança de schema. A contagem e a listagem continuam sob RLS; o endpoint não retorna conteúdo de mensagens.
+
+
+## Cabeçalho da conversa e nomes de contatos
+
+- O cabeçalho mantém o clique no avatar/nome para abrir o perfil e o botão Voltar; a única ação à direita é a pesquisa do histórico carregado. Ações redundantes de galeria, menu, logout e divisão não devem reaparecer nesse cabeçalho.
+- A resolução de nomes usa o registro do cliente como fonte principal em conversas diretas e o título do chat em grupos/listas de transmissão. Placeholders, strings vazias e valores que são apenas números não devem ocultar nomes válidos nem impedir o fallback para telefone formatado.
+- Cobertura: `conversation-panel.media.test.tsx`, `conversation-display-name.test.tsx` e `src/lib/whatsapp/contact-name.test.ts`.
+- Nenhuma migration, política RLS, fluxo de autenticação, integração Baileys ou configuração Railway é alterada por esta correção.

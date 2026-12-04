@@ -46,6 +46,11 @@ describe("conversationDisplayName (fallback de nome vazio, contrato #88)", () =>
     ).toBe("+55 47 99616-2721");
   });
 
+  it("recupera o nome real do contato quando o nome persistido é um placeholder genérico", () => {
+    expect(conversationDisplayName({ ...BASE, customer_name: "Conversa WhatsApp", chat_name: "Marina Costa" })).toBe("Marina Costa");
+    expect(conversationDisplayName({ ...BASE, customer_name: "Contato sem nome", customer_phone: "5547996162721" })).toBe("+55 47 99616-2721");
+  });
+
   it("ignora nomes em branco/só espaços e usa chat_name", () => {
     expect(conversationDisplayName({ ...BASE, customer_name: "   ", chat_name: "Equipe Vendas" })).toBe(
       "Equipe Vendas",

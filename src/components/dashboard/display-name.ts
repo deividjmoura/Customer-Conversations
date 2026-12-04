@@ -1,4 +1,5 @@
 import { prettyPhone } from "@/lib/design";
+import { normalizeConversationContactName } from "@/lib/whatsapp/contact-name";
 import type { ConversationSummary } from "@/lib/types";
 
 type ConversationIdentity = Pick<
@@ -21,9 +22,9 @@ const CHAT_TYPE_FALLBACK: Record<NonNullable<ConversationSummary["chat_type"]>, 
  * avatares/abas em branco no quadro, no dock e no cabeçalho do chat.
  */
 export function conversationDisplayName(conversation: ConversationIdentity): string {
-  const name = conversation.customer_name?.trim();
+  const name = normalizeConversationContactName(conversation.customer_name);
   if (name) return name;
-  const chatName = conversation.chat_name?.trim();
+  const chatName = normalizeConversationContactName(conversation.chat_name);
   if (chatName) return chatName;
   const phone = conversation.customer_phone?.trim();
   if (phone) return prettyPhone(phone);

@@ -20,6 +20,7 @@ import { getDataMode } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { getDemoDashboardData, getDemoMessages } from "./demo-data";
 import { getConnectionOverview } from "./connections";
+import { resolveConversationContactName } from "@/lib/whatsapp/contact-name";
 
 export const DEFAULT_MESSAGE_PAGE_SIZE = 50;
 const MAX_MESSAGE_PAGE_SIZE = 200;
@@ -167,12 +168,12 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
         unread_count: item.unread_count,
         last_message_at: item.last_message_at,
         created_at: item.created_at,
-        customer_name: item.chat_name ?? item.customers?.name ?? "Conversa WhatsApp",
+        customer_name: resolveConversationContactName(item.chat_type, item.chat_name, item.customers?.name),
         customer_phone: item.customers?.phone_number ?? "",
         customer_avatar: item.customers?.avatar_url ?? null,
         chat_type: item.chat_type,
         chat_jid: item.chat_jid,
-        chat_name: item.chat_name,
+        chat_name: item.chat_name?.trim() || null,
         seller_id: item.sellers!.id,
         seller_name: item.sellers!.name,
         seller_avatar: item.sellers!.avatar_url,
