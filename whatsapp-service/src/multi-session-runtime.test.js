@@ -470,6 +470,34 @@ test("não restaura sessão secundária sem credenciais válidas", async () => {
   assert.equal(second, null, "o diretório da conexão secundária não deve ser criado sem pareamento");
 });
 
+test("não restaura sessão legada órfã quando o banco confirma que a conexão não existe", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: SECOND_ID, auto_connect: true }],
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const protectedIds = [];
+  supabase.protectPrimaryConnection = async (id) => {
+    protectedIds.push(id);
+    return { connection_id: id, protected: true };
+  };
+  await writeCreds(authDir, { registered: true });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  assert.equal(runtime.sessions.has(LEGACY_ID), false);
+  assert.equal(runtime.sessions.has(SECOND_ID), true);
+  assert.deepEqual(protectedIds, [], "não tenta proteger um ID principal removido do banco");
+  assert.equal(
+    supabase.calls.some((call) => call.op === "status" && call.connectionId === LEGACY_ID),
+    false,
+    "não envia status para uma conexão inexistente",
+  );
+  assert.equal(runtime.metrics.restoreSkipped, 1);
+  await runtime.shutdown();
+});
+
 test("restaura a sessão legada registrada na raiz do volume (número principal intacto)", async () => {
   const { runtime, authDir, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
