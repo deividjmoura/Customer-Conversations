@@ -1872,7 +1872,7 @@ test("sincroniza pushName de mensagens diretas em segundo plano e ignora grupos"
   assert.deepEqual(sync.contacts, [
     { phone_number: "+5547991234567", display_name: "Nome exibido no WhatsApp" },
   ]);
-  assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 1);
+  assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 2, "both direct and group messages remain ingested");
   await runtime.shutdown();
 });
 
