@@ -25,6 +25,7 @@ create table if not exists public.organization_deletion_jobs (
   organization_id uuid not null,
   requested_by uuid not null,
   organization_name text not null,
+  organization_slug text not null,
   owner_user_id uuid not null,
   member_user_ids uuid[] not null default '{}',
   remaining_user_ids uuid[] not null default '{}',
@@ -296,8 +297,8 @@ begin
   else
     select coalesce(array_agg(id), '{}') into v_members from public.profiles where organization_id = v_org.id;
     insert into public.organization_deletion_jobs
-      (organization_id, requested_by, organization_name, owner_user_id, member_user_ids, remaining_user_ids)
-    values (v_org.id, p_requested_by, v_org.name, p_requested_by, v_members, v_members)
+      (organization_id, requested_by, organization_name, organization_slug, owner_user_id, member_user_ids, remaining_user_ids)
+    values (v_org.id, p_requested_by, v_org.name, v_org.slug, p_requested_by, v_members, v_members)
     returning * into v_job;
   end if;
 
