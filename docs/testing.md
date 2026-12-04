@@ -123,3 +123,5 @@ real de cliente foi usada nos testes ou no rollout.
 - Testes unitários: src/lib/whatsapp/realtime-inbox.test.ts, src/components/dashboard/dashboard-shell.test.tsx, whatsapp-service/src/multi-session-runtime.test.js e whatsapp-service/src/normalize.test.js.
 
 - No boot, a sessão legada configurada no volume só é ignorada quando uma listagem não vazia e confirmada de conexões não contém seu ID. Se a listagem falhar ou vier vazia, mantém-se o fallback legado para compatibilidade; conexões válidas listadas continuam sendo restauradas normalmente.
+
+- O sincronizador também extrai pushName/verifiedBizName de mensagens recebidas em chats diretos e atualiza o cadastro em segundo plano; não espera a RPC para concluir a ingestão da mensagem. Grupos, transmissões, mensagens próprias e valores que parecem telefones são descartados.
