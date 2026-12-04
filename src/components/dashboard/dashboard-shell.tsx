@@ -292,6 +292,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const notificationPrefsRef = useRef(notificationPreferences);
   const notificationPermRef = useRef<BrowserNotificationPermission>(notificationPermission);
   const conversationsRef = useRef(conversations);
+  const openChatIdsRef = useRef(openChatIds);
   const displayedChatIdsRef = useRef<string[]>([]);
   const handleSelectRef = useRef<(id: string) => void>(() => undefined);
   const activeOsNotificationsRef = useRef<Map<string, Notification>>(new Map());
@@ -303,6 +304,9 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     notificationPermRef.current = notificationPermission;
   }, [notificationPermission]);
   conversationsRef.current = conversations;
+  useEffect(() => {
+    openChatIdsRef.current = openChatIds;
+  }, [openChatIds]);
 
   useEffect(() => {
     // Existing OS alerts must not retain callbacks from a previous selection/user.
@@ -664,7 +668,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           }
 
           const conversationId = incoming.conversation_id;
-          if (displayedChatIdsRef.current.includes(conversationId)) {
+          if (openChatIdsRef.current.includes(conversationId)) {
             setMessagesCache((previous) => ({
               ...previous,
               [conversationId]: mergeConversationMessages(previous[conversationId] ?? [], [incoming]),
