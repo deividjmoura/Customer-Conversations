@@ -522,6 +522,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
     expect(sql0041).toContain("cross_tenant_message_reference");
     expect(sql0041).toContain("cross_tenant_related_record");
     expect(sql0041).toContain("guard_organization_not_deleting");
+    expect(functionBody(sql0041, "create or replace function private.guard_organization_not_deleting()")).toContain("for share");
     expect(sql0041).toContain("organization_deletion_jobs_one_active");
     expect(sql0041).toContain("member_user_ids uuid[]");
     expect(sql0041).toContain("remaining_user_ids uuid[]");
