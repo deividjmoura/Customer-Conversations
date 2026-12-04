@@ -1,0 +1,48 @@
+# Recuperação de mídia recebida do WhatsApp
+
+## Evidência operacional (2026-12-04)
+
+A consulta aos logs Railway do serviço `whatsapp-baileys` mostrou falhas de download durante sincronização histórica (`origin=history`). Em uma amostra recente de 5.000 eventos, os status HTTP foram:
+
+- 4.590 respostas 403;
+- 85 respostas 404;
+- 196 respostas 410;
+- 129 respostas 500.
+
+O log não contém URLs, telefones, JIDs, conteúdo ou IDs originais das mensagens. Portanto, não permite afirmar que todos os 403 tenham a mesma causa nem verificar a idade de cada anexo.
+
+## Causa confirmada para 404/410
+
+O serviço usa `@whiskeysockets/baileys@7.0.0` e passa `reuploadRequest: session.socket.updateMediaMessage` para `downloadMediaMessage`. No caminho de download, a biblioteca lança `Boom` com o status HTTP em `error.output.statusCode`, mas a versão instalada verificava somente `error.status`. Por isso o reenvio automático para 404/410 não era acionado.
+
+Referências upstream:
+- WhiskeySockets/Baileys issue #2767: https://github.com/WhiskeySockets/Baileys/issues/2767
+- Proposta de correção 404/410: https://github.com/WhiskeySockets/Baileys/pull/2834
+
+## Tratamento de 403
+
+Não é seguro solicitar reupload para qualquer 403: também pode indicar causas diferentes de expiração. A proposta upstream #2835 usa uma regra conservadora: reupload somente se o URL que realmente falhou tiver exatamente um parâmetro `oe` em hexadecimal válido e esse horário já tiver expirado. URLs sem `oe`, com `oe` duplicado/malformado ou com expiração futura não acionam reupload.
+
+Referência: https://github.com/WhiskeySockets/Baileys/pull/2835
+
+Essa proposta upstream foi fechada sem merge; a implementação local deve permanecer coberta por testes de regressão, sem ser confundida com correção oficial da biblioteca.
+
+## Persistência, retry e duplicação
+
+- A mensagem é gravada pela RPC de ingestão antes do download da mídia.
+- O evento completo fica no journal WAL criptografado e sincronizado em disco antes da ingestão.
+- Se o download falhar, o registro WAL não é removido; o journal agenda backoff exponencial e tenta novamente.
+- O journal usa ID determinístico por conexão/chat/mensagem e serializa tentativas pelo mesmo ID.
+- A RPC de ingestão é idempotente por ID externo; retry não deve criar uma segunda mensagem.
+- A mídia só é enviada ao Storage depois de ser baixada integralmente. Falha no upload mantém o WAL para retry, salvo rejeições permanentes explicitamente classificadas.
+
+## Limitações
+
+- Uma resposta `NOT_FOUND` do telefone ao pedido de reupload significa que o dispositivo vinculado não conseguiu fornecer aquele arquivo; o sistema não pode recuperar bytes que não estejam disponíveis no WhatsApp/telefone.
+- Falhas 500 continuam transitórias e permanecem sujeitas a backoff.
+- O log atual não permite provar se os 403 são todos URLs expirados. A regra `oe` evita pedir reupload sem evidência no próprio URL.
+- Nenhum teste desta correção exige sessão WhatsApp, número real, dados de cliente ou conexão de produção. Os testes usam servidor HTTP local e mensagens sintéticas.
+
+## Validação
+
+`whatsapp-service/src/expired-media-reupload.test.js` usa a implementação instalada da Baileys contra um servidor HTTP local para cobrir 404, 410, 403 com expiração vencida, 403 sem expiração e 500. O teste comprova que o callback de reupload é chamado uma única vez e que o download tenta o URL renovado; o endpoint renovado responde 500 deliberadamente para encerrar o teste sem WhatsApp.
