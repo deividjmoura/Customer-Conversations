@@ -28,7 +28,7 @@ test("patch reads Boom output.statusCode and retains fallback to error.status", 
   const { source, changed } = patchSource(fixture());
   assert.equal(changed, true);
   assert.match(source, /error\?\.output\?\.statusCode \?\? error\?\.status/);
-  assert.match(source, /REUPLOAD_REQUIRED_STATUS\.includes\(mediaStatus\)/);
+  assert.match(source, /REUPLOAD_REQUIRED_STATUS\.includes\(error\?\.output\?\.statusCode \?\? error\?\.status\)/);
 });
 
 test("403 triggers reupload only when the exact failed link has expired", () => {
