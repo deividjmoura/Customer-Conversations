@@ -7,6 +7,17 @@ import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:
 
 const MAX_MEDIA_FAILURES_PER_FLUSH = 10;
 
+function isSerializedMediaKey(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 32) return false;
+  for (let index = 0; index < 32; index += 1) {
+    const byte = value[String(index)];
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
+  }
+  return true;
+}
+
 export function journalId(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
@@ -53,9 +64,15 @@ export class IngestionJournal {
       const bytes = await readFile(this.path(id));
       const decipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12));
       decipher.setAuthTag(bytes.subarray(12, 28));
-      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(), (_key, value) => {
+      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString(), (key, value) => {
         if (value?.type === "BufferBase64" && typeof value.data === "string") return Buffer.from(value.data, "base64");
-        return value?.type === "Buffer" && Array.isArray(value.data) ? Buffer.from(value.data) : value;
+        if (value?.type === "Buffer" && Array.isArray(value.data)) return Buffer.from(value.data);
+        // Older WAL records may contain a Uint8Array serialized as numeric object
+        // properties. Only the 32-byte mediaKey field is eligible for recovery.
+        if (key === "mediaKey" && isSerializedMediaKey(value)) return Buffer.from(
+          Array.from({ length: 32 }, (_, index) => value[String(index)]),
+        );
+        return value;
       });
     } catch (error) {
       if (error.code === "ENOENT") return null;
@@ -67,8 +84,15 @@ export class IngestionJournal {
   async write(id, record) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const body = Buffer.concat([cipher.update(JSON.stringify(record, (_key, value) => value?.type === "Buffer" && Array.isArray(value.data)
-      ? { type: "BufferBase64", data: Buffer.from(value.data).toString("base64") } : value)), cipher.final()]);
+    const body = Buffer.concat([cipher.update(JSON.stringify(record, (_key, value) => {
+      if (value?.type === "Buffer" && Array.isArray(value.data)) {
+        return { type: "BufferBase64", data: Buffer.from(value.data).toString("base64") };
+      }
+      if (value instanceof Uint8Array) {
+        return { type: "BufferBase64", data: Buffer.from(value).toString("base64") };
+      }
+      return value;
+    })), cipher.final()]);
     const bytes = Buffer.concat([iv, cipher.getAuthTag(), body]);
     const temporary = `${this.path(id)}.${randomBytes(6).toString("hex")}.tmp`;
     const file = await open(temporary, "wx", 0o600);
