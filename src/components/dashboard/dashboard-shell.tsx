@@ -1395,7 +1395,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
             </div>
           ) : (
             <>
-            <SidebarConversations key={presentationKey} conversations={filteredConversations} tags={tags} archived={Boolean(data.archived)} onOpenArchived={() => navigatePhoneScope(phoneScope, !Boolean(data.archived))} selectedId={selectedId}
+            <SidebarConversations key={presentationKey} conversations={filteredConversations} tags={tags} selectedId={selectedId}
               search={filters.search} onSearchChange={handleInboxSearch}
               onSelect={handleSelect} onOpenInfo={openContactInfo} onArchive={(id) => void handleArchive(id)} onMarkUnread={(id) => void handleMarkUnread(id)}
               presentation={presentation} onTogglePreference={togglePreference} hiddenOnMobile={selectedId !== null}

@@ -1,6 +1,6 @@
 {
   "name": "customer-conversations",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Módulo de visualização de conversas de clientes (WhatsApp) integrado ao Supabase.",
   "scripts": {
