@@ -2,7 +2,6 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
-import { requireAdminRequest } from "@/lib/whatsapp/admin-guard";
 import { getServiceConfig } from "@/lib/whatsapp/connection-service";
 
 export const runtime = "nodejs";
@@ -30,6 +29,7 @@ type DeletionJob = {
   organization_id: string;
   requested_by: string;
   organization_name: string;
+  organization_slug: string;
   owner_user_id: string;
   member_user_ids: string[];
   remaining_user_ids: string[];
@@ -37,22 +37,45 @@ type DeletionJob = {
 };
 
 export async function GET(request: NextRequest) {
-  const guard = await requireAdminRequest(request);
-  if (!guard.ok) return guard.response;
-  const { data: profile, error: profileError } = await guard.supabase
-    .from("profiles")
-    .select("organization_id")
-    .eq("id", guard.userId)
-    .single();
-  if (profileError || !profile?.organization_id) return json({ error: "Organização não encontrada.", code: "organization_not_found" }, 404);
-  const { data, error } = await guard.supabase.rpc("get_organization_deletion_preflight", {
-    p_organization_id: profile.organization_id,
-  });
-  if (error) {
-    console.error("Organization deletion preflight failed.", { code: error.code ?? "preflight_failed" });
-    return json({ error: "Não foi possível preparar a prévia da exclusão.", code: "preflight_failed" }, 500);
+  if (!isSameOriginRequest(request)) return json({ error: "Origem da solicitação não autorizada." }, 403);
+  const supabase = await createClient();
+  if (!supabase) return json({ error: "Supabase não configurado.", code: "supabase_unavailable" }, 503);
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return json({ error: "Faça login para continuar.", code: "not_authenticated" }, 401);
+  const { data: profile } = await supabase.from("profiles").select("organization_id, role").eq("id", user.id).maybeSingle();
+
+  if (profile?.role === "admin" && profile.organization_id) {
+    const { data, error } = await supabase.rpc("get_organization_deletion_preflight", {
+      p_organization_id: profile.organization_id,
+    });
+    if (error) {
+      console.error("Organization deletion preflight failed.", { code: error.code ?? "preflight_failed" });
+      return json({ error: "Não foi possível preparar a prévia da exclusão.", code: "preflight_failed" }, 500);
+    }
+    return json((data ?? {}) as Record<string, unknown>);
   }
-  return json((data ?? {}) as Record<string, unknown>);
+
+  // Após remover a organização, o job permanece sem FK para que o dono ainda
+  // consiga retomar a limpeza das contas Auth que ficaram pendentes.
+  const admin = createAdminClient();
+  if (!admin) return json({ error: "A recuperação da exclusão não está configurada.", code: "admin_unavailable" }, 503);
+  const { data: job } = await admin.from("organization_deletion_jobs")
+    .select("organization_name, organization_slug, member_user_ids, state, created_at")
+    .eq("requested_by", user.id)
+    .in("state", ["organization_pending", "auth_cleanup_pending", "owner_cleanup_pending"])
+    .maybeSingle();
+  if (!job) return json({ error: "Organização não encontrada.", code: "organization_not_found" }, 404);
+  return json({
+    organizationName: job.organization_name,
+    organizationSlug: job.organization_slug,
+    members: Array.isArray(job.member_user_ids) ? job.member_user_ids.length : 0,
+    connections: 0,
+    conversations: 0,
+    messages: 0,
+    storageObjects: 0,
+    blockers: [],
+    deletionRequestedAt: job.created_at,
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -107,7 +130,7 @@ export async function POST(request: NextRequest) {
     requestPayload = (data ?? {}) as Record<string, unknown>;
     const { data: storedJob, error: jobError } = await admin
       .from("organization_deletion_jobs")
-      .select("id, organization_id, requested_by, organization_name, owner_user_id, member_user_ids, remaining_user_ids, state")
+      .select("id, organization_id, requested_by, organization_name, organization_slug, owner_user_id, member_user_ids, remaining_user_ids, state")
       .eq("id", String(requestPayload.jobId ?? ""))
       .single();
     if (jobError || !storedJob) return json({ error: "Não foi possível recuperar o estado da exclusão.", code: "deletion_job_unavailable" }, 503);
