@@ -971,7 +971,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         setToast({
           id: `paired-${target.id}`,
           tone: "success",
-          message: `WhatsApp ${prettyPhone(target.phone_number)} conectado com sucesso.`,
+          message: `WhatsApp ${target.display_name ? `${target.display_name} · ` : ""}${prettyPhone(target.phone_number)} conectado com sucesso.`,
         });
         router.refresh();
         return true;
