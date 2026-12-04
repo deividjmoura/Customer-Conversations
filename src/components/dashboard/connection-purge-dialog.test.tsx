@@ -68,6 +68,7 @@ describe("Excluir permanentemente", () => {
   afterEach(() => {
     act(() => root.unmount());
     vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "clipboard");
     document.body.innerHTML = "";
   });
 
