@@ -35,6 +35,7 @@ export function Popover({
   side = "bottom",
   className,
   children,
+  style: customStyle,
   ...props
 }: PopoverProps) {
   const localRef = useRef<HTMLDivElement>(null);
@@ -66,8 +67,8 @@ export function Popover({
       const above = Math.max(0, rect.top - margin - gap);
       const contentHeight = panel.scrollHeight;
       let placement = side;
-      if (side === "bottom" && below < Math.min(contentHeight, 200) && above > below) placement = "top";
-      if (side === "top" && above < Math.min(contentHeight, 200) && below > above) placement = "bottom";
+      if (side === "bottom" && below < contentHeight && above > below) placement = "top";
+      if (side === "top" && above < contentHeight && below > above) placement = "bottom";
       const available = placement === "bottom" ? below : above;
       const maxHeight = Math.max(96, Math.min(contentHeight, available || Math.max(below, above)));
       const renderedHeight = Math.min(contentHeight, maxHeight);
@@ -139,7 +140,7 @@ export function Popover({
         className,
       )}
       style={{
-        ...props.style,
+        ...customStyle,
         top: position?.top ?? 8,
         left: position?.left ?? 8,
         ...(position?.width ? { width: position.width } : {}),
@@ -147,7 +148,7 @@ export function Popover({
         overflowY: "auto",
         visibility: position ? "visible" : "hidden",
       }}
-      {...Object.fromEntries(Object.entries(props).filter(([key]) => key !== "style"))}
+      {...props}
     >
       {children}
     </div>,
