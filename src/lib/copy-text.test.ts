@@ -20,7 +20,8 @@ describe("copyTextWithFallback", () => {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("permission denied")) },
     });
-    const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+    const execCommand = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
     await expect(copyTextWithFallback("hash-exato")).resolves.toBe(true);
     expect(execCommand).toHaveBeenCalledWith("copy");
     expect(document.querySelector("textarea")).toBeNull();
