@@ -41,7 +41,7 @@ try {
   const individual = (await one(connectionSql, [org, seller, "+5547991000001"])).id;
   const primary = (await one(connectionSql, [org, seller, "+5547991000002"])).id;
 
-  const acceptanceSql = "insert into legal_acceptances (user_id,organization_id,document_type,document_version,acceptance_scope,whatsapp_connection_id) values ($1,$2,'whatsapp_connection_consent','v1','connection',$3) returning id";
+  const acceptanceSql = "insert into legal_acceptances (user_id,organization_id,document_type,document_version,acceptance_scope,whatsapp_connection_id) values ($1,$2,'whatsapp_connection_consent','v1','whatsapp_pairing',$3) returning id";
   const individualAcceptance = (await one(acceptanceSql, [owner, org, individual])).id;
   const organizationAcceptance = (await one(acceptanceSql, [owner, org, primary])).id;
   // Linha de outro tenant apontando para a conexão alvo: jamais deve ser apagada.
