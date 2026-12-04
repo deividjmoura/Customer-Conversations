@@ -1,6 +1,6 @@
 # Exclusão integral de organização e contas
 
-**Status:** migration 0041 aplicada e verificada em produção em 2026-12-04; código aguardando merge e deploy da aplicação.
+**Status:** PR #113 mergeada na main em 2026-12-04; migration 0041 aplicada e verificada no Supabase de produção; serviços `customer-conversations-web` e `whatsapp-baileys` publicados com `SUCCESS` no Railway. Nenhuma exclusão foi iniciada durante a implantação.
 
 ## Escopo
 
