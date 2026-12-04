@@ -50,17 +50,17 @@ acesso ao painel.
 
 Seguir `whatsapp-service/docs/multi-session-rollout.md` e [DEPLOY.md](../DEPLOY.md):
 
-1. backup do Supabase confirmado;
+1. backup do Supabase confirmado usando os recursos já contratados;
 2. reconciliar o histórico timestampado e os arquivos locais conforme [SUPABASE.md](../SUPABASE.md); preservar as duas migrations locais `0040` sem renumerar;
-3. criar/validar staging isolado e aplicar nele a migration `0043_whatsapp_connection_display_name.sql`;
-4. executar auditoria PostgreSQL/RLS e testes reais de exclusão com conexões artificiais e Storage isolado; nunca usar conexões reais de produção;
-5. somente após staging e CI verdes, aplicar a migration aprovada em produção;
+3. validar a migration `0043_whatsapp_connection_display_name.sql` em PostgreSQL 16 descartável (Docker local e/ou GitHub Actions), com auditoria de ordem, grants, RLS e isolamento multi-tenant;
+4. testar limpeza de sessão/filesystem e Storage com fixtures artificiais, filesystem temporário, Supabase local quando disponível ou mocks controlados; nunca usar conexões reais de produção;
+5. após CI aprovado no SHA atual, revisão do diff e merge, aplicar a migration pelo procedimento já existente no projeto Supabase atual;
 6. deploy do serviço Baileys mantendo `WHATSAPP_CONNECTION_ID` e o volume;
 7. verificar `/health`, `/connections`, `/connections/<principal>/status`;
 8. deploy do app web;
 9. confirmar os fluxos de nome, rename, navegação e exclusão sem executar purga real em produção.
 
-**Staging em 2026-12-04:** o projeto Supabase consultado ainda não possuía branch de staging. A criação da branch paga foi apresentada para autorização; até a aprovação, não aplicar schema em produção nem declarar a migration 0043 validada.
+**Regra de custo zero:** não criar branch Supabase paga, projeto Railway, staging hospedado ou segunda infraestrutura. Se a validação de Storage local não estiver disponível, registrar a limitação e manter mocks controlados; não contornar isso com testes destrutivos em produção.
 
 ## IP do cliente e rate limit de autenticação (web)
 
