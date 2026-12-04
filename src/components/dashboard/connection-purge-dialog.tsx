@@ -260,6 +260,9 @@ export function ConnectionPurgeDialog({ connection, open, onClose, onPurged, onC
                 <label className="mt-3 flex items-start gap-2 text-aux leading-5 text-ink">
                   <input
                     type="checkbox"
+                    data-testid="purge-acknowledgement"
+                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer"
+                    style={{ appearance: "auto", accentColor: "var(--primary)" }}
                     checked={acknowledged}
                     onChange={(event) => setAcknowledged(event.target.checked)}
                     disabled={busy}
