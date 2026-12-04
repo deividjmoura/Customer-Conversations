@@ -2876,6 +2876,25 @@ export class MultiSessionRuntime {
     // A principal fica por último: seu diretório legado é a raiz do volume,
     // que também contém os journals compartilhados e diretórios secundários.
     normalized.sort((a, b) => Number(a.id === this.config.connectionId) - Number(b.id === this.config.connectionId));
+
+    // Bloqueia novas operações e interrompe TODAS as sessões antes de apagar
+    // qualquer conexão. Assim não existe janela em que um número ainda ativo
+    // possa enviar/receber mensagens enquanto outro já está sendo removido.
+    for (const connection of normalized) this.purgeLocked.add(connection.id);
+    for (const connection of normalized) {
+      try {
+        await this.stopSessionForPurge(connection.id);
+      } catch (error) {
+        return {
+          ok: false,
+          complete: false,
+          failedConnectionId: connection.id,
+          code: error?.code ?? "purge_session_stop_failed",
+          error: "Não foi possível encerrar todas as sessões WhatsApp. Nenhum cadastro relacional foi removido; retome a operação.",
+        };
+      }
+    }
+
     const results = [];
     for (const connection of normalized) {
       try {
