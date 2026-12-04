@@ -116,7 +116,7 @@ describe("Select (combobox + listbox)", () => {
     const listbox = document.querySelector('[role="listbox"]') as HTMLDivElement;
     expect(listbox).toBeTruthy();
     expect(listbox.parentElement).toBe(document.body);
-    expect(listbox.style.position).toBe("fixed");
+    expect(listbox.className).toContain("fixed");
     expect(listbox.style.visibility).toBe("visible");
   });
 
