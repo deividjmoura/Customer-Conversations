@@ -451,10 +451,16 @@ html[data-theme="dark"] {
     transition: background-color 9999s ease-out 0s;
   }
 
-  /* Checkbox e radio customizáveis sem visual nativo antigo */
+  /*
+   * Checkboxes e radios devem manter o controle nativo visível.
+   * Um reset global com appearance:none removia o quadrado de marcação
+   * de formulários que não tinham um desenho customizado próprio.
+   */
   input[type="checkbox"],
   input[type="radio"] {
-    appearance: none;
+    appearance: auto;
+    accent-color: var(--primary);
+    flex-shrink: 0;
   }
 
   /* Rolagem estilizada com tokens */
