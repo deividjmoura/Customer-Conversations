@@ -30,11 +30,11 @@ try {
 
   const owner = randomUUID();
   const slug = `org-delete-${owner.replaceAll("-", "")}`;
+  await c.query("insert into auth.users (id,email,email_confirmed_at) values ($1,$2,now())", [owner, `${owner}@delete-audit.invalid`]);
   const org = (await one(
     "insert into organizations (name,slug,owner_user_id) values ('Deletion fixture',$1,$2) returning id",
     [slug, owner],
   )).id;
-  await c.query("insert into auth.users (id,email,email_confirmed_at) values ($1,$2,now())", [owner, `${owner}@delete-audit.invalid`]);
   await c.query("insert into profiles (id,organization_id,full_name,role) values ($1,$2,'Owner','admin')", [owner, org]);
   const seller = (await one("insert into sellers (organization_id,name,active) values ($1,'Deletion seller',true) returning id", [org])).id;
   const connectionSql = "insert into whatsapp_connections (organization_id,seller_id,phone_number,account_type,connection_status,auto_connect) values ($1,$2,$3,'business','connected',true) returning id";
