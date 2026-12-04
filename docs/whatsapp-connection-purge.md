@@ -293,3 +293,12 @@ journal (que só reprocessa com backoff e nunca descarta) até a nova execução
   - isolamento da outra conexão, de clientes e da principal.
 
 Nenhum teste toca Supabase real ou dados de produção.
+
+
+## Diferença entre excluir uma conexão e excluir a organização
+
+A exclusão desta documentação remove **uma conexão não principal** e preserva os demais dados da organização. Ela nunca deve ser usada para contornar a proteção da conexão principal.
+
+Para encerrar definitivamente o uso do serviço, inclusive quando existe apenas um número, use **Configurações → Conta e perfil → Excluir organização e todas as contas**. Esse fluxo separado exige digitar o slug e marcar uma segunda confirmação; remove todos os números (inclusive a principal), sessões, conversas, arquivos, dados da organização e usuários de todos os membros. Consulte [Exclusão integral de organização e contas](organization-account-deletion.md).
+
+Referências cruzadas com outra organização bloqueiam a exclusão integral para preservar o isolamento entre tenants. Falhas parciais deixam o processo marcado e retomável; a aplicação só informa conclusão depois da limpeza das sessões, Storage, banco e Supabase Auth.
