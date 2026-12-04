@@ -14,9 +14,17 @@ export async function POST(request: NextRequest) {
   }
 
   if (isSupabaseConfigured()) {
-    const supabase = await createClient();
-    if (supabase) {
-      await supabase.auth.signOut();
+    try {
+      const supabase = await createClient();
+      if (!supabase) throw new Error("supabase_session_client_unavailable");
+
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    } catch {
+      return NextResponse.json(
+        { ok: false, error: "Não foi possível encerrar a sessão. Tente novamente.", code: "logout_failed" },
+        { status: 503, headers: { "cache-control": "no-store" } },
+      );
     }
   }
 
