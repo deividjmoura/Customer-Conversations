@@ -13,13 +13,31 @@ try {
   client = new Client({ ...options, database: db });
   await client.connect();
   await client.query(await readFile("supabase/rls-audit/bootstrap.sql", "utf8"));
-  for (const migration of (await readdir("supabase/migrations")).filter((n) => n.endsWith(".sql")).sort()) {
+  const migrationDirectory = "supabase/migrations";
+  const availableMigrations = new Set(
+    (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql")),
+  );
+  const orderedMigrations = (await readFile("supabase/migrations.order", "utf8"))
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const listedNames = orderedMigrations.map((entry) => entry.startsWith(`${migrationDirectory}/`)
+    ? entry.slice(migrationDirectory.length + 1)
+    : "");
+  const missingMigrations = listedNames.filter((name) => !name || !availableMigrations.has(name));
+  const unlistedMigrations = [...availableMigrations].filter((name) => !listedNames.includes(name));
+  if (missingMigrations.length || unlistedMigrations.length || new Set(listedNames).size !== listedNames.length) {
+    throw new Error(
+      `Migration manifest mismatch. Missing: ${missingMigrations.join(", ") || "none"}; unlisted: ${unlistedMigrations.join(", ") || "none"}.`,
+    );
+  }
+  for (const migration of orderedMigrations) {
     console.log(`Applying ${migration}`);
-    await client.query(await readFile(`supabase/migrations/${migration}`, "utf8"));
+    await client.query(await readFile(migration, "utf8"));
   }
   const env = { ...process.env, CC_AUDIT_DB: db, PGPASSWORD: options.password };
   env.FIXTURE = execFileSync(process.execPath, ["supabase/rls-audit/fixture.mjs"], { env, encoding: "utf8" });
-  for (const script of ["rls_audit", "group-broadcast-audit", "ingestion-contract-audit", "connection-inbox-audit", "connection-purge-audit", "auth-provisioning-audit"]) {
+  for (const script of ["rls_audit", "group-broadcast-audit", "ingestion-contract-audit", "connection-inbox-audit", "connection-purge-audit", "connection-display-name-audit", "auth-provisioning-audit"]) {
     execFileSync(process.execPath, [`supabase/rls-audit/${script}.mjs`], { env, stdio: "inherit" });
   }
 } finally {

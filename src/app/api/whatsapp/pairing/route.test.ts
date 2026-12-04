@@ -340,4 +340,37 @@ describe("POST /api/whatsapp/pairing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     fetchMock.mockRestore();
   });
+  it("salva o nome personalizado no banco antes de solicitar o pareamento", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ code: "NAME-CODE", expiresInSeconds: 60 }),
+    );
+
+    const response = await POST(request({
+      phone: "+55 47 99220-9877",
+      accountType: "business",
+      displayName: "Atendimento principal",
+    }));
+
+    expect(response.status).toBe(200);
+    const calls = supabase.rpc.mock.calls.map(([name]) => name);
+    expect(calls.indexOf("rename_whatsapp_connection")).toBeGreaterThan(calls.indexOf("ensure_whatsapp_connection"));
+    expect(calls.indexOf("record_legal_acceptance")).toBeGreaterThan(calls.indexOf("rename_whatsapp_connection"));
+    expect(supabase.rpc).toHaveBeenCalledWith("rename_whatsapp_connection", {
+      p_connection_id: SECOND_ID,
+      p_display_name: "Atendimento principal",
+    });
+    expect(fetchMock).toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("rejeita nome acima do limite antes de criar a conexão", async () => {
+    const response = await POST(request({
+      phone: "+55 47 99220-9877",
+      displayName: "x".repeat(81),
+    }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBe("invalid_connection_display_name");
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
 });

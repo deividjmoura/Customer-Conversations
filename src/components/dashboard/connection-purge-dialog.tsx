@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
 import { TextInput } from "@/components/ui/inputs";
 import { Alert } from "@/components/ui/feedback";
-import { TrashIcon } from "@/components/ui/icons";
+import { CopyIcon, TrashIcon } from "@/components/ui/icons";
+import { copyTextWithFallback } from "@/lib/copy-text";
 import { canonicalConfirmationPhone, type PurgeReport } from "@/lib/whatsapp/connection-purge";
 
 interface ConnectionPurgeDialogProps {
@@ -68,6 +69,7 @@ export function ConnectionPurgeDialog({ connection, open, onClose, onPurged, onC
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   const reset = useCallback(() => {
     setStep("review");
@@ -154,6 +156,11 @@ export function ConnectionPurgeDialog({ connection, open, onClose, onPurged, onC
     }
   };
 
+  const copyConnectionId = async () => {
+    const copied = await copyTextWithFallback(connection.id);
+    setCopyFeedback(copied ? "Identificação copiada." : "Não foi possível copiar a identificação.");
+  };
+
   const report = preflight?.report;
   const footer =
     step === "done" ? (
@@ -197,9 +204,21 @@ export function ConnectionPurgeDialog({ connection, open, onClose, onPurged, onC
     >
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-aux leading-5">
         <dt className="text-ink-3">Número</dt>
-        <dd className="font-semibold tabular-nums text-ink">{prettyPhone(connection.phone_number)}</dd>
+        <dd className="font-semibold text-ink">
+          {connection.display_name && <span>{connection.display_name} · </span>}
+          <span className="tabular-nums">{prettyPhone(connection.phone_number)}</span>
+        </dd>
         <dt className="text-ink-3">Identificação</dt>
-        <dd className="break-all font-mono text-ink-2" data-testid="purge-connection-id">{connection.id}</dd>
+        <dd className="min-w-0 break-all font-mono text-ink-2">
+          <span data-testid="purge-connection-id">{connection.id}</span>
+          <div className="mt-1.5">
+            <Button size="sm" variant="secondary" onClick={() => void copyConnectionId()}>
+              <CopyIcon className="h-3.5 w-3.5" />
+              Copiar identificação
+            </Button>
+          </div>
+          {copyFeedback && <span role="status" className="mt-1 block font-sans text-caption text-ink-3">{copyFeedback}</span>}
+        </dd>
       </dl>
 
       {step === "done" ? (

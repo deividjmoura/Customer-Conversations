@@ -166,13 +166,13 @@ describe("inbox lifecycle isolation", () => {
   it("archives via scoped persistent API, removes the card and restores in the archived inbox", async () => {
     await render();
     await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
-    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Arquivar conversa") ?? null);
+    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Arquivar conversa") ?? null);
     expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/archive", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }), body: JSON.stringify({ archived: true }) }));
     expect(Array.from(container.querySelectorAll("article")).some((a) => a.textContent?.includes("Shared group"))).toBe(false);
     const archivedData = { ...fixture(), archived: true, conversations: [{ ...fixture().conversations[0], archived_at: "2026-12-03T12:00:00Z" }] };
     await render(archivedData);
     await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
-    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Restaurar conversa") ?? null);
+    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Restaurar conversa") ?? null);
     expect(mocks.fetch).toHaveBeenLastCalledWith("/api/conversations/a/archive", expect.objectContaining({ body: JSON.stringify({ archived: false }) }));
   });
   it("sends and marks read with the selected connection ID", async () => {
@@ -184,7 +184,7 @@ describe("inbox lifecycle isolation", () => {
   it("persists pin/mute per user + connection and suppresses muted foreign notifications", async () => {
     await render();
     await click(container.querySelector('[aria-label="Mais opções de Second A"]'));
-    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.startsWith("Fixar")) ?? null);
+    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.startsWith("Fixar")) ?? null);
     expect(container.querySelector("article")?.textContent).toContain("Second A");
     expect(JSON.parse(localStorage.getItem(inboxPresentationKey("cc-inbox-alice", A))!)).toEqual({ pinned: ["a2"], muted: [] });
     const foreignKey = inboxPresentationKey("cc-inbox-alice", B);
@@ -197,7 +197,7 @@ describe("inbox lifecycle isolation", () => {
   it("marks unread via scoped API, then closes the active chat to avoid immediate auto-read", async () => {
     await render(fixture(), "a");
     await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
-    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Marcar como não lida") ?? null);
+    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Marcar como não lida") ?? null);
     expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/status", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }), body: JSON.stringify({ markUnread: true }) }));
     expect(container.querySelector('[data-chat="a"]')).toBeNull();
     expect(container.querySelector('article')?.textContent).toContain("Shared group");

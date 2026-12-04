@@ -36,6 +36,7 @@ export async function POST(request: NextRequest) {
     connectionId?: unknown;
     forceReset?: unknown;
     consent?: unknown;
+    displayName?: unknown;
   };
   try {
     body = await request.json();
@@ -50,6 +51,13 @@ export async function POST(request: NextRequest) {
   const phone = normalized.phone;
   const accountType = body.accountType === "personal" ? "personal" : "business";
   const forceReset = body.forceReset === true;
+  const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+  if (displayName.length > 80) {
+    return NextResponse.json(
+      { error: "O nome da conexão deve ter no máximo 80 caracteres.", code: "invalid_connection_display_name" },
+      { status: 400 },
+    );
+  }
 
   const consentObj =
     typeof body.consent === "object" && body.consent !== null
@@ -104,6 +112,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Não foi possível registrar a conexão WhatsApp." }, { status: 500 });
     }
     connectionId = returned;
+  }
+
+  if (displayName) {
+    const { error: renameError } = await supabase.rpc("rename_whatsapp_connection", {
+      p_connection_id: connectionId,
+      p_display_name: displayName,
+    });
+    if (renameError) {
+      const message = renameError.message ?? "";
+      if (message.includes("connection_not_found")) {
+        return NextResponse.json({ error: "Conexão não encontrada nesta organização.", code: "connection_not_found" }, { status: 404 });
+      }
+      if (message.includes("connection_deleting")) {
+        return NextResponse.json({ error: "Esta conexão está em exclusão e não pode ser renomeada.", code: "connection_deleting" }, { status: 409 });
+      }
+      console.error("WhatsApp connection display name could not be saved.", { code: message.slice(0, 80) });
+      return NextResponse.json({ error: "Não foi possível salvar o nome da conexão.", code: "rename_failed" }, { status: 500 });
+    }
   }
 
   const { error: consentError } = await supabase.rpc("record_legal_acceptance", {

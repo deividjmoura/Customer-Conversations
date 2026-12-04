@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { popOverlayLayer, pushOverlayLayer } from "./overlay-layers";
 
@@ -16,16 +17,14 @@ interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
+type Position = { top: number; left: number; width?: number; maxHeight: number };
+
 /**
- * Superfície flutuante compartilhada por menus, seletores, "+N" do dock,
- * alternador de tema e sugestões de respostas rápidas.
+ * Superfície flutuante compartilhada por menus e seletores.
  *
- * O Escape é tratado pela pilha global de camadas (overlay-layers): quando o
- * popover está sobre um diálogo, o Escape fecha primeiro o popover — e o
- * evento é consumido, sem vazar para a gaveta/diálogo por baixo.
- * O painel não usa `overflow-hidden` para não cortar listboxes de Select
- * aninhados (ex.: filtros do TopBar); consumidores com listas longas aplicam
- * o próprio `max-h` + `overflow-y-auto`.
+ * O painel é renderizado em um portal no body e posicionado em relação ao
+ * gatilho com coordenadas fixed. Isso evita clipping por overflow/scroll,
+ * stacking contexts de modais e folhas inferiores em telas pequenas.
  */
 export function Popover({
   open,
@@ -36,25 +35,81 @@ export function Popover({
   side = "bottom",
   className,
   children,
+  style: customStyle,
   ...props
 }: PopoverProps) {
   const localRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const [position, setPosition] = useState<Position | null>(null);
   onCloseRef.current = onClose;
 
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+
+    const updatePosition = () => {
+      const panel = localRef.current;
+      const anchor = anchorRef?.current ?? triggerRef?.current;
+      if (!panel || !anchor) {
+        setPosition({ top: 8, left: 8, maxHeight: Math.max(120, window.innerHeight - 16) });
+        return;
+      }
+
+      const rect = anchor.getBoundingClientRect();
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const margin = 8;
+      const gap = 6;
+      const width = className?.includes("w-full")
+        ? rect.width
+        : Math.max(panel.getBoundingClientRect().width, panel.scrollWidth);
+      const boundedWidth = Math.min(width, viewportWidth - margin * 2);
+      const below = Math.max(0, viewportHeight - rect.bottom - margin - gap);
+      const above = Math.max(0, rect.top - margin - gap);
+      const contentHeight = panel.scrollHeight;
+      let placement = side;
+      if (side === "bottom" && below < contentHeight && above > below) placement = "top";
+      if (side === "top" && above < contentHeight && below > above) placement = "bottom";
+      const available = placement === "bottom" ? below : above;
+      const maxHeight = Math.max(96, Math.min(contentHeight, available || Math.max(below, above)));
+      const renderedHeight = Math.min(contentHeight, maxHeight);
+      const desiredLeft = align === "right" ? rect.right - boundedWidth : rect.left;
+      const left = Math.max(margin, Math.min(desiredLeft, viewportWidth - boundedWidth - margin));
+      const top = placement === "bottom"
+        ? Math.min(viewportHeight - margin - renderedHeight, rect.bottom + gap)
+        : Math.max(margin, rect.top - renderedHeight - gap);
+
+      setPosition({
+        top,
+        left,
+        ...(className?.includes("w-full") ? { width: boundedWidth } : {}),
+        maxHeight,
+      });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open, anchorRef, triggerRef, align, side, className, children]);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPosition(null);
+      return;
+    }
 
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node;
-      const root = anchorRef?.current ?? localRef.current;
-      if (root && !root.contains(target)) {
+      const anchor = anchorRef?.current;
+      const panel = localRef.current;
+      if (anchor && !anchor.contains(target) && panel && !panel.contains(target)) {
         onCloseRef.current(false);
       }
     };
 
-    // Suporte a toque (touchstart) além do mouse: sem isso, o primeiro toque
-    // fora do popover em telas táteis não fechava o painel.
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("touchstart", handlePointerDown, { passive: true });
 
@@ -75,20 +130,28 @@ export function Popover({
     };
   }, [open, anchorRef, triggerRef]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
       ref={localRef}
       className={cn(
-        "absolute z-40 rounded-md border border-line bg-surface p-1 shadow-e2 animate-popover-in",
-        side === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5",
-        align === "right" ? "right-0" : "left-0",
+        "fixed z-[70] rounded-md border border-line bg-surface p-1 shadow-e2 animate-popover-in",
         className,
       )}
+      style={{
+        ...customStyle,
+        top: position?.top ?? 8,
+        left: position?.left ?? 8,
+        ...(position?.width ? { width: position.width } : {}),
+        maxHeight: position?.maxHeight ?? "calc(100dvh - 16px)",
+        overflowY: "auto",
+        visibility: position ? "visible" : "hidden",
+      }}
       {...props}
     >
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }

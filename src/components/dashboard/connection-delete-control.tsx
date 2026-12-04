@@ -56,6 +56,9 @@ export function ConnectionDeleteControl({
   };
 
   const deleting = Boolean(connection.deletion_requested_at);
+  const connectionLabel = connection.display_name
+    ? `${connection.display_name} · ${prettyPhone(connection.phone_number)}`
+    : prettyPhone(connection.phone_number);
   const menuItems = [
     {
       label: "Excluir conexão",
@@ -78,7 +81,7 @@ export function ConnectionDeleteControl({
   return (
     <>
       <DropdownMenu
-        label={`Mais ações para ${prettyPhone(connection.phone_number)}`}
+        label={`Mais ações para ${connectionLabel}`}
         items={menuItems}
       />
 
@@ -115,8 +118,9 @@ export function ConnectionDeleteControl({
       >
         <p className="text-aux leading-5 text-ink-2">
           Deseja remover o cadastro do número{" "}
-          <span className="whitespace-nowrap font-semibold tabular-nums text-ink">
-            {prettyPhone(connection.phone_number)}
+          <span className="whitespace-nowrap font-semibold text-ink">
+            {connection.display_name ? `${connection.display_name} · ` : ""}
+            <span className="tabular-nums">{prettyPhone(connection.phone_number)}</span>
           </span>
           ?
         </p>

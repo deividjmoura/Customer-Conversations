@@ -103,4 +103,21 @@ describe("Select (combobox + listbox)", () => {
     // Volta para a ativa atual (1) — nunca para a 0 (desabilitada).
     expect(trigger.getAttribute("aria-activedescendant")).toBe(`${listboxId}-opt-1`);
   });
+  it("renderiza a lista em portal fora de ancestrais com overflow e usa posicionamento fixed", async () => {
+    await act(async () => {
+      root.render(
+        <div style={{ overflow: "hidden", maxHeight: 80 }}>
+          <Select aria-label="Filtrar" options={OPTIONS} />
+        </div>,
+      );
+    });
+    const trigger = document.querySelector('[role="combobox"]') as HTMLButtonElement;
+    act(() => trigger.click());
+    const listbox = document.querySelector('[role="listbox"]') as HTMLDivElement;
+    expect(listbox).toBeTruthy();
+    expect(listbox.parentElement).toBe(document.body);
+    expect(listbox.className).toContain("fixed");
+    expect(listbox.style.visibility).toBe("visible");
+  });
+
 });

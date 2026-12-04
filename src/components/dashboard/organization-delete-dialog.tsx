@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
-import { TrashIcon } from "@/components/ui/icons";
+import { CopyIcon, TrashIcon } from "@/components/ui/icons";
+import { copyTextWithFallback } from "@/lib/copy-text";
 
 type Preflight = {
   organizationName: string;
@@ -31,6 +32,7 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
   const [typedSlug, setTypedSlug] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,6 +100,12 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
     }
   };
 
+  const copyOrganizationIdentifier = async () => {
+    if (!preflight?.organizationSlug) return;
+    const copied = await copyTextWithFallback(preflight.organizationSlug);
+    setCopyFeedback(copied ? "Identificação copiada." : "Não foi possível copiar a identificação.");
+  };
+
   return (
     <Dialog
       open={open}
@@ -135,9 +143,16 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
           </dl>
           {blocked && <Alert tone="danger" className="mt-3">A exclusão está bloqueada porque há dados vinculados a outra organização. Nenhum dado será apagado.</Alert>}
           {preflight.deletionRequestedAt && <Alert tone="warning" className="mt-3">Uma exclusão já foi iniciada. Você pode confirmar novamente para retomar as etapas pendentes.</Alert>}
-          <label className="mt-4 block space-y-1.5 text-sm text-ink-2">
-            <span>Digite exatamente o identificador da organização para confirmar:</span>
-            <strong className="block break-all font-mono text-ink">{preflight.organizationSlug}</strong>
+          <div className="mt-4 space-y-1.5 text-sm text-ink-2">
+            <span className="block">Digite exatamente o identificador da organização para confirmar:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="min-w-0 break-all font-mono text-ink">{preflight.organizationSlug}</strong>
+              <Button size="sm" variant="secondary" onClick={() => void copyOrganizationIdentifier()}>
+                <CopyIcon className="h-3.5 w-3.5" />
+                Copiar identificação
+              </Button>
+            </div>
+            {copyFeedback && <span role="status" className="block text-caption text-ink-3">{copyFeedback}</span>}
             <input
               value={typedSlug}
               onChange={(event) => { setTypedSlug(event.target.value); setFailure(null); }}
@@ -146,7 +161,7 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
               className="h-11 w-full rounded-md border border-line bg-surface px-3 font-mono text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-primary"
               aria-label="Digite o identificador da organização"
             />
-          </label>
+          </div>
           <label className="mt-3 flex items-start gap-2 text-sm leading-5 text-ink">
             <input
               type="checkbox"

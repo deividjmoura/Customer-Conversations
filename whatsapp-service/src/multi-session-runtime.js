@@ -2844,10 +2844,17 @@ export class MultiSessionRuntime {
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
       throw new PairingError("invalid_phone_confirmation", "Confirme o telefone exato antes de excluir.", 400);
     }
-    this.assertManageable(connectionId);
-    if (this.purgeRuns.has(connectionId)) {
-      throw new PairingError("purge_in_progress", "A exclusão desta conexão já está em andamento.", 409);
+    const inFlight = this.purgeRuns.get(connectionId);
+    if (inFlight) {
+      // A própria execução já marcou a conexão como purgeLocked; por isso o
+      // retry compatível precisa ser reconhecido antes de assertManageable().
+      // O telefone continua vinculado à execução que já foi validada no banco.
+      if (inFlight.phone !== phone) {
+        throw new PairingError("phone_confirmation_mismatch", "O telefone digitado não corresponde ao cadastro.", 400);
+      }
+      return await inFlight.promise;
     }
+    this.assertManageable(connectionId);
     const supabase = this.supabase;
     if (
       typeof supabase?.getConnectionPurgeState !== "function" ||
@@ -2858,11 +2865,12 @@ export class MultiSessionRuntime {
       throw new PairingError("supabase_unavailable", "Não foi possível confirmar a exclusão no banco de dados.", 503);
     }
     const run = this.runPurge(connectionId, phone, { organizationDeletion });
-    this.purgeRuns.set(connectionId, run);
+    const entry = { phone, promise: run };
+    this.purgeRuns.set(connectionId, entry);
     try {
       return await run;
     } finally {
-      this.purgeRuns.delete(connectionId);
+      if (this.purgeRuns.get(connectionId) === entry) this.purgeRuns.delete(connectionId);
     }
   }
 

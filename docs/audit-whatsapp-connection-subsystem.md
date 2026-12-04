@@ -109,3 +109,38 @@ Nenhum teste simula pareamento/WhatsApp real nem envia mensagens.
 - Configurar `WHATSAPP_CONNECTION_ID`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `WHATSAPP_MULTI_SESSION` e `WHATSAPP_MANAGED_CONNECTION_IDS` no deployment.
 - Pareamento real de números, envio de mensagens, exclusão de cadastros e qualquer escrita em volumes/credenciais — **não realizados** e **não autorizados** aqui.
 - Revisão e merge do PR #13 (e PR #34) antes de habilitar novos números em produção.
+
+
+---
+
+## 8. Continuação — hardening de gerenciamento (2026-12-04)
+
+Esta seção complementa o diagnóstico histórico de 2026-12-02; não altera
+retroativamente os resultados daquela auditoria.
+
+- **Retry de exclusão:** identificado que uma segunda chamada enquanto a
+  purga ainda está ativa recebia \`purge_in_progress\`. O runtime agora associa
+  a execução em andamento ao UUID/telefone e compartilha a mesma Promise com
+  retries compatíveis; telefone divergente continua recusado.
+- **Nome visual:** criada a migration aditiva \`0043\`, RPC tenant-scoped,
+  endpoint de rename, diálogo para novas conexões e ação de renomear no
+  inventário. Nome é metadado visual, não identidade.
+- **Dropdowns:** Popover/Select/DropdownMenu passam a usar portal e
+  posicionamento fixed para escapar de ancestrais com overflow e respeitar a
+  viewport.
+- **Navegação:** diálogos integram o histórico nativo; a saída do dashboard
+  pede confirmação e só encerra a sessão após ação explícita.
+- **Clipboard:** os diálogos de purga de conexão e exclusão da organização
+  copiam o identificador exato com fallback.
+- **Migrations:** produção registra ambas as migrations locais com prefixo
+  \`0040\` em versões timestampadas diferentes; 0042 está aplicada e 0043
+  permanece pendente de staging. Não renumerar o histórico.
+
+### Limites da validação desta continuação
+
+Nenhuma conexão, conta ou organização real de produção foi excluída. A
+regressão de retry e os testes de interface/API foram adicionados, mas a
+validação final ainda depende de CI verde e integração destrutiva com
+PostgreSQL + Storage isolados em staging. O ambiente Supabase consultado
+ainda não possuía branch de staging; a criação depende da autorização de
+custo apresentada ao responsável pelo projeto.

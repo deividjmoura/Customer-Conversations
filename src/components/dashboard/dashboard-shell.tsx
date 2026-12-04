@@ -3,6 +3,7 @@
 import { inboxUrl, resolveConnectionId } from "@/lib/inbox-scope";
 import { createPhoneEventGate, isConnectionInPhoneScope, normalizePhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
+import { useDashboardBackGuard } from "@/lib/navigation/use-dashboard-back-guard";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -18,6 +19,7 @@ import {
   type LaneId,
 } from "@/lib/design";
 import { createClient } from "@/lib/supabase/client";
+import { requestServerLogout } from "@/lib/auth/logout-client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
@@ -212,6 +214,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
   const [boardOpen, setBoardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  useDashboardBackGuard(() => setExitConfirmOpen(true));
   const [wallpaper, setWallpaper] = useState<WallpaperChoice>("doodle");
   const [presentation, setPresentation] = useState<InboxPresentation>(EMPTY_INBOX_PRESENTATION);
   const presentationRef = useRef(presentation);
@@ -274,6 +278,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const [codeCopied, setCodeCopied] = useState(false);
   const [pairingAccountAuthorized, setPairingAccountAuthorized] = useState(false);
   const [pairingBaileysAcknowledged, setPairingBaileysAcknowledged] = useState(false);
+  const [connectionNameOpen, setConnectionNameOpen] = useState(false);
+  const [connectionName, setConnectionName] = useState("");
 
   // Notificações fora da tela (estilo WhatsApp Web) com persistência em localStorage.
   const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(
@@ -919,17 +925,28 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   );
 
   const handleLogout = useCallback(async () => {
-    scopeActive.current = false;
-    eventGate.setActive(false);
-    activeOsNotificationsRef.current.forEach((item) => item.close());
-    activeOsNotificationsRef.current.clear();
-    if (isSupabaseConfigured()) {
-      await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-      const supabase = createClient();
-      if (supabase) await supabase.auth.signOut().catch(() => undefined);
+    try {
+      if (isSupabaseConfigured()) {
+        await requestServerLogout();
+        // O Route Handler já revogou a sessão e limpou os cookies no servidor.
+        // Esta segunda chamada sincroniza o cliente local, mas não substitui a confirmação HTTP.
+        const supabase = createClient();
+        if (supabase) await supabase.auth.signOut().catch(() => undefined);
+      }
+
+      scopeActive.current = false;
+      eventGate.setActive(false);
+      activeOsNotificationsRef.current.forEach((item) => item.close());
+      activeOsNotificationsRef.current.clear();
+      router.push("/login");
+      router.refresh();
+    } catch {
+      setToast({
+        id: `logout-failed-${Date.now()}`,
+        tone: "danger",
+        message: "Não foi possível encerrar sua sessão. Você continua conectado; tente novamente.",
+      });
     }
-    router.push("/login");
-    router.refresh();
   }, [router, eventGate]);
 
   const refreshConnectionsLive = useCallback(async () => {
@@ -966,7 +983,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         setToast({
           id: `paired-${target.id}`,
           tone: "success",
-          message: `WhatsApp ${prettyPhone(target.phone_number)} conectado com sucesso.`,
+          message: `WhatsApp ${target.display_name ? `${target.display_name} · ` : ""}${prettyPhone(target.phone_number)} conectado com sucesso.`,
         });
         router.refresh();
         return true;
@@ -1010,10 +1027,12 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     setCodeCopied(false);
     setPairingAccountAuthorized(false);
     setPairingBaileysAcknowledged(false);
+    setConnectionName("");
+    setConnectionNameOpen(false);
     setPairingOpen(true);
   }, []);
 
-  const requestPairingCode = async (overrideForceReset?: boolean) => {
+  const requestPairingCode = async (overrideForceReset?: boolean, displayName?: string) => {
     if (!pairingAccountAuthorized || !pairingBaileysAcknowledged) {
       setPairingError(
         "Confirme as duas declarações obrigatórias abaixo antes de gerar o código de pareamento.",
@@ -1035,6 +1054,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         body: JSON.stringify({
           phone,
           accountType,
+          ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
           consent: {
             accountAuthorized: pairingAccountAuthorized,
             baileysAcknowledged: pairingBaileysAcknowledged,
@@ -1068,7 +1088,19 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pairingLoading) return;
-    await requestPairingCode();
+    const phoneDigits = phone.replace(/\D/g, "").length;
+    if (phoneDigits < 10 || phoneDigits > 15) {
+      setPairingError("Informe um número válido com DDD e código do país.");
+      return;
+    }
+    // Números já cadastrados seguem direto para o pareamento. Um número novo
+    // recebe o diálogo de nome antes de ser registrado e pareado.
+    if (findConnectionForPhone(connections, phone)) {
+      await requestPairingCode();
+      return;
+    }
+    setConnectionName("");
+    setConnectionNameOpen(true);
   };
 
   const copyCode = async () => {
@@ -1828,6 +1860,75 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         <p className="mt-4 flex items-center gap-2 text-caption text-ink-3">
           <PhoneIcon className="h-3.5 w-3.5 shrink-0" />
           Assim que você digitar o código no celular, a conexão fica ativa automaticamente.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={connectionNameOpen}
+        onClose={() => !pairingLoading && setConnectionNameOpen(false)}
+        title="Qual nome deseja dar a esta conexão?"
+        description={`Número validado: ${phone}. O nome é apenas um identificador visual; o telefone e o ID continuam sendo a identidade real.`}
+        size="confirm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={pairingLoading}
+              onClick={() => {
+                setConnectionNameOpen(false);
+                void requestPairingCode();
+              }}
+            >
+              Continuar sem nome
+            </Button>
+            <Button
+              variant="primary"
+              disabled={pairingLoading || !connectionName.trim() || connectionName.trim().length > 80}
+              loading={pairingLoading}
+              onClick={() => {
+                setConnectionNameOpen(false);
+                void requestPairingCode(undefined, connectionName.trim());
+              }}
+            >
+              Salvar nome
+            </Button>
+          </>
+        }
+      >
+        <label htmlFor="new-whatsapp-connection-name" className="mb-1.5 block text-aux font-medium text-ink">
+          Nome personalizado
+        </label>
+        <TextInput
+          id="new-whatsapp-connection-name"
+          value={connectionName}
+          onChange={(event) => setConnectionName(event.target.value)}
+          maxLength={80}
+          autoComplete="off"
+          placeholder="Ex.: Atendimento principal"
+        />
+        <p className="mt-1.5 text-caption text-ink-3">Até 80 caracteres. Se continuar sem nome, o telefone será usado como identificação.</p>
+      </Dialog>
+
+      <Dialog
+        open={exitConfirmOpen}
+        onClose={() => setExitConfirmOpen(false)}
+        historyAware={false}
+        title="Deseja sair do sistema?"
+        description="Ao sair, sua sessão será encerrada e será necessário fazer login novamente para acessar o sistema."
+        size="confirm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setExitConfirmOpen(false)}>
+              Permanecer no sistema
+            </Button>
+            <Button variant="danger-solid" onClick={() => void handleLogout()}>
+              Sair da conta
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body leading-6 text-ink-2">
+          Sua sessão só será encerrada se você confirmar a saída.
         </p>
       </Dialog>
 

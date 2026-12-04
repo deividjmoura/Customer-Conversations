@@ -538,3 +538,37 @@ describe("0041 — exclusão integral e retomável de organização", () => {
     expect(body).toContain("storage_not_empty");
   });
 });
+
+
+const sql0043 = readMigration("0043_whatsapp_connection_display_name.sql");
+const renameConnectionBody = functionBody(
+  sql0043,
+  "create or replace function public.rename_whatsapp_connection(",
+);
+
+describe("0043 — nome visual de conexão WhatsApp", () => {
+  it("adiciona somente um rótulo opcional e limitado, sem alterar a identidade da conexão", () => {
+    expect(sql0043).toContain("add column if not exists display_name text");
+    expect(sql0043).toContain("char_length(display_name) between 1 and 80");
+    expect(sql0043).not.toMatch(/alter column id|rename column id|phone_number\s*=/i);
+  });
+
+  it("permite renomear somente conexão da organização do admin autenticado", () => {
+    expect(renameConnectionBody).toContain("auth.uid() is null");
+    expect(renameConnectionBody).toContain("v_role is distinct from 'admin'");
+    expect(renameConnectionBody).toContain("wc.organization_id = v_org");
+    expect(renameConnectionBody).toContain("wc.id = p_connection_id");
+    expect(renameConnectionBody).toContain("for update");
+    expect(renameConnectionBody).toContain("connection_deleting");
+  });
+
+  it("mantém a RPC restrita a authenticated e não concede acesso amplo à tabela", () => {
+    expect(sql0043).toContain(
+      "revoke all on function public.rename_whatsapp_connection(uuid, text) from public, anon, authenticated;",
+    );
+    expect(sql0043).toContain(
+      "grant execute on function public.rename_whatsapp_connection(uuid, text) to authenticated;",
+    );
+    expect(sql0043).not.toMatch(/grant\s+update\s+on\s+table\s+public\.whatsapp_connections/i);
+  });
+});

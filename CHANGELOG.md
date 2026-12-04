@@ -7,20 +7,28 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Retry de exclusão que chega enquanto a primeira purga ainda está em execução agora acompanha a mesma Promise, evitando `purge_in_progress` e execução destrutiva duplicada após timeout HTTP.
+- Voltar no dashboard pede confirmação antes de encerrar a sessão; o servidor precisa confirmar o signOut, e falhas mantêm o usuário na aplicação com aviso em vez de simular logout.
 - Exclusão integral da organização: limpa os aceites legais pertencentes à própria organização antes da FK `ON DELETE SET NULL` da conexão, evitando que o bloqueio de escrita do tenant interrompa a purga; exclusão individual continua preservando o histórico de aceite.
 
 ### Added
+- Nome visual opcional por conexão WhatsApp, com diálogo no cadastro, renomeação administrativa e exibição conjunta de nome + telefone; migration aditiva `0043_whatsapp_connection_display_name.sql`.
+- Ação acessível para copiar a identificação exata nos diálogos de exclusão de conexão e de organização, com fallback quando Clipboard API não está disponível.
+- Documentação de arquitetura de gerenciamento de conexões e navegação/encerramento de sessão.
 - Fluxo de cadastro (`/cadastro`) e login (`/login`) exclusivamente por e-mail via link mágico no Supabase Auth, com estados de envio, reenvio com contagem regressiva, link expirado e alternância clara entre criar conta e entrar.
 - Migration `0040_email_auth_provisioning_and_consents.sql` com provisionamento transacional pós-confirmação de e-mail (`provision_authenticated_account`), rastreamento de proprietário inicial (`organizations.owner_user_id`), convites por organização (`organization_invitations`), trilha auditável de aceites legais (`legal_acceptances`) e rate limit persistente e compartilhado no PostgreSQL (`private.auth_rate_limits` + `consume_auth_rate_limit`).
 - Templates transacionais responsivos em HTML e texto puro (`supabase/templates/magic-link.{html,txt}` e `supabase/templates/confirm-signup.{html,txt}`) com identidade visual do produto, rodapé institucional do fornecedor e guia técnico de SMTP (`docs/auth-email-and-smtp.md`).
 - Rotas públicas estáveis para documentos jurídicos e institucionais (`/privacidade`, `/termos`, `/uso-aceitavel`, `/seguranca`, `/dpa`, `/retencao-e-exclusao`, `/consentimento-whatsapp`, `/resposta-a-incidentes` e `/contato`) e rodapé acessível em `/login`, `/cadastro` e `/bem-vindo`.
-- Guia de contribuição, manutenção de changelog e processo formal de release em `CONTRIBUTING.md`, além da suíte PostgreSQL 16 `supabase/rls-audit/auth-provisioning-audit.mjs`.
+- Guia de contribuição, manutenção de changelog e processo formal de release em `CONTRIBUTING.md`, além da suíte PostgreSQL 17 `supabase/rls-audit/auth-provisioning-audit.mjs`.
 - Exclusão definitiva de conexão WhatsApp em *Gerenciar conexões* ("Excluir permanentemente"): preflight com contagens e bloqueios explicados, confirmação pelo telefone completo e ciência explícita, resultado por camada e retomada segura de falhas parciais.
 - Migration `0039_whatsapp_connection_purge.sql` com marca de exclusão, auditoria sem dados pessoais, preflight somente leitura (admin) e RPCs `service_role` de solicitação, estado, listagem de mídia, purga atômica e registro da conexão principal; serviço Baileys ganha `POST /connections/:id/purge`.
 - Cliente administrativo Supabase exclusivo do servidor (`src/lib/supabase/admin.ts`), usado estritamente pela rota de exclusão definitiva de conexão e pelo consumo server-side de `consume_auth_rate_limit`.
 - Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
 ### Changed
+- Diálogos participam do histórico nativo do navegador; seletores e menus usam portal e posicionamento fixo para não serem cortados por contêineres com overflow ou pela viewport mobile.
+- Inventário do Supabase documenta explicitamente as duas migrations locais `0040` distintas e sua ordem timestampada; a migration `0043` foi validada no PostgreSQL 17 descartável do CI e permanece pendente de aplicação em produção.
+- Documentação de deploy e testes alinhada à política de orçamento zero: PostgreSQL descartável, GitHub Actions e Supabase local/mocks, sem exigir staging hospedado.
 - Revisão integral dos documentos de `docs/legal/` (`v0.2-draft`) com identificação empresarial oficial do fornecedor (`69.987.201 DEIVID DE JESUS DE MOURA`, CNPJ `69.987.201/0001-20`), distinção entre Fornecedor (Operador/Controlador independente da conta) e Empresa Cliente (Controladora do tenant), inventário real de cookies/armazenamento local, purga definitiva de conexões e transparência sobre o conector não oficial Baileys.
 - Modal administrativo de conexão WhatsApp e rota `POST /api/whatsapp/pairing` passam a exigir confirmação explícita de titularidade/autorização do número e ciência sobre a integração Baileys antes da geração do código de pareamento.
 - Callback `GET /auth/callback` valida códigos de erro e expiração de link mágico, suporta troca PKCE e verificação `token_hash`, encerra a sessão em falhas de provisionamento/convite (sem falso login bem-sucedido) e preserva redirecionamentos seguros da mesma origem canônica.
@@ -31,6 +39,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Autenticação por senha (`signInWithPassword` e campo de senha na tela de login) substituída integralmente pelo acesso sem senha por e-mail.
 
 ### Security
+- A RPC `rename_whatsapp_connection` exige usuário autenticado, papel admin, UUID da conexão e `organization_id` da mesma organização; o nome nunca é usado para ownership ou autorização.
 - Nenhuma organização ou perfil é criado no banco antes do preenchimento de `email_confirmed_at` **e** da comprovação válida no PostgreSQL dos aceites obrigatórios vigentes (`terms_of_use` e `privacy_policy` conferidos contra `private.legal_document_versions`), bloqueando provisionamento via chamadas diretas ao Supabase Auth sem aceite, com metadados adulterados ou por contorno via convite.
 - Endpoint `POST /api/auth/magic-link` aplica validação `Same-Origin`, origem canônica confiável e rate limit compartilhado no PostgreSQL (`private.auth_rate_limits` + `public.consume_auth_rate_limit` restrita exclusivamente a `service_role`, revogada de `public`, `anon` e `authenticated`), usando digests `HMAC-SHA256`, extração de IP apenas sob proxy confiável explícito (`TRUSTED_PROXY_DEPTH` da direita para a esquerda, sem bucket global compartilhado quando ausente) e falha fechada (`503`).
 - Convites de equipe armazenam apenas hash `SHA-256` (`token_hash` sem permissão `SELECT` para `authenticated`/`anon`), exigem correspondência exata com o e-mail confirmado, bloqueiam reutilização/revogação/expiração e impedem associação cruzada entre organizações ou elevação de privilégios (`profiles_immutable_identity`).
@@ -45,7 +54,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Caixa de entrada escopada por ID de conexão WhatsApp, contrato técnico `PhoneScope` (`all`, `single`, `multiple`), preferência por usuário, quadro por estado de conversa, dock de abas e modo dividido.
 - Envio administrativo autorizado de mensagens de texto e mídias compatíveis (imagens, áudios, vídeos e documentos), além de encaminhamento de mensagens dentro do mesmo tenant.
 - Recursos operacionais por organização: etiquetas, respostas rápidas acionadas por `/`, notas internas de CRM, arquivamento/restauração persistente sem perda de mensagens e fundos de conversa claro/escuro.
-- Migrations `0001` a `0038`, relatório SQL somente leitura de proveniência histórica e suíte automatizada de auditoria multi-tenant em PostgreSQL 16 (`supabase/rls-audit/`).
+- Migrations `0001` a `0038`, relatório SQL somente leitura de proveniência histórica e suíte automatizada de auditoria multi-tenant em PostgreSQL 17 (`supabase/rls-audit/`).
 
 ### Changed
 - Sincronização em tempo real e polling deduplicados por identificadores reais de mensagem, reutilizando cache de identidade por conexão/sessão no serviço WhatsApp.

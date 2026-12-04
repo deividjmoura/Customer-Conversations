@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ConnectionOverview } from "@/lib/types";
+import { prettyPhone } from "@/lib/design";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
 import { TextInput } from "@/components/ui/inputs";
@@ -63,7 +64,7 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
         open={open}
         onClose={close}
         title="Redefinir sessão WhatsApp"
-        description="Esta ação apaga as credenciais locais e encerra a sessão somente deste número. Conversas e mensagens ficam preservadas; outras conexões não são alteradas."
+        description={`Esta ação apaga as credenciais locais e encerra a sessão somente de ${connection.display_name ? `${connection.display_name} · ` : ""}${prettyPhone(connection.phone_number)}. Conversas e mensagens ficam preservadas; outras conexões não são alteradas.`}
         size="confirm"
         disableOverlayClose
         footer={
@@ -79,7 +80,9 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
         <p className="text-body leading-6 text-ink-2">
           Para confirmar que selecionou o número correto, digite exatamente:
         </p>
-        <p className="mt-1 font-mono text-body font-semibold text-ink">{connection.phone_number}</p>
+        <p className="mt-1 font-mono text-body font-semibold text-ink">
+          {connection.display_name ? `${connection.display_name} · ` : ""}{connection.phone_number}
+        </p>
         <TextInput
           value={confirmation}
           onChange={(event) => setConfirmation(event.target.value)}

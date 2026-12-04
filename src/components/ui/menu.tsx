@@ -44,18 +44,13 @@ export function DropdownMenu({
   // Only opt-in lists use auto placement; preserve legacy menu positioning elsewhere.
   useLayoutEffect(() => {
     if (!open || side !== "auto" || !containerRef.current) return;
-    const trigger = containerRef.current;
-    const bounds = trigger.getBoundingClientRect();
-    const height = trigger.querySelector('[role="menu"]')?.getBoundingClientRect().height ?? 200;
-    let bottom = window.innerHeight;
-    let top = 0;
-    for (let parent = trigger.parentElement; parent; parent = parent.parentElement) {
-      if (/(auto|scroll|hidden)/.test(getComputedStyle(parent).overflowY)) {
-        const rect = parent.getBoundingClientRect();
-        top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom);
-      }
-    }
-    setAutoSide(bottom - bounds.bottom < height + 8 && bounds.top - top > bottom - bounds.bottom ? "top" : "bottom");
+    const bounds = containerRef.current.getBoundingClientRect();
+    // O menu é portaled para o body; o cálculo deve usar a viewport, não
+    // ancestrais com overflow que já não podem mais recortar o painel.
+    const height = Math.min(items.length * 44 + 12, window.innerHeight * 0.8);
+    const below = window.innerHeight - bounds.bottom - 8;
+    const above = bounds.top - 8;
+    setAutoSide(below < height && above > below ? "top" : "bottom");
   }, [open, side, items.length]);
 
   const close = useCallback((restoreFocus = true) => {

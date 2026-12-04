@@ -93,7 +93,8 @@ describe("ConversationDock — menu +N de abas excedentes", () => {
     act(() => trigger.click());
     const menu = document.querySelector('[role="menu"]') as HTMLElement;
     expect(menu).toBeTruthy();
-    expect(menu.className).toContain("right-0");
+    expect(menu.className).toContain("fixed");
+    expect(menu.style.left).not.toBe("");
     expect(menu.className).not.toContain("left-0");
     // Largura responsiva: nunca transborda o viewport estreito.
     expect(menu.className).toContain("calc(100vw-1.5rem)");

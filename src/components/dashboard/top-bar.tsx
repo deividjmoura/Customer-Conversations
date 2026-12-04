@@ -112,7 +112,7 @@ export function TopBar({
           <h1 className="sr-only xl:not-sr-only xl:text-base xl:font-medium xl:text-ink">Atendimento</h1>
           <details className="relative min-w-0 flex-1 sm:max-w-[300px]">
             <summary aria-label="Filtrar por telefones WhatsApp" className="flex h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-surface-2">
-              <span className="min-w-0 truncate">{phoneScope.mode === "all" ? "Todos os telefones" : phoneScope.connectionIds.length > 1 ? phoneScope.connectionIds.length + " telefones selecionados" : connections.find((item) => item.id === (phoneScope.connectionIds[0] ?? connectionId))?.phone_number ? prettyPhone(connections.find((item) => item.id === (phoneScope.connectionIds[0] ?? connectionId))!.phone_number) : "Selecione telefones"}</span>
+              <span className="min-w-0 truncate">{phoneScope.mode === "all" ? "Todos os telefones" : phoneScope.connectionIds.length > 1 ? phoneScope.connectionIds.length + " telefones selecionados" : (() => { const selected = connections.find((item) => item.id === (phoneScope.connectionIds[0] ?? connectionId)); return selected ? `${selected.display_name || selected.seller_name || "WhatsApp"} · ${prettyPhone(selected.phone_number)}` : "Selecione telefones"; })()}</span>
               <span aria-hidden="true" className="text-ink-3">▾</span>
             </summary>
             <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-[min(88vw,320px)] overflow-y-auto rounded-lg border border-line bg-surface p-2 shadow-e3">
@@ -125,7 +125,7 @@ export function TopBar({
                     const next = event.target.checked ? [...(phoneScope.mode === "all" ? [] : phoneScope.connectionIds), connection.id] : phoneScope.connectionIds.filter((id) => id !== connection.id);
                     if (next.length) onPhoneScopeChange({ mode: next.length === 1 ? "single" : "multiple", connectionIds: next });
                   }} />
-                  <span className="min-w-0 flex-1 truncate">{connection.seller_name || "WhatsApp " + (index + 1)} · {prettyPhone(connection.phone_number)}</span>
+                  <span className="min-w-0 flex-1 truncate">{connection.display_name || connection.seller_name || "WhatsApp " + (index + 1)} · {prettyPhone(connection.phone_number)}</span>
                   <span className={cn("h-2 w-2 rounded-full", connection.connection_status === "connected" ? "bg-success" : "bg-ink-3")} />
                 </label>;
               })}
