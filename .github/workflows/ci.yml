@@ -95,6 +95,8 @@ jobs:
           until pg_isready -h 127.0.0.1 -p 55432 -U user -d cc_audit; do sleep 1; done
       - name: Install locked audit dependencies
         run: npm ci
+      - name: Validate migration order manifest
+        run: node scripts/check-migration-order.mjs
       - name: Bootstrap Supabase schema stubs
         run: psql -h 127.0.0.1 -p 55432 -U user -d cc_audit -v ON_ERROR_STOP=1 -f supabase/rls-audit/bootstrap.sql
       - name: Apply migrations to disposable PostgreSQL in recorded order
