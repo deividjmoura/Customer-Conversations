@@ -66,21 +66,27 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 34 | `0037_outbound_target_authorization.sql` | Endurecimento da autorização de alvo de envio outbound. |
 | 35 | `0038_connection_scoped_inbox.sql` | Caixa de entrada e arquivamento (`archived_at`) por conexão WhatsApp e proveniência explícita `origin_connection_id`. |
 | 36 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e coordenada de conexão WhatsApp com escopo estrito por `connection_id`, proteção da conexão principal, preflight administrativo e auditoria sem dados pessoais (`whatsapp_connection_purges`). |
-| 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável e imutável de aceites legais (`legal_acceptances`) com catálogo de versões vigentes (`private.legal_document_versions`), aceite jurídico obrigatório validado no banco antes do provisionamento e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). |
+| 37a | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável e imutável de aceites legais (`legal_acceptances`) com catálogo de versões vigentes (`private.legal_document_versions`), aceite jurídico obrigatório validado no banco antes do provisionamento e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). |
+| 37b | `0040_backfill_legacy_message_origin.sql` | Backfill conservador de origem de mensagens históricas; só atribui quando a evidência é inequívoca, preservando registros sem origem comprovável. |
 | 38 | `0041_organization_account_deletion.sql` | Exclusão integral somente pelo proprietário (`organizations.owner_user_id`): prévia e confirmação pelo slug, job retomável, bloqueio serializado de novas escritas, proteção contra referências cross-tenant, purga de todas as sessões/arquivos/conexões (inclusive principal neste fluxo), remoção em cascata dos dados e exclusão dos usuários Auth; RPCs privadas para o serviço Baileys. |
+| 39 | `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK dos aceites legais para não bloquear a purga integral da organização; preserva o comportamento de exclusão individual de conexão. |
+| 40 | `0043_whatsapp_connection_display_name.sql` | Adiciona rótulo visual opcional à conexão e RPC `rename_whatsapp_connection` restrita ao admin da mesma organização; não altera o UUID nem os critérios de ownership. |
 
 ### Status das migrations (verificado em 2026-12-04)
 
-A verificação foi feita diretamente no histórico de migrations do projeto Supabase de produção e por consultas somente de leitura ao catálogo PostgreSQL.
+A verificação foi feita diretamente no histórico remoto do Supabase de produção e por consultas somente de leitura ao catálogo PostgreSQL.
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **Aplicadas em produção** | 0001, 0002, 0004–0034, 0037–0041 | Inclui 0039 (purga segura de conexão), 0040 (auth/aceites legais) e 0041 (exclusão integral da organização). A migration 0041 foi aplicada e validada em 2026-12-04; o job está vazio e nenhuma organização foi marcada para exclusão. |
-| **Pendente de aplicação** | Nenhuma | O histórico remoto confirma 0040 e 0041 aplicadas. |
-| **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
-| **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
+| **Aplicadas em produção** | 0001, 0002, 0004–0034 e 0037–0042 | O histórico remoto contém ambas as migrations locais `0040` como versões timestampadas distintas, além de 0041 e 0042. |
+| **Pendente de aplicação** | `0043_whatsapp_connection_display_name.sql` | Criada nesta branch. Ainda não aplicada em staging nem em produção; depende da validação isolada e do deploy aprovado. |
+| **Ausentes no histórico remoto atual** | 0035 e 0036 | Não existem como versões remotas no inventário consultado; não criar migrations retroativas nem preencher lacunas renumerando arquivos existentes. |
+| **Não aplicada em produção** | `supabase/seed/demo.sql` | Seed fictícia, separada da pasta de migrations. Nunca executar em produção. |
+| **Registro histórico adicional no Supabase** | `baileys_service_role_authorization` | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011. Não reaplicar como alteração separada. |
 
-**Importante sobre o histórico remoto:** o Supabase registra versões com IDs timestampados e alguns nomes sem o prefixo numérico usado pelos arquivos locais. O projeto aplica SQL pelo fluxo controlado do SQL Editor, seguindo a ordem numérica da tabela acima. Não use supabase db push nem automatize uma sincronização de versões sem antes reconciliar todo o histórico remoto com os arquivos locais.
+**Atenção à duplicidade 0040:** o histórico remoto confirma `20261204000141 / email_auth_provisioning_and_consents` e `20261204001625 / backfill_legacy_message_origin`, nesta ordem. Os dois arquivos locais mantêm o prefixo 0040; não renumerar, sobrescrever, apagar ou aplicar por ordem alfabética. A migration 0043 é a próxima numeração livre depois da 0042.
+
+**Fluxo obrigatório:** aplicar novas migrations primeiro em staging, validar testes SQL/RLS e só então aplicar em produção. Não usar `supabase db push` nem automatizar reconciliação de versões enquanto o histórico timestampado e os arquivos locais não estiverem alinhados. A migration 0043 não deve ser aplicada diretamente em produção.
 
 A migration 0030_customer_profile_names_and_avatars.sql já foi aplicada em produção. Foi confirmado que a função sync_baileys_customer_profile(uuid,text,text,text) existe e que apenas service_role pode executá-la; anon e authenticated não têm permissão. A mark_conversation_read(uuid) também está presente no banco.
 
@@ -97,6 +103,7 @@ A auditoria automatizada de PostgreSQL no GitHub Actions aplica as migrations em
 | `ensure_whatsapp_connection(phone, account_type)` | `authenticated` (admin da organização) | Reutiliza a conexão do telefone ou cria uma nova; nunca reescreve o número de outra conexão. |
 | `disconnect_whatsapp_connection(connection_id)` | `authenticated` (admin) | `auto_connect = false`, status `disconnected`; não apaga nada. |
 | `enable_whatsapp_connection(connection_id)` | `authenticated` (admin) | `auto_connect = true`, status `pending` quando aplicável. |
+| `rename_whatsapp_connection(connection_id, display_name)` | `authenticated` (admin da mesma organização) | Atualiza apenas o rótulo visual opcional; revalida tenant, papel, UUID e bloqueia conexões em exclusão. |
 | `mark_conversation_read(conversation_id)` | `authenticated` (membro) | Zera o contador de não lidas, idempotente. |
 | `list_conversation_messages(conversation_id, limit, before_sent_at, before_id)` | `authenticated` (membro) | Paginação por cursor estável dentro da organização. |
 | `record_admin_access(...)` | `authenticated` | Auditoria de leitura e ações administrativas autorizadas. |
