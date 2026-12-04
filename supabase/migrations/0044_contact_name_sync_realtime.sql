@@ -1,0 +1,103 @@
+-- Notify existing dashboard subscribers when a WhatsApp contact name changes.
+-- The conversations table is already in the Realtime publication; bumping updated_at
+-- lets the scoped inbox reload the customers relation without refreshing on every message.
+create or replace function public.sync_baileys_contact_names(
+  p_connection_id uuid,
+  p_contacts jsonb
+)
+returns integer
+language plpgsql
+security definer
+set search_path to ''
+as $function$
+declare
+  v_org_id uuid;
+  v_updated integer := 0;
+  v_customer_ids uuid[] := '{}'::uuid[];
+begin
+  if coalesce(current_setting('role', true), '') <> 'service_role' then
+    raise exception 'not_authorized' using errcode = '42501';
+  end if;
+
+  if p_connection_id is null or jsonb_typeof(p_contacts) is distinct from 'array' then
+    raise exception 'invalid_contact_sync' using errcode = '22023';
+  end if;
+
+  if jsonb_array_length(p_contacts) > 500 then
+    raise exception 'too_many_contacts' using errcode = '22023';
+  end if;
+
+  select wc.organization_id
+    into v_org_id
+  from public.whatsapp_connections wc
+  join public.sellers s
+    on s.id = wc.seller_id
+   and s.organization_id = wc.organization_id
+  where wc.id = p_connection_id;
+
+  if v_org_id is null then
+    raise exception 'connection_not_found_or_invalid' using errcode = '23503';
+  end if;
+
+  with cleaned_contacts as (
+    select
+      contact.phone_number,
+      btrim(
+        regexp_replace(
+          regexp_replace(contact.display_name, '[[:cntrl:]]', ' ', 'g'),
+          '[[:space:]]+', ' ', 'g'
+        )
+      ) as display_name
+    from jsonb_to_recordset(p_contacts) as contact(
+      phone_number text,
+      display_name text
+    )
+  ),
+  normalized_contacts as (
+    select distinct on (contact.phone_number)
+      contact.phone_number,
+      left(contact.display_name, 120) as display_name
+    from cleaned_contacts contact
+    where contact.phone_number ~ '^\+[1-9][0-9]{7,14}$'
+      and nullif(contact.display_name, '') is not null
+      and char_length(contact.display_name) <= 120
+      and contact.display_name !~ '^[0-9+ ().:-]+$'
+      and regexp_replace(contact.display_name, '\D', '', 'g')
+          <> regexp_replace(contact.phone_number, '\D', '', 'g')
+    order by contact.phone_number, contact.display_name desc
+  ),
+  updated_customers as (
+    update public.customers as customer
+    set name = normalized_contacts.display_name,
+        name_source = 'whatsapp'
+    from normalized_contacts
+    where customer.organization_id = v_org_id
+      and customer.phone_number = normalized_contacts.phone_number
+      and customer.name_source in ('phone', 'whatsapp')
+      and customer.name is distinct from normalized_contacts.display_name
+      and exists (
+        select 1
+        from public.conversations conversation
+        where conversation.customer_id = customer.id
+          and conversation.organization_id = v_org_id
+          and conversation.whatsapp_connection_id = p_connection_id
+      )
+    returning customer.id
+  )
+  select count(*)::integer, coalesce(array_agg(id), '{}'::uuid[])
+    into v_updated, v_customer_ids
+  from updated_customers;
+
+  if v_updated > 0 then
+    update public.conversations
+    set updated_at = now()
+    where organization_id = v_org_id
+      and whatsapp_connection_id = p_connection_id
+      and customer_id = any(v_customer_ids);
+  end if;
+
+  return v_updated;
+end;
+$function$;
+
+notify pgrst, 'reload schema';
