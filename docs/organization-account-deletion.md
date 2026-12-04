@@ -4,7 +4,7 @@
 
 ## Escopo
 
-A ação **Excluir organização e todas as contas** fica em Configurações → Conta e perfil e é apresentada somente a administradores autenticados.
+A ação **Excluir organização e todas as contas** fica em Configurações → Conta e perfil e exige sessão administrativa do proprietário registrado em `organizations.owner_user_id`. Outros administradores e membros não podem iniciar a exclusão.
 
 A exclusão é integral e irreversível. Remove:
 
