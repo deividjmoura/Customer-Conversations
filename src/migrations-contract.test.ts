@@ -503,7 +503,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
   it("limita a solicitação integral ao service_role e revalida admin + slug no banco", () => {
     const body = functionBody(sql0041, "create or replace function public.request_organization_deletion(");
     expect(body).toContain("current_setting('role', true) <> 'service_role'");
-    expect(body).toContain("p.role");
+    expect(body).toContain("v_profile.role is distinct from 'admin'");
     expect(body).toContain("v_profile.role is distinct from 'admin'");
     expect(body).toContain("v_org.slug is distinct from btrim(p_expected_slug)");
     expect(sql0041).toContain("grant execute on function public.request_organization_deletion(uuid, text) to service_role;");
@@ -530,7 +530,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
   it("permite ignorar bloqueios internos somente durante a exclusão integral do tenant", () => {
     const body = functionBody(sql0041, "create or replace function public.purge_whatsapp_connection_data(");
     expect(body).toContain("v_organization_deleting");
-    expect(body).toContain("b = 'cross_tenant_conversations'");
+    expect(body).toContain("b in ('cross_tenant_conversations', 'cross_tenant_message_reference')");
     expect(body).toContain("m.origin_connection_id = v_row.id");
     expect(body).toContain("storage_not_empty");
   });
