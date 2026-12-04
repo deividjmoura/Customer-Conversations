@@ -33,7 +33,9 @@ Essa proposta upstream foi fechada sem merge; a implementação local deve perma
 - O evento completo fica no journal WAL criptografado e sincronizado em disco antes da ingestão.
 - Se o download falhar, o registro WAL não é removido; o journal agenda backoff exponencial e tenta novamente.
 - O journal usa ID determinístico por conexão/chat/mensagem e serializa tentativas pelo mesmo ID.
-- A RPC de ingestão é idempotente por ID externo; retry não deve criar uma segunda mensagem.
+- A RPC de ingestão usa `ON CONFLICT (conversation_id, external_message_id) DO NOTHING` e retorna a mensagem existente em replay; o journal usa ID determinístico e lock por registro.
+- O objeto do Storage tem caminho SHA-256 determinístico por chat + ID externo e upload com `x-upsert: true`; replay reconcilia o mesmo objeto em vez de criar cópia.
+- Se o vínculo da mídia no banco falhar após upload, o objeto não é removido (pode já estar referenciado); o WAL fica retido para repetir o upload idempotente e a RPC de vínculo.
 - A mídia só é enviada ao Storage depois de ser baixada integralmente. Falha no upload mantém o WAL para retry, salvo rejeições permanentes explicitamente classificadas.
 
 ## Proteção contra excesso de logs
