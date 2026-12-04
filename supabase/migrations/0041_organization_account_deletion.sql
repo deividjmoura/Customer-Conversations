@@ -172,6 +172,26 @@ begin
       v_blockers := array_append(v_blockers, 'cross_tenant_message_reference');
     end if;
   end loop;
+  if exists (
+    select 1 from public.customers cust
+    join public.conversations c on c.customer_id = cust.id
+    where cust.organization_id = p_organization_id and c.organization_id <> p_organization_id
+  ) or exists (
+    select 1 from public.sellers seller
+    join public.conversations c on c.seller_id = seller.id
+    where seller.organization_id = p_organization_id and c.organization_id <> p_organization_id
+  ) or exists (
+    select 1 from public.conversation_tags tag
+    join public.conversation_tag_links link on link.tag_id = tag.id
+    join public.conversations c on c.id = link.conversation_id
+    where tag.organization_id = p_organization_id and c.organization_id <> p_organization_id
+  ) or exists (
+    select 1 from public.customers cust
+    join public.customer_notes note on note.customer_id = cust.id
+    where cust.organization_id = p_organization_id and note.organization_id <> p_organization_id
+  ) then
+    v_blockers := array_append(v_blockers, 'cross_tenant_related_record');
+  end if;
   return jsonb_build_object(
     'organizationId', v_org.id,
     'organizationName', v_org.name,
@@ -264,6 +284,27 @@ begin
         raise exception 'organization_cross_tenant_reference' using errcode = '55000';
       end if;
     end loop;
+
+    if exists (
+      select 1 from public.customers cust
+      join public.conversations c on c.customer_id = cust.id
+      where cust.organization_id = v_org.id and c.organization_id <> v_org.id
+    ) or exists (
+      select 1 from public.sellers seller
+      join public.conversations c on c.seller_id = seller.id
+      where seller.organization_id = v_org.id and c.organization_id <> v_org.id
+    ) or exists (
+      select 1 from public.conversation_tags tag
+      join public.conversation_tag_links link on link.tag_id = tag.id
+      join public.conversations c on c.id = link.conversation_id
+      where tag.organization_id = v_org.id and c.organization_id <> v_org.id
+    ) or exists (
+      select 1 from public.customers cust
+      join public.customer_notes note on note.customer_id = cust.id
+      where cust.organization_id = v_org.id and note.organization_id <> v_org.id
+    ) then
+      raise exception 'organization_cross_tenant_reference' using errcode = '55000';
+    end if;
 
     update public.organizations
       set deletion_requested_at = now(), deletion_requested_by = p_requested_by
