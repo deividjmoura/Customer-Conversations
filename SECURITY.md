@@ -17,9 +17,10 @@ As escritas diretas via tabelas/RLS continuam limitadas a metadados do tenant e 
 
 ## Fronteiras de segurança
 
-- Supabase Auth identifica o usuário.
-- Cada novo cadastro recebe uma organização própria pela trigger
-  `handle_new_user`.
+- Supabase Auth identifica o usuário exclusivamente por e-mail confirmado via link mágico (PKCE em `/auth/callback`), sem senhas.
+- Solicitações em `POST /api/auth/magic-link` passam por rate limit persistente e atômico no PostgreSQL (`private.auth_rate_limits` via `public.consume_auth_rate_limit`), executável **exclusivamente** por `service_role` através do cliente administrativo server-side (`src/lib/supabase/admin.ts`, revogado de `public`, `anon` e `authenticated`). O mecanismo armazena apenas digests `HMAC-SHA256` (nunca e-mail ou IP em texto puro), extrai IP somente quando `TRUSTED_PROXY_DEPTH` / `TRUST_CLOUDFLARE_HEADERS` está explicitamente configurado (sem bucket global compartilhado quando não há IP verificável) e falha fechado (`503`) se indisponível.
+- Nenhum tenant ou perfil é criado antes de `email_confirmed_at` **e** da validação no banco de evidência íntegra dos aceites obrigatórios vigentes (Termos de Uso e Política de Privacidade em `private.legal_document_versions`), bloqueando cadastros diretos via Supabase Auth sem aceite ou com metadados adulterados, inclusive em fluxos de convite. Um trigger em `public.profiles` impede reatribuição de `id`, `organization_id` ou `role`, e falhas no `/auth/callback` encerram a sessão imediatamente (fail-closed).
+- As versões vigentes dos documentos jurídicos ficam protegidas em `private.legal_document_versions` (sem acesso direto a `anon`, `authenticated` ou `service_role`); `public.record_legal_acceptance` rejeita versões inventadas, antigas ou adulteradas, e o histórico em `public.legal_acceptances` é protegido por trigger de imutabilidade (`legal_acceptances_immutable`).
 - RLS filtra registros pela organização retornada pelo helper
   `private.current_org_id()`.
 - A view `conversation_summaries` usa `security_invoker = true`.

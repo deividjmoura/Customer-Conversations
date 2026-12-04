@@ -49,8 +49,9 @@ ter **o mesmo valor**.
 - [ ] Backup do Supabase confirmado.
 - [ ] Deploy do Baileys com `WHATSAPP_CONNECTION_ID` e volume preservados.
 - [ ] `/health` e `/connections` respondendo no Baileys.
-- [ ] Deploy do web com variáveis atualizadas.
-- [ ] Login, lista de conversas e estados de conexão verificados no painel.
+- [ ] Deploy do web com variáveis atualizadas (`SUPABASE_SERVICE_ROLE_KEY` server-side para rate limit/purga e, após confirmar topologia de borda no Railway, `TRUSTED_PROXY_DEPTH`).
+- [ ] Login/cadastro por link mágico, páginas jurídicas públicas (`/privacidade`, `/termos`, `/uso-aceitavel`, `/seguranca`, `/dpa`, `/consentimento-whatsapp`, `/contato`), lista de conversas e estados de conexão verificados no painel.
+- [ ] Templates de `supabase/templates/` e SMTP personalizado verificados conforme [docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md).
 - [ ] `NEXT_PUBLIC_SITE_URL` apontando para o domínio real.
 
 ## Rollback

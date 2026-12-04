@@ -74,11 +74,17 @@ function startStubService(): Promise<number> {
   });
 }
 
-function request(body: unknown) {
+const VALID_CONSENT = {
+  accountAuthorized: true,
+  baileysAcknowledged: true,
+};
+
+function request(body: Record<string, unknown>) {
+  const payload = "consent" in body ? body : { ...body, consent: VALID_CONSENT };
   return new NextRequest(`${SITE}/api/whatsapp/pairing`, {
     method: "POST",
     headers: { origin: SITE, "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
 }
 

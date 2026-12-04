@@ -6,6 +6,7 @@ import {
   isConnectionId,
   normalizePhone,
 } from "@/lib/whatsapp/connection-service";
+import { LEGAL_DOCUMENT_VERSIONS } from "@/lib/legal/supplier";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,13 @@ export async function POST(request: NextRequest) {
 
   const { defaultConnectionId } = getServiceConfig();
 
-  let body: { phone?: unknown; accountType?: unknown; connectionId?: unknown; forceReset?: unknown };
+  let body: {
+    phone?: unknown;
+    accountType?: unknown;
+    connectionId?: unknown;
+    forceReset?: unknown;
+    consent?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -43,6 +50,25 @@ export async function POST(request: NextRequest) {
   const phone = normalized.phone;
   const accountType = body.accountType === "personal" ? "personal" : "business";
   const forceReset = body.forceReset === true;
+
+  const consentObj =
+    typeof body.consent === "object" && body.consent !== null
+      ? (body.consent as { accountAuthorized?: unknown; baileysAcknowledged?: unknown })
+      : null;
+  if (
+    !consentObj ||
+    consentObj.accountAuthorized !== true ||
+    consentObj.baileysAcknowledged !== true
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Confirme a titularidade/autorização do número e a ciência do Termo de Conexão WhatsApp antes de gerar o código.",
+        code: "consent_required",
+      },
+      { status: 400 },
+    );
+  }
 
   const requestedConnectionId =
     typeof body.connectionId === "string" && body.connectionId.trim() ? body.connectionId.trim() : null;
@@ -78,6 +104,37 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Não foi possível registrar a conexão WhatsApp." }, { status: 500 });
     }
     connectionId = returned;
+  }
+
+  const { error: consentError } = await supabase.rpc("record_legal_acceptance", {
+    p_document_type: "whatsapp_connection_consent",
+    p_document_version: LEGAL_DOCUMENT_VERSIONS.whatsappConnectionConsent,
+    p_acceptance_scope: "whatsapp_pairing",
+    p_whatsapp_connection_id: connectionId,
+    p_metadata: {
+      account_authorized: true,
+      baileys_acknowledged: true,
+      account_type: accountType,
+    },
+  });
+  if (consentError) {
+    if ((consentError.message ?? "").includes("connection_deleting")) {
+      return NextResponse.json(
+        {
+          error:
+            "Esta conexão está em exclusão definitiva pendente e não pode receber novo pareamento.",
+          code: "connection_deleting",
+        },
+        { status: 409 },
+      );
+    }
+    console.error("WhatsApp connection consent recording failed.", {
+      code: (consentError.message ?? "").slice(0, 80),
+    });
+    return NextResponse.json(
+      { error: "Não foi possível registrar o termo de consentimento da conexão." },
+      { status: 500 },
+    );
   }
 
   const isPrimaryConnection = Boolean(defaultConnectionId && connectionId === defaultConnectionId);
@@ -176,6 +233,16 @@ function registrationError(message: string) {
   if (message.includes("connection_id_conflict")) {
     return NextResponse.json(
       { error: "A conexão selecionada pertence a outro número. Selecione a conexão correta ou remova o número do formulário." },
+      { status: 409 },
+    );
+  }
+  if (message.includes("connection_deleting")) {
+    return NextResponse.json(
+      {
+        error:
+          "Esta conexão está em exclusão definitiva pendente e não pode receber novo pareamento.",
+        code: "connection_deleting",
+      },
       { status: 409 },
     );
   }

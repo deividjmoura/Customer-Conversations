@@ -45,11 +45,30 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const profileResult = await supabase
+  let profileResult = await supabase
     .from("profiles")
     .select("role, organization_id")
     .eq("id", user.id)
     .single();
+
+  if (!profileResult.data?.organization_id && typeof supabase.rpc === "function") {
+    const { error: provisionErr } = await supabase.rpc("provision_authenticated_account", {
+      p_full_name: null,
+      p_organization_name: null,
+      p_invite_token: null,
+    });
+    if (!provisionErr) {
+      profileResult = await supabase
+        .from("profiles")
+        .select("role, organization_id")
+        .eq("id", user.id)
+        .single();
+    }
+  }
+
+  if (!profileResult.data?.organization_id) {
+    return null;
+  }
 
   const overview = await getConnectionOverview({ withService: profileResult.data?.role === "admin" });
   const preferenceKey = inboxPreferenceKey(user.id);

@@ -60,8 +60,14 @@ O projeto roda automaticamente em um dos dois modos:
   pareamento por número.
 - **[DEPLOY.md](./DEPLOY.md)** — fluxo de deploy no Railway (migrations →
   Baileys → web) e checklist.
-- **[docs/legal/](./docs/legal/README.md)** — documentos legais e de
-  privacidade (rascunhos operacionais pendentes de revisão profissional).
+- **[docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md)** — templates de
+  e-mail transacional de acesso (`supabase/templates/`) e status/checklist do SMTP.
+- **[CONTRIBUTING.md](./CONTRIBUTING.md)** — padrão de changelog, versionamento
+  semântico e preparação de releases.
+- **[docs/legal/](./docs/legal/README.md)** — documentos jurídicos e institucionais
+  (minutas alinhadas ao código e servidas nas rotas públicas `/privacidade`, `/termos`,
+  `/uso-aceitavel`, `/seguranca`, `/dpa`, `/retencao-e-exclusao`,
+  `/consentimento-whatsapp`, `/resposta-a-incidentes` e `/contato`, sujeitas a revisão jurídica).
 
 ## Começando
 
@@ -124,6 +130,10 @@ Estrutura em `supabase/migrations/`:
 | `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
 | `0029` | Sincronização de nomes dos contatos WhatsApp. |
 | `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
+| `0031`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
+| `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
+| `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
+| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail (`owner_user_id` + `admin`), convites com hash `SHA-256`, trilha imutável `legal_acceptances` com versões vigentes em `private.legal_document_versions`, aceite jurídico obrigatório validado no banco e rate limit atômico em PostgreSQL (`private.auth_rate_limits`, RPC somente `service_role`). |
 
 Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
 
@@ -138,11 +148,19 @@ O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
 
 ## Segurança
 
-- Supabase Auth + controle administrativo.
-- Row Level Security em todas as tabelas (separação por organização).
+- Autenticação exclusivamente por e-mail via link mágico (Supabase Auth + PKCE), sem senhas e com criação de organização somente após confirmação do e-mail.
+- Row Level Security em todas as tabelas operacionais (isolamento estrito por organização).
 - Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
-- Acessos administrativos às conversas registrados em auditoria.
+- Acessos administrativos e aceites legais (`Termos`, `Privacidade` e `Conexão WhatsApp`) registrados em auditoria.
+
+## Identificação institucional do fornecedor
+
+- **Produto:** Customer Conversations
+- **Nome empresarial:** 69.987.201 DEIVID DE JESUS DE MOURA
+- **Titular:** Deivid de Jesus de Moura
+- **CNPJ:** 69.987.201/0001-20 (Empresário individual — MEI · Situação: ATIVA)
+- **Contato e privacidade (LGPD):** `servicosdegestaoqradmin@gmail.com`
 
 ## Escopo atual
 
-O escopo atual inclui atendimento Kanban, conexões WhatsApp multi-sessão, recebimento e histórico disponível, envio de texto solicitado por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios e vídeos compatíveis. Agendamentos não fazem parte do produto neste estágio.
+O escopo atual inclui cadastro e login exclusivamente por e-mail, atendimento em caixa de entrada e quadro Kanban, conexões WhatsApp multi-sessão via Baileys (integração não oficial, mediante declaração expressa do administrador), recebimento e histórico disponível, envio de texto/mídia e encaminhamento autorizados por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios, vídeos e documentos compatíveis. Agendamentos não fazem parte do produto neste estágio.

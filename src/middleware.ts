@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
+import { isPublicLegalPath } from "@/lib/legal/supplier";
 
 export async function middleware(request: NextRequest) {
   const { response, supabase, user } = await updateSession(request);
@@ -15,14 +16,20 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  // Rotas públicas de autenticação e página institucional (/bem-vindo).
-  const isPublicRoute =
+  const isAuthScreen =
     pathname === "/login" ||
     pathname.startsWith("/login/") ||
+    pathname === "/cadastro" ||
+    pathname.startsWith("/cadastro/");
+
+  // Rotas públicas de autenticação, páginas jurídicas estáveis e apresentação (/bem-vindo).
+  const isPublicRoute =
+    isAuthScreen ||
     pathname === "/auth" ||
     pathname.startsWith("/auth/") ||
     pathname === "/bem-vindo" ||
-    pathname.startsWith("/bem-vindo/");
+    pathname.startsWith("/bem-vindo/") ||
+    isPublicLegalPath(pathname);
 
   if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();
@@ -36,7 +43,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && pathname === "/login") {
+  if (
+    user &&
+    (pathname === "/login" || pathname === "/cadastro") &&
+    !request.nextUrl.searchParams.has("auth_error")
+  ) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     url.search = "";

@@ -1,117 +1,147 @@
-# Termos de Uso — Customer-Conversations
+# Termos de Uso — Customer Conversations
 
-> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
->
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
->
-> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
->
-> **Neste documento, em especial:** as seções 1–2 descrevem a plataforma como serviço para “visualizar e acompanhar” conversas (“consulta e visualização”, “telas demonstrativas”), a Seção 3 (“Limite de somente leitura”) veda enviar/responder mensagens e a Seção 7 limita a licença a “hospedar, processar, exibir” — o código atual já implementa envio de mensagens de texto pelo painel, mídias e CRM.
+> **Nota de transparência (minuta informativa):** estes Termos regulam o acesso e a utilização do software **Customer Conversations** conforme sua arquitetura funcional atual. Trata-se de minuta contratual informativa que deve passar por revisão jurídica habilitada e definição das condições comerciais/operacionais marcadas como `[CONFIRMAR COM O TITULAR]` antes de contratação comercial definitiva.
 
-**Status:** minuta para revisão jurídica  
-**Versão:** 0.1-draft  
-**Vigência:** [PREENCHER APÓS APROVAÇÃO]  
-**Fornecedor:** [RAZÃO SOCIAL], CNPJ [PREENCHER], com endereço em [PREENCHER]  
-**Contato:** [E-MAIL DE SUPORTE]  
-**Site:** [DOMÍNIO OFICIAL]
-
-## 1. Aceitação e escopo
-
-Estes Termos regulam o acesso e uso do Customer-Conversations (“Plataforma”), serviço destinado a empresas que precisam visualizar e acompanhar conversas de atendimento mantidas por seus vendedores com clientes.
-
-Ao criar uma conta ou utilizar a Plataforma, o usuário declara que leu estes Termos e possui autorização para agir em nome da organização, quando aplicável. Se não concordar, não deverá utilizar o serviço.
-
-## 2. Natureza do serviço
-
-A Plataforma foi concebida para **consulta e visualização de conversas**, organização de atendimentos e apoio à avaliação de qualidade comercial. O escopo inicial pode conter apenas telas demonstrativas com dados fictícios.
-
-A Plataforma não é, por si só, um serviço oficial do WhatsApp ou da Meta, nem implica endosso, parceria ou afiliação com essas empresas.
-
-## 3. Limite de somente leitura
-
-O produto deverá operar em modo somente leitura. Não oferece e não deve executar funcionalidades para:
-
-- enviar ou responder mensagens;
-- iniciar conversas ou campanhas;
-- editar, apagar, reagir ou encaminhar mensagens;
-- alterar mensagens ou histórico dentro do WhatsApp;
-- assumir controle da conta ou se passar pelo vendedor;
-- enviar mensagens em nome do vendedor ou da empresa.
-
-A existência de uma futura integração não altera esses limites. Qualquer mudança de escopo exige revisão destes Termos, da Política de Privacidade, da avaliação de risco e das permissões técnicas.
-
-## 4. Conta e autorização
-
-O cliente é responsável por:
-- fornecer informações verdadeiras e manter os dados cadastrais atualizados;
-- administrar contas e permissões de seus usuários;
-- autorizar apenas pessoas que tenham necessidade legítima de acesso;
-- informar os vendedores sobre o monitoramento e fornecer as informações exigidas pela legislação;
-- possuir autorização e base legal adequadas para os dados de clientes e conversas tratados;
-- remover acessos quando um usuário deixar de precisar deles.
-
-O usuário não deve conectar número ou conta de terceiro sem autorização válida. Digitar um número não conecta uma conta. Uma eventual conexão exigirá autenticação e confirmação em fluxo separado.
-
-## 5. Obrigações do cliente
-
-O cliente declara e garante que:
-1. possui poderes para contratar e utilizar a Plataforma;
-2. definiu as finalidades e a hipótese legal aplicável ao tratamento dos dados de vendedores, clientes e demais participantes;
-3. fornece avisos de privacidade adequados aos titulares e atende aos direitos previstos na LGPD;
-4. não utiliza a Plataforma para vigilância ilícita, discriminação, assédio, fraude ou avaliação incompatível com a legislação trabalhista e de proteção de dados;
-5. não coleta nem envia dados excessivos, ilícitos ou desnecessários;
-6. respeita os termos, políticas e limitações técnicas dos serviços de terceiros utilizados.
-
-## 6. Uso proibido
-
-É proibido:
-- tentar contornar controles de acesso, isolamento entre clientes ou medidas de segurança;
-- acessar conversas sem autorização;
-- compartilhar credenciais, tokens ou sessões;
-- utilizar a Plataforma para spam, fraude, perseguição, discriminação ou finalidade ilegal;
-- explorar vulnerabilidades, realizar engenharia reversa ou sobrecarregar o serviço;
-- inserir dados sensíveis ou dados de crianças/adolescentes sem necessidade, hipótese legal e salvaguardas específicas;
-- utilizar automação ou meios de acesso ao WhatsApp não autorizados pelo respectivo provedor.
-
-## 7. Dados e propriedade
-
-O cliente mantém seus direitos sobre os dados e conteúdos que fornece ou autoriza a tratar. O cliente concede ao fornecedor apenas a licença limitada necessária para hospedar, processar, exibir, proteger e prestar o serviço conforme as instruções e os contratos aplicáveis.
-
-A Plataforma, seu código, marca, interface e materiais pertencem ao fornecedor ou a seus licenciantes. Nenhuma disposição transfere propriedade intelectual ao cliente.
-
-## 8. Privacidade e tratamento de dados
-
-O tratamento de dados pessoais é descrito na [Política de Privacidade](PRIVACY-POLICY.md). Quando o fornecedor atuar como operador em nome do cliente, as instruções, responsabilidades, medidas de segurança, suboperadores e assistência serão detalhados no [Acordo de Tratamento de Dados](DATA-PROCESSING-AGREEMENT.md).
-
-## 9. Disponibilidade e terceiros
-
-A Plataforma pode depender de provedores de hospedagem, banco de dados, autenticação, armazenamento e, futuramente, serviços de comunicação. A disponibilidade desses terceiros pode afetar o serviço.
-
-Não há garantia de funcionamento de integrações não oficiais ou de compatibilidade permanente com serviços externos. A integração com WhatsApp só poderá ser oferecida se sua implementação e seu uso forem compatíveis com os termos aplicáveis e aprovados pelo fornecedor.
-
-## 10. Suspensão e encerramento
-
-O fornecedor poderá suspender o acesso quando necessário para proteger contas, dados, infraestrutura, terceiros ou cumprir obrigação legal, especialmente diante de suspeita fundamentada de acesso não autorizado, uso abusivo ou risco de segurança. Sempre que viável, comunicará o cliente e limitará a suspensão ao necessário.
-
-O cliente pode solicitar encerramento pelo canal [PREENCHER]. A desconexão técnica e a exclusão de dados seguirão a Política de Retenção e Exclusão e o DPA, inclusive quanto a cópias de segurança e obrigações legais de guarda.
-
-## 11. Limitação de responsabilidade
-
-Na máxima extensão permitida pela legislação, o fornecedor não responde por decisões comerciais, trabalhistas ou de gestão tomadas pelo cliente com base nas conversas exibidas, nem por dados inseridos sem autorização pelo cliente ou por indisponibilidade imputável a terceiros. Esta cláusula não exclui responsabilidades que não possam ser afastadas por lei, nem reduz direitos dos titulares de dados.
-
-## 12. Alterações
-
-Estes Termos poderão ser atualizados para refletir mudanças legais, técnicas ou de produto. Alterações materiais serão comunicadas por [E-MAIL/PAINEL], com indicação da nova versão e data de vigência. Quando exigido, será solicitada nova aceitação.
-
-## 13. Lei aplicável e foro
-
-Aplicam-se as leis da República Federativa do Brasil. Fica eleito o foro de [CIDADE/UF], respeitadas as regras legais de competência e os direitos dos consumidores, quando aplicáveis.
-
-## 14. Contato
-
-Dúvidas sobre estes Termos: [E-MAIL JURÍDICO/SUPORTE].  
-Solicitações de privacidade: [CANAL DE PRIVACIDADE].
+**Versão:** 0.2-draft  
+**Última atualização:** 2026-12-03  
+**Produto:** Customer Conversations  
+**Fornecedor:** 69.987.201 DEIVID DE JESUS DE MOURA (Empresário individual — MEI, situação cadastral ATIVA)  
+**Titular:** Deivid de Jesus de Moura  
+**CNPJ:** 69.987.201/0001-20  
+**Endereço comercial:** `[CONFIRMAR COM O TITULAR]`  
+**Canal oficial de contato e suporte:** servicosdegestaoqradmin@gmail.com  
+**Domínio oficial:** `[CONFIRMAR COM O TITULAR]`
 
 ---
 
-**Antes de publicar:** preencher identificação do fornecedor, canais, foro, regras comerciais, cobrança, cancelamento, suporte e responsabilidades; revisar CDC, legislação trabalhista, LGPD e contratos com fornecedores.
+## 1. Objeto e escopo da Plataforma
+
+O **Customer Conversations** (“Plataforma”) é um software web multi-tenant voltado à centralização, organização e operação de atendimentos realizados via WhatsApp por organizações empresariais e equipes comerciais.
+
+Entre as funcionalidades implementadas na Plataforma estão:
+- criação de organização própria (*tenant*) e autenticação de usuários exclusivamente por e-mail via link mágico;
+- gestão de membros da organização com papéis de administrador (`admin`) e membro (`member`) mediante convite autenticado;
+- vinculação de múltiplos números de WhatsApp em sessões independentes por código numérico de pareamento;
+- visualização de conversas em caixa de entrada escopada por conexão, quadro por estado de atendimento, dock de abas e modo dividido;
+- envio de mensagens de texto e mídias suportadas (imagens, áudios, vídeos e documentos) e encaminhamento de mensagens dentro da mesma organização por administradores autorizados;
+- organização interna por etiquetas, respostas rápidas (`/`), notas de relacionamento com o cliente (CRM) e arquivamento de conversas;
+- modo de demonstração local com dados fictícios quando o ambiente não estiver conectado ao banco de produção.
+
+> **Independência em relação ao WhatsApp/Meta:** o Customer Conversations **não** é um produto oficial do WhatsApp LLC nem da Meta Platforms, Inc., e não possui parceria, patrocínio, homologação ou afiliação com essas empresas.
+
+---
+
+## 2. Elegibilidade, cadastro e login somente por e-mail
+
+1. **Capacidade e representação:** ao criar uma conta em `/cadastro`, o usuário declara ser maior de 18 anos, plenamente capaz e detentor de poderes para representar a organização em nome da qual utiliza a Plataforma.
+2. **Autenticação sem senha:** o acesso ocorre exclusivamente pelo endereço de e-mail do usuário, por meio de link mágico temporário e de uso único enviado pelo Supabase Auth. Não são utilizados senhas, login social nem SMS.
+3. **Provisionamento após confirmação:** nenhuma organização ativa é provisionada antes da confirmação efetiva do endereço de e-mail. O primeiro usuário confirmado de um novo cadastro recebe o papel de administrador/proprietário (`admin`) de sua organização exclusiva.
+4. **Convites de equipe:** membros adicionais devem ingressar por convite emitido por um administrador da organização, utilizando exatamente o endereço de e-mail convidado. É vedado compartilhar o mesmo e-mail ou sessão entre múltiplas pessoas.
+5. **Segurança da caixa de e-mail:** como o acesso depende da posse da caixa de entrada do usuário, o Cliente e seus usuários são integralmente responsáveis por proteger suas contas de e-mail corporativas/pessoais (inclusive com autenticação em dois fatores no provedor de e-mail) e por jamais encaminhar links mágicos a terceiros.
+6. **Aceite expresso:** a simples leitura destes Termos em `/termos` não configura contratação automática. No momento do cadastro da conta, o aceite expresso dos Termos de Uso e a ciência da Política de Privacidade são registrados com identificação do usuário, versão do documento e data/hora UTC.
+
+---
+
+## 3. Regras específicas de conexão e uso do WhatsApp
+
+1. **Tecnologia utilizada (transparência técnica):** a conexão de números de WhatsApp na Plataforma é realizada por meio do conector próprio baseado na biblioteca não oficial **`@whiskeysockets/baileys`** (protocolo multi-dispositivos do WhatsApp Web), e **não** pela API oficial da Meta (WhatsApp Business Cloud API).
+2. **Autorização obrigatória sobre o número:** o Cliente declara e garante que é titular legítimo ou possui autorização expressa e comprovável do titular de cada linha telefônica e conta WhatsApp conectada à sua organização. É estritamente proibido tentar parear números de terceiros sem autorização.
+3. **Declaração prévia ao pareamento:** antes de gerar o código de pareamento de qualquer número, o administrador deverá ler e confirmar o [Termo de Consentimento e Declaração para Conexão WhatsApp](WHATSAPP-CONNECTION-CONSENT.md), cujo aceite fica registrado em banco com versão, usuário e horário UTC.
+4. **Ausência de garantia contra restrições do WhatsApp:** por tratar-se de integração não oficial sujeita às políticas e alterações técnicas unilaterais da Meta/WhatsApp, **o Fornecedor não garante disponibilidade ininterrupta da conexão nem ausência de desconexões, instabilidades, restrições temporárias ou bloqueios/banimentos de números pelo WhatsApp**. O Cliente compreende e assume os riscos operacionais decorrentes da escolha de utilizar essa modalidade de conexão.
+5. **Proibição absoluta de spam e abuso:** é terminantemente proibido usar a Plataforma para disparos em massa não solicitados, correntes, abordagem abusiva, fraude ou qualquer prática que viole a legislação aplicável ou a [Política de Uso Aceitável](ACCEPTABLE-USE.md).
+
+---
+
+## 4. Responsabilidades da Empresa Cliente
+
+Constituem obrigações exclusivas da Empresa Cliente (na qualidade de Controladora de sua operação de atendimento):
+- definir e documentar a base legal aplicável ao tratamento dos dados pessoais de seus clientes finais, contatos e colaboradores;
+- dar ciência prévia, clara e transparente aos seus vendedores, atendentes e colaboradores sobre o acompanhamento corporativo das conversas comerciais, observando a legislação trabalhista, acordos aplicáveis e o princípio da proporcionalidade;
+- configurar e revisar periodicamente quem possui acesso administrativo (`admin`) ou operacional (`member`) em sua organização, revogando convites ou acessos quando um colaborador se desligar;
+- responder pelo teor de todas as mensagens, arquivos, mídias, notas e etiquetas enviados ou registrados por seus usuários;
+- abster-se de utilizar o painel para armazenar senhas bancárias, dados completos de cartões de pagamento ou dados pessoais sensíveis/de menores sem amparo legal específico.
+
+---
+
+## 5. Responsabilidades do Fornecedor
+
+Compete ao Fornecedor (**69.987.201 DEIVID DE JESUS DE MOURA**):
+- manter os controles arquiteturais de isolamento lógico entre organizações (*multi-tenant* com Row-Level Security no banco de dados e validações de autorização no servidor);
+- proteger segredos de backend e credenciais técnicas de sessão fora do alcance do navegador;
+- empregar esforços técnicos razoáveis para corrigir falhas de segurança comprovadas na Plataforma;
+- tratar dados operacionais dos clientes apenas dentro das finalidades técnicas do serviço, nos termos da [Política de Privacidade](PRIVACY-POLICY.md) e do [Acordo de Tratamento de Dados (DPA)](DATA-PROCESSING-AGREEMENT.md).
+
+---
+
+## 6. Uso proibido, prevenção a abusos e suspensão
+
+Além das regras detalhadas na [Política de Uso Aceitável](ACCEPTABLE-USE.md), é vedado ao Cliente e a qualquer usuário:
+- tentar burlar políticas de Row-Level Security (`RLS`), manipular identificadores (`UUIDs`) de outras organizações ou explorar vulnerabilidades de API;
+- automatizar requisições abusivas contra rotas de autenticação, pareamento ou envio de mensagens;
+- utilizar a Plataforma para atividades ilícitas, difamatórias, discriminatórias, fraudulentas ou violadoras de direitos de terceiros;
+- realizar engenharia reversa maliciosa, varredura não autorizada de infraestrutura ou ataques de negação de serviço.
+
+O Fornecedor poderá limitar preventivamente taxas de requisição (*rate limit*) ou suspender temporariamente contas/conexões em caso de indício técnico fundamentado de comprometimento de segurança, fraude, abuso grave ou determinação legal, comunicando o administrador da organização sempre que seguro e juridicamente permitido.
+
+---
+
+## 7. Serviços de terceiros e disponibilidade
+
+O funcionamento do Customer Conversations depende de serviços externos de infraestrutura (como **Supabase**, **Railway** e provedores de DNS/SMTP) e da própria rede do **WhatsApp**.
+
+- Não há acordo de nível de serviço (*SLA*) implícito nestes Termos gerais. Eventuais metas de disponibilidade, janelas de manutenção e suporte dedicado dependerão de instrumento comercial específico (`[CONFIRMAR COM O TITULAR]`).
+- Interrupções causadas por falhas de provedores de nuvem, operadoras de telecomunicações, alterações de protocolo do WhatsApp ou manutenção emergencial de segurança não configuram inadimplemento automático do Fornecedor, observados os limites inderrogáveis da legislação brasileira.
+
+---
+
+## 8. Propriedade intelectual
+
+1. **Titularidade do Cliente:** cada organização cliente permanece titular de seus dados comerciais, cadastros e conteúdos licitamente tratados, concedendo ao Fornecedor apenas a autorização técnica necessária para hospedar, processar, transmitir e exibir tais conteúdos na execução da Plataforma.
+2. **Titularidade do Fornecedor:** o código-fonte, arquitetura, banco de dados estrutural, identidade visual, textos institucionais e marca **Customer Conversations** pertencem ao Fornecedor ou aos respectivos licenciantes de componentes de código aberto (conforme suas próprias licenças). Estes Termos conferem direito de uso limitado, não exclusivo, intransferível e revogável durante a vigência da relação.
+
+---
+
+## 9. Condições comerciais, suporte e contratação específica
+
+Valores de assinatura, planos, limites de números/usuários, prazos contratuais, forma de faturamento e escopo de suporte técnico não são fixados unilateralmente por esta minuta pública e devem ser formalizados em proposta ou contrato comercial próprio entre o Fornecedor e o Cliente (`[CONFIRMAR COM O TITULAR]`).
+
+Dúvidas gerais, solicitações administrativas e pedidos de suporte podem ser encaminhados para **servicosdegestaoqradmin@gmail.com**.
+
+---
+
+## 10. Encerramento de conta e retenção
+
+- O administrador da organização pode desconectar ou remover números WhatsApp pelo painel e solicitar o encerramento da conta pelo canal **servicosdegestaoqradmin@gmail.com**.
+- O tratamento dos dados após desconexão ou encerramento observa a [Política de Retenção, Desconexão e Exclusão](DATA-RETENTION-AND-DELETION.md) e o [DPA](DATA-PROCESSING-AGREEMENT.md), ressalvada a guarda de registros exigidos por lei ou para exercício regular de direitos.
+
+---
+
+## 11. Limitação de responsabilidade
+
+Na extensão permitida pela legislação brasileira aplicável, o Fornecedor não se responsabiliza por:
+- conteúdo de mensagens enviadas, recebidas ou encaminhadas pelos usuários da organização cliente;
+- bloqueios, suspensões ou banimentos aplicados pelo WhatsApp/Meta sobre linhas conectadas pelo Cliente;
+- decisões comerciais, trabalhistas ou disciplinares tomadas pela Empresa Cliente com base no histórico de atendimento;
+- prejuízos decorrentes de comprometimento da conta de e-mail do usuário ou de compartilhamento indevido de links mágicos/códigos de pareamento pelo próprio usuário.
+
+Nenhuma disposição destes Termos afasta responsabilidades que não possam ser legalmente limitadas ou excluídas pelo ordenamento jurídico brasileiro.
+
+---
+
+## 12. Alterações dos Termos
+
+Estes Termos poderão ser revisados periodicamente. A versão atualizada será disponibilizada em `/termos` com data de revisão visível. Mudanças substanciais serão informadas aos administradores cadastrados e, quando cabível, condicionarão a continuidade de uso à ciência/aceite da nova versão.
+
+---
+
+## 13. Legislação aplicável e foro
+
+Estes Termos são regidos pelas leis da República Federativa do Brasil. O foro competente para dirimir controvérsias oriundas deste instrumento será definido conforme domicílio empresarial confirmado pelo titular (`[CONFIRMAR COM O TITULAR]`), respeitadas as normas legais imperativas de competência aplicáveis.
+
+---
+
+## 14. Identificação e contato oficial
+
+- **Fornecedor:** 69.987.201 DEIVID DE JESUS DE MOURA (MEI — CNPJ 69.987.201/0001-20)  
+- **Titular:** Deivid de Jesus de Moura  
+- **E-mail oficial:** servicosdegestaoqradmin@gmail.com

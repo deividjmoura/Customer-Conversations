@@ -1,80 +1,58 @@
-# Checklist de revisão jurídica e liberação
+# Checklist de Revisão Jurídica, Técnica e Liberação — Customer Conversations
 
-**Não publicar nem habilitar dados reais até que os itens críticos estejam resolvidos.**
-
-> ⚠️ **Item desatualizado:** a verificação da seção C “Não há envio, resposta, início, edição, exclusão, reação ou encaminhamento de mensagens” reflete a fase somente-leitura dos rascunhos — o código atual já implementa envio de mensagens e mídias; reescrever o critério na revisão jurídica (envio controlado, automação não oficial e riscos assumidos).
-
-## A. Identidade e governança
-- [ ] Razão social, CNPJ, endereço e domínio oficiais definidos.
-- [ ] Canal de suporte e canal de privacidade ativos.
-- [ ] Encarregado nomeado ou dispensa legal devidamente avaliada e documentada.
-- [ ] Papéis de controlador/operador avaliados por operação.
-- [ ] Registro das operações de tratamento preparado.
-- [ ] Responsáveis internos por privacidade, segurança e incidentes definidos.
-
-## B. Finalidade e base legal
-- [ ] Finalidades específicas documentadas.
-- [ ] Base legal definida para cada finalidade e categoria de titular.
-- [ ] Legítimo interesse, se utilizado, acompanhado de teste de balanceamento documentado.
-- [ ] Consentimento não é tratado como autorização genérica para todas as conversas.
-- [ ] Monitoramento de empregados avaliado sob LGPD e legislação trabalhista.
-- [ ] Tratamento de dados sensíveis e de crianças/adolescentes excluído ou submetido a avaliação específica.
-- [ ] Avisos aos vendedores e clientes preparados e disponibilizados no momento adequado.
-
-## C. WhatsApp e integração
-- [ ] Método de integração definido e validado com os termos vigentes do WhatsApp/Meta.
-- [ ] Risco de bibliotecas não oficiais e automação de WhatsApp Web avaliado e aprovado por escrito, ou alternativa oficial escolhida.
-- [ ] Escopos/permissões mínimos documentados.
-- [ ] Processo de autenticação e desconexão testado.
-- [ ] A conexão não depende apenas da digitação de um número.
-- [ ] Não há envio, resposta, início, edição, exclusão, reação ou encaminhamento de mensagens.
-- [ ] Sessões e tokens não são expostos ao navegador nem aos logs.
-- [ ] Procedimento de revogação e incidente de conta definido.
-
-## D. Segurança e arquitetura
-- [ ] RLS e isolamento entre organizações testados.
-- [ ] Autorização verificada no servidor em todas as rotas e operações.
-- [ ] Chaves privilegiadas somente no backend.
-- [ ] MFA para perfis privilegiados avaliado/ativado.
-- [ ] Logs minimizados e protegidos.
-- [ ] Backup e restauração testados.
-- [ ] Exportação e exclusão testadas inclusive em storage e backups.
-- [ ] Suboperadores, países e transferências internacionais mapeados.
-- [ ] Plano de resposta a incidentes testado.
-- [ ] Testes de segurança e revisão de dependências executados.
-
-## E. Retenção e direitos
-- [ ] Prazo por categoria aprovado e implementável.
-- [ ] Processo de desconexão distinto de exclusão explicado.
-- [ ] Fluxo de acesso, correção, oposição, eliminação e demais direitos definido.
-- [ ] Canal e prazo de atendimento interno compatíveis com prazos legais.
-- [ ] Procedimento de exportação e encerramento contratual definido.
-- [ ] Retenção legal e exceções documentadas.
-
-## F. Contratos e publicação
-- [ ] Termos de Uso revisados.
-- [ ] Política de Privacidade revisada.
-- [ ] Aviso de conexão revisado.
-- [ ] DPA negociado e anexos preenchidos.
-- [ ] Política de Segurança aprovada e controles efetivamente implantados.
-- [ ] Política de Retenção e Exclusão preenchida com prazos reais.
-- [ ] Política de Uso Aceitável revisada.
-- [ ] Suboperadores e cookies divulgados corretamente.
-- [ ] Data de vigência, versão e processo de atualização definidos.
-- [ ] Revisão por advogado com experiência em proteção de dados e, quando aplicável, direito do trabalho concluída.
-
-## Decisões que não devem ser inventadas
-
-1. Nome empresarial e CNPJ do fornecedor.
-2. Quem será o controlador em cada operação.
-3. Se o produto aceitará WhatsApp pessoal, Business ou apenas API oficial.
-4. Método técnico de conexão e compatibilidade com termos do provedor.
-5. Prazo de retenção de mensagens, mídias, logs e backups.
-6. País/região real de hospedagem e transferências internacionais.
-7. Lista de suboperadores.
-8. Canal de direitos dos titulares e encarregado.
-9. Regras comerciais, suporte, cancelamento e foro.
-10. Se haverá análises automatizadas, IA, scoring ou perfilamento. Por padrão, não habilitar sem nova avaliação.
+Este checklist consolida o que **já foi implementado e verificado em código** nesta revisão (`v0.2-draft`, `2026-12-03`) e o que **permanece pendente de decisão/confirmação externa pelo titular ou assessoria jurídica** antes da operação comercial aberta ao público.
 
 ---
-**Critério de lançamento:** todos os itens críticos devem ter responsável, evidência e aprovação. Um documento escrito não substitui controles técnicos nem conformidade real.
+
+## A. Identificação empresarial e governança
+
+- [x] Produto identificado oficialmente como **Customer Conversations**.
+- [x] Fornecedor identificado exatamente como **69.987.201 DEIVID DE JESUS DE MOURA** (MEI, CNPJ **69.987.201/0001-20**, titular **Deivid de Jesus de Moura**, situação cadastral **ATIVA**).
+- [x] Canal institucional de contato, suporte e privacidade unificado em **servicosdegestaoqradmin@gmail.com**.
+- [x] CPF e endereço residencial do titular preservados fora de publicação pública.
+- [x] Distinção expressa entre **Fornecedor do software** e cada **Empresa Cliente (Controladora de seu tenant)** em todos os documentos.
+- [ ] **Endereço comercial/fiscal para publicação contratual e definição do foro competente:** `[CONFIRMAR COM O TITULAR]` *(impacto: identificação completa em contratos B2B/CDC e cláusula de eleição de foro nos Termos de Uso)*.
+- [ ] **Domínio web institucional oficial:** `[CONFIRMAR COM O TITULAR]` *(impacto: URL canônica definitiva, configuração de Site URL no Supabase Auth e autenticação DNS do e-mail)*.
+- [ ] **Encarregado de dados (DPO) ou formalização de dispensa de agente de pequeno porte (Resolução CD/ANPD nº 2/2022):** `[CONFIRMAR COM O TITULAR]` *(impacto: governança formal perante a ANPD, mantendo canal de atendimento ativo)*.
+
+---
+
+## B. Autenticação por e-mail e isolamento multi-tenant
+
+- [x] Cadastro (`/cadastro`) e login (`/login`) implementados exclusivamente por e-mail via link mágico (*Magic Link*) no Supabase Auth, sem senha e sem login social.
+- [x] Criação de `organizations` e `profiles` bloqueada antes de `email_confirmed_at` e sem comprovação válida dos aceites vigentes em `private.legal_document_versions` (tanto em trigger quanto em RPC e fluxos de convite).
+- [x] Primeiro usuário confirmado recebe `role = 'admin'` e `organizations.owner_user_id`.
+- [x] Provisionamento transacional idempotente sem duplicação de conta/organização e imune a `organization_id` enviado pelo navegador.
+- [x] Convites escopados por organização com hash `SHA-256`, coluna `token_hash` oculta de clientes e validação simultânea do e-mail confirmado e dos aceites jurídicos vigentes.
+- [x] Catálogo protegido de versões oficiais (`private.legal_document_versions`) e imutabilidade histórica (`legal_acceptances_immutable`), rejeitando versões inventadas, antigas ou adulteradas em `record_legal_acceptance`.
+- [x] Mensagens neutras contra enumeração pública de contas, validação de *open redirect* e origem canônica (`safeRedirectPath` / `resolveTrustedAuthOrigin`), encerramento automático da sessão em falhas de provisionamento e *rate limit* compartilhado no PostgreSQL (`private.auth_rate_limits` + `consume_auth_rate_limit` restrita exclusivamente a `service_role`, com chaves `HMAC-SHA256` e sem bucket global compartilhado na ausência de IP confiável).
+- [x] Testes automatizados em PostgreSQL 16 (`supabase/rls-audit/`, migrations `0001` a `0040`) cobrindo dois tenants, concorrência de *rate limit*, convites (expirados, revogados e reutilizados), aceites legais, bloqueio de elevação de privilégios e bloqueio cross-tenant.
+
+---
+
+## C. E-mail transacional e SMTP
+
+- [x] Templates HTML responsivos e em texto puro criados em `supabase/templates/magic-link.{html,txt}` e `supabase/templates/confirm-signup.{html,txt}` com assunto `Seu acesso ao Customer Conversations`, remetente exibido `Customer Conversations`, rodapé empresarial completo e zero rastreamento.
+- [x] Uso exclusivo da variável `{{ .ConfirmationURL }}`, sem mistura de variáveis de outros fluxos.
+- [ ] **Configuração de provedor SMTP personalizado e autenticação DNS (`SPF`, `DKIM`, `DMARC`) em domínio próprio:** `[CONFIRMAR COM O TITULAR]` *(impacto crítico: sem SMTP customizado no Supabase Auth, o limite padrão de envio é muito baixo e inadequado para produção aberta)*.
+- [ ] **Teste real de recebimento em caixa de e-mail externa após ativação do SMTP em produção:** pendente de execução no projeto Supabase conectado com SMTP homologado.
+
+---
+
+## D. Integração WhatsApp e transparência operacional
+
+- [x] Documentação atualizada para refletir fielmente o conector **`@whiskeysockets/baileys`**, envio de texto/mídia, encaminhamento e CRM, removendo todas as premissas antigas de “somente leitura”.
+- [x] Transparência explícita de que **não** se trata de API oficial da Meta e de que não há garantia contra instabilidades ou bloqueios pelo WhatsApp.
+- [x] Dupla declaração desmarcada obrigatória antes do pareamento na interface e validação/registro server-side em `public.legal_acceptances`.
+- [ ] **Avaliação jurídica e empresarial de apetite a risco quanto ao uso continuado de conector não oficial (Baileys) frente à API oficial da Meta:** `[CONFIRMAR COM O TITULAR]`.
+
+---
+
+## E. Infraestrutura, retenção e contratos comerciais
+
+- [x] Inventário real de cookies, `localStorage` e `sessionStorage` documentado na Política de Privacidade.
+- [x] Rotas públicas estáveis (`/privacidade`, `/termos`, `/uso-aceitavel`, `/seguranca`, `/dpa`, `/retencao-e-exclusao`, `/consentimento-whatsapp`, `/resposta-a-incidentes`, `/contato`) e rodapé acessível nas telas públicas.
+- [ ] **Região exata dos serviços em produção (Supabase e Railway) e verificação documental dos termos/DPAs padrão desses provedores:** `[CONFIRMAR COM O TITULAR]` *(impacto: detalhamento de transferência internacional na Política de Privacidade e no DPA)*.
+- [ ] **Prazos numéricos definitivos de retenção pós-encerramento e ciclo real de expiração de backups:** `[CONFIRMAR COM O TITULAR]` *(impacto: preenchimento final da matriz da Política de Retenção e do Anexo I do DPA)*.
+- [ ] **Condições comerciais (preços, planos, SLA, suporte e prazo contratual):** `[CONFIRMAR COM O TITULAR]`.
+- [ ] **Revisão final por advogado(a) habilitado(a) em Direito Digital / Proteção de Dados (LGPD):** pendente antes de tratar as minutas como instrumentos jurídicos definitivos.

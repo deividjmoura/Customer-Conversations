@@ -62,6 +62,11 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 30 | `0031_whatsapp_group_broadcast_chats.sql` | Identidade de chat (`chat_jid`, `chat_type`, `chat_name`, `sender_jid`) para conversas individuais, grupos e listas de transmissão; `ingest_baileys_message_v3` e `attach_baileys_message_media_v2`. |
 | 31 | `0032_whatsapp_document_and_outbound_media.sql` | Suporte a documentos no bucket privado `whatsapp-media`, atualização de `attach_baileys_message_media` (v1 e v2), idempotência durável de mídia outbound (`whatsapp_outbound_media_requests`) e listagem de objetos órfãos. |
 | 32 | `0033_message_forwarding.sql` | Metadados de encaminhamento (`is_forwarded`, `forwarded_from_message_id`), atualização de `list_conversation_messages`, idempotência de texto outbound (`whatsapp_outbound_text_requests`), `mark_baileys_message_forwarded` (`service_role`) e `authorize_message_forward` (`authenticated` admin da organização). |
+| 33 | `0034_ingestion_validation_diagnostics.sql` | Diagnósticos de validação na ingestão Baileys. |
+| 34 | `0037_outbound_target_authorization.sql` | Endurecimento da autorização de alvo de envio outbound. |
+| 35 | `0038_connection_scoped_inbox.sql` | Caixa de entrada e arquivamento (`archived_at`) por conexão WhatsApp e proveniência explícita `origin_connection_id`. |
+| 36 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e coordenada de conexão WhatsApp com escopo estrito por `connection_id`, proteção da conexão principal, preflight administrativo e auditoria sem dados pessoais (`whatsapp_connection_purges`). |
+| 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável e imutável de aceites legais (`legal_acceptances`) com catálogo de versões vigentes (`private.legal_document_versions`), aceite jurídico obrigatório validado no banco antes do provisionamento e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). |
 
 ### Status das migrations (verificado em 2026-12-02)
 
@@ -69,7 +74,8 @@ A verificação foi feita diretamente no histórico de migrations do projeto Sup
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **Aplicadas em produção** | 0001, 0002, 0004–0030 | O histórico remoto contém os registros correspondentes às 29 migrations de schema do repositório. A 0030 está registrada remotamente como versão 20261202234325. |
+| **Aplicadas em produção** | 0001, 0002, 0004–0039 | Inclui a migration `0039_whatsapp_connection_purge.sql` integrada e aplicada em produção. |
+| **Pendente de aplicação após merge** | 0040_email_auth_provisioning_and_consents.sql | Migration aditiva para provisionamento pós-confirmação condicionado a aceites jurídicos vigentes, convites por organização, catálogo de versões jurídicas e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). Requer `SUPABASE_SERVICE_ROLE_KEY` no servidor web antes do deploy. |
 | **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
 | **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
 
@@ -97,24 +103,24 @@ A auditoria automatizada de PostgreSQL no GitHub Actions aplica as migrations em
 | `authorize_message_forward(source_conversation_id, source_message_id, target_conversation_id)` | `authenticated` (somente admin da organização) | Valida que mensagem/conversa de origem e conversa de destino pertencem à mesma organização, exige conversa de destino `direct` com conexão `connected` e mídia `ready` com prefixo `whatsapp-media` compatível. |
 | `claim_whatsapp_outbound_media_request` / `complete_...` / `release_...` / `list_orphaned_whatsapp_media` | `service_role` | Idempotência durável de envio de arquivos/áudio e inventário de objetos órfãos no Storage privado. |
 | `claim_whatsapp_outbound_text_request` / `complete_...` / `release_...` / `mark_baileys_message_forwarded` | `service_role` | Idempotência durável de texto outbound e gravação de metadados de encaminhamento sem referência cross-tenant. |
+| `provision_authenticated_account(full_name, organization_name, invite_token)` | `authenticated` | Provisionamento transacional e idempotente após confirmação de e-mail (`email_confirmed_at`) ou ingresso por convite válido. |
+| `create_organization_invitation(email, role)` / `revoke_organization_invitation(invitation_id)` | `authenticated` (somente admin da organização) | Emite ou revoga convites de membros da própria organização, persistindo apenas o hash `SHA-256` do token. |
+| `record_legal_acceptance(document_type, document_version, acceptance_scope, whatsapp_connection_id, metadata)` | `authenticated` (admin quando `whatsapp_connection_consent`) | Registra aceites explícitos de Termos, Privacidade e Conexão WhatsApp em trilha somente leitura para o cliente. |
 
 Nenhuma dessas RPCs pode ser executada pelo papel `anon`. O navegador não grava linhas diretamente em `messages`: o envio de texto é uma ação explícita de administrador, autorizada por `send_outbound_message` e encaminhada pelo backend ao serviço Baileys. As escritas diretas do cliente via RLS permanecem limitadas a etiquetas, vínculos, respostas rápidas e notas/workflow conforme grants e políticas específicas.
 
-## 4. Autenticação
+## 4. Autenticação exclusivamente por e-mail
 
-A autenticação por e-mail e senha já está integrada. Para criar o
-primeiro administrador:
+O cadastro (`/cadastro`) e o login (`/login`) funcionam **exclusivamente por e-mail via link mágico (*Magic Link*)** no Supabase Auth, sem senhas, sem login social e sem SMS:
 
-1. Abra **Authentication → Users → Add user** no Supabase.
-2. Crie o usuário com e-mail e senha.
-3. A trigger `on_auth_user_created` cria um perfil de administrador
-   e uma organização própria para o novo usuário.
+1. O usuário informa o e-mail em `/cadastro` (com aceite explícito dos Termos de Uso e ciência da Política de Privacidade) ou em `/login`.
+2. A rota server-side `POST /api/auth/magic-link` aplica proteção `Same-Origin`, validação de formato e *rate limit* por e-mail (e por IP somente quando há proxy confiável explícito em `TRUSTED_PROXY_DEPTH` / `TRUST_CLOUDFLARE_HEADERS`) e dispara `supabase.auth.signInWithOtp` sem expor enumeração de contas. A RPC `public.consume_auth_rate_limit` é executável **somente** por `service_role` (revogada de `public`, `anon` e `authenticated`) e é chamada exclusivamente pelo cliente administrativo server-side; sem `SUPABASE_SERVICE_ROLE_KEY` a rota responde `503`.
+3. **Nenhuma organização (`organizations`) nem perfil (`profiles`) é criado antes da confirmação do e-mail (`email_confirmed_at`) e sem evidência válida dos aceites obrigatórios**: tanto a trigger `on_auth_user_created` quanto a RPC `provision_authenticated_account` exigem `email_confirmed_at` preenchido e metadados `accepted_terms = true`, `accepted_privacy = true`, `legal_terms_version` / `legal_privacy_version` iguais às versões vigentes em `private.legal_document_versions` e `legal_accepted_at` válido. Cadastros diretos pelo Supabase Auth (chave pública) sem aceite, com metadados adulterados ou via convite sem aceite não são provisionados e não deixam linhas parciais.
 
-A migration `0002` original associava novos usuários à primeira
-organização existente. A migration `0006` substitui esse
-comportamento: cada cadastro recebe uma organização nova e exclusiva.
-Não compartilhe usuários entre organizações sem implementar um fluxo
-explícito de convites e associação.
+As versões oficiais vigentes de `terms_of_use`, `privacy_policy` e `whatsapp_connection_consent` (atualmente `0.2-draft`) ficam em `private.legal_document_versions`, sem acesso para `anon`, `authenticated` ou `service_role`. `public.record_legal_acceptance` rejeita versões inexistentes, antigas ou adulteradas (`22023`), e o trigger `legal_acceptances_immutable` preserva o histórico (permitindo apenas anular `whatsapp_connection_id` durante a purga da `0039`). Publicar nova versão exige migration que marque a anterior como inativa.
+4. Na confirmação do link mágico em `/auth/callback`, o primeiro usuário recebe uma organização exclusiva (`owner_user_id = auth.uid()` e `role = 'admin'`), ou ingressa na organização convidada quando porta um convite válido (`organization_invitations`).
+
+Consulte [docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md) para aplicar os templates de `supabase/templates/` e revisar o checklist de configuração de SMTP personalizado e domínio autenticado.
 
 ### URLs de autenticação
 

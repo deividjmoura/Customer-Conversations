@@ -46,23 +46,32 @@ demonstração. Para o modo real, veja a tabela abaixo.
 
 ### `SUPABASE_SERVICE_ROLE_KEY`
 
-- **Onde:** **somente servidor / scripts / ETL administrativo.**
-- **O que é:** chave **"service_role"** do Supabase. Ignora o RLS e
-  deve ser tratada como um segredo.
-- **Onde obter:** **Project Settings → API**, campo **service_role key**
-  (oculta por padrão; clique em **Show**).
-- **Atenção:** **NUNCA** adicione esta chave a um arquivo de variáveis
-  acessado pelo navegador. No Next.js, variáveis sem o prefixo
-  `NEXT_PUBLIC_` não são expostas no client bundle. Basta **não**
-  usar o prefixo.
+- **Onde:** **somente servidor / scripts administrativos** (`src/lib/supabase/admin.ts`).
+- **O que é:** chave **"service_role"** do Supabase. Ignora o RLS e deve ser tratada como segredo estrito.
+- **Uso no app web:** utilizada exclusivamente no backend para (1) chamar a RPC `public.consume_auth_rate_limit` em `POST /api/auth/magic-link` e (2) solicitar/executar a exclusão definitiva de conexão WhatsApp após validação completa sob RLS. Se estiver ausente no servidor, essas rotas falham fechado com `503`.
+- **Onde obter:** **Project Settings → API**, campo **service_role key** (oculta por padrão; clique em **Show**).
+- **Atenção:** **NUNCA** adicione esta chave a um arquivo de variáveis acessado pelo navegador e nunca utilize prefixo `NEXT_PUBLIC_`.
 
 ### `NEXT_PUBLIC_SITE_URL`
 
 - **Onde:** frontend e servidor.
 - **O que é:** URL pública da aplicação, usada em redirecionamentos de
-  autenticação (OAuth callback).
+  autenticação (callback PKCE `/auth/callback`).
 - **Ex. local:** `http://localhost:3000`
 - **Ex. produção (Railway):** `https://<dominio-do-servico>.up.railway.app`
+
+### `AUTH_RATE_LIMIT_SECRET` *(opcional, somente servidor)*
+
+- **Onde:** somente servidor (`src/lib/auth/rate-limit.ts`). Nunca use prefixo `NEXT_PUBLIC_`.
+- **O que é:** chave secreta dedicada (mínimo recomendado de 32 caracteres aleatórios) para gerar digests `HMAC-SHA256` de e-mail e IP antes de consultar o rate limiter persistente no PostgreSQL (`public.consume_auth_rate_limit` / `private.auth_rate_limits`), evitando armazenar e-mails ou IPs em texto puro.
+- **Padrão:** se omitida, o servidor deriva uma chave isolada por domínio a partir de segredo disponível no runtime.
+
+### `TRUST_RAILWAY_EDGE_HEADERS`, `TRUST_CLOUDFLARE_HEADERS` e `TRUSTED_PROXY_DEPTH` *(opcionais, somente servidor)*
+
+- **Railway:** a documentação pública recomenda `X-Real-IP` para o IP remoto; a borda HTTP pública sobrescreve esse cabeçalho. Defina `TRUST_RAILWAY_EDGE_HEADERS=1` somente após confirmar que o tráfego chega pela borda pública Railway e que os serviços no mesmo ambiente são confiáveis. Chamadas por `*.railway.internal` não passam pela sanitização da borda.
+- **Não use `TRUSTED_PROXY_DEPTH` para presumir a topologia Railway:** a plataforma não garante uma quantidade fixa de saltos em `X-Forwarded-For`. O parâmetro permanece disponível apenas para outros proxies cuja cadeia e comportamento tenham sido verificados.
+- **Cloudflare:** `TRUST_CLOUDFLARE_HEADERS=1` só deve ser usado se a origem aceitar tráfego exclusivamente pela borda autenticada da Cloudflare e a cadeia IPv4 estiver validada.
+- **Sem configuração confiável:** o sistema ignora cabeçalhos de IP e aplica apenas o limite individual por e-mail (`60s` de cooldown + `5` envios / `15 min`), sem bucket global compartilhado. Em produção aberta, complemente com limites do provedor SMTP/Supabase Auth e controles gratuitos disponíveis na borda.
 
 ---
 

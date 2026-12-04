@@ -58,3 +58,12 @@ Seguir `whatsapp-service/docs/multi-session-rollout.md`:
 5. deploy do app web;
 6. confirmação real do número principal e, depois, tentativa do segundo número;
 7. nenhum número pareado = não declarar sucesso.
+
+## IP do cliente e rate limit de autenticação (web)
+
+- **Domínio verificado no Railway:** o serviço web possui somente o domínio gerado `customer-conversations-prod.up.railway.app`; não há custom domain cadastrado no serviço. Portanto, não há CDN externo configurado neste serviço pelo Railway.
+- **Cabeçalho correto:** a documentação pública Railway recomenda `X-Real-IP`, sobrescrito pela borda HTTP pública. A plataforma não garante quantidade fixa de saltos em `X-Forwarded-For`; não definir `TRUSTED_PROXY_DEPTH=1/2` para esta topologia.
+- **Configuração opcional:** `TRUST_RAILWAY_EDGE_HEADERS=1` habilita o uso de `X-Real-IP`. Só ativar quando o acesso à rota vier pela borda pública e os serviços no mesmo ambiente forem considerados confiáveis. Tráfego privado `*.railway.internal` não recebe sanitização dos cabeçalhos.
+- **Estado seguro até validação operacional:** manter `TRUST_RAILWAY_EDGE_HEADERS` ausente; sem IP confiável, o rate limit individual por e-mail (cooldown de 60s e 5 solicitações por 15 min) continua ativo, sem bucket global. A proteção por IP fica desativada intencionalmente.
+- **Segredo obrigatório:** `SUPABASE_SERVICE_ROLE_KEY` precisa estar presente no serviço web (nunca como `NEXT_PUBLIC_*`), pois a RPC `consume_auth_rate_limit` é exclusiva de `service_role`; sem ela, `POST /api/auth/magic-link` responde `503` (fail-closed).
+- **Proteção gratuita complementar:** avaliar limites gratuitos do Supabase Auth e controles de borda disponíveis no plano Railway; não presumir que exista WAF gratuito habilitado.

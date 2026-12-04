@@ -37,6 +37,7 @@ import {
   List,
   Loader2,
   LogOut,
+  Mail,
   Menu,
   MessageSquare,
   Mic,
@@ -135,6 +136,7 @@ export const MonitorIcon = createIcon(Monitor, "MonitorIcon");
 /* Comunicação */
 export const MessageSquareIcon = createIcon(MessageSquare, "MessageSquareIcon");
 export const InboxIcon = createIcon(Inbox, "InboxIcon");
+export const MailIcon = createIcon(Mail, "MailIcon");
 export const SendIcon = createIcon(Send, "SendIcon");
 export const PhoneIcon = createIcon(Phone, "PhoneIcon");
 export const SmartphoneIcon = createIcon(Smartphone, "SmartphoneIcon");

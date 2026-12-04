@@ -1,53 +1,56 @@
-# Política de Uso Aceitável — Customer-Conversations
+# Política de Uso Aceitável — Customer Conversations
 
-> ⚠️ **AVISO — MINUTA DESATUALIZADA, SEM REVISÃO JURÍDICA**
->
-> Rascunho interno redigido para a fase de **somente leitura** do produto e ainda **não revisado por profissional habilitado**. O **código deste repositório já implementa** **pareamento de contas WhatsApp (Baileys), envio de mensagens, mídias e CRM**, com testes automatizados; **se e onde isso opera em produção não é afirmado por estes documentos** — as premissas, o escopo e as descrições podem não refletir nem o código atual nem a operação real.
->
-> **Não publicar, assinar ou tratar como documento vigente.** Pendências gerais: [README](README.md) · [Checklist de revisão](LEGAL-REVIEW-CHECKLIST.md).
->
-> **Neste documento, em especial:** a Seção 1 restringe o uso a “visualizar, organizar e acompanhar” e a Seção 3 (“Proibição de ações sobre mensagens”) exige que o produto impeça tecnicamente envio/resposta — o código atual já implementa envio de mensagens pelo painel.
+> **Nota de transparência (minuta informativa):** regras operacionais de conduta e prevenção a abuso aplicáveis a todas as organizações e usuários do **Customer Conversations**, sujeitas a revisão jurídica antes de publicação comercial definitiva.
 
-**Versão:** 0.1-draft
+**Versão:** 0.2-draft  
+**Última atualização:** 2026-12-03  
+**Fornecedor:** 69.987.201 DEIVID DE JESUS DE MOURA (CNPJ 69.987.201/0001-20)  
+**Canal de denúncias e abuso:** servicosdegestaoqradmin@gmail.com
+
+---
 
 ## 1. Uso permitido
 
-A Plataforma deve ser usada por organizações e usuários autorizados para visualizar, organizar e acompanhar conversas de atendimento comercial, dentro do escopo contratado e da legislação aplicável.
+O **Customer Conversations** destina-se exclusivamente ao atendimento legítimo de clientes e contatos comerciais por organizações autorizadas, compreendendo:
+- acompanhamento organizado de conversas recebidas e ativas em números próprios ou expressamente autorizados da organização;
+- envio e encaminhamento pontual de mensagens e mídias pertinentes ao atendimento solicitado ou à relação comercial legítima com o destinatário;
+- classificação interna de conversas por etiquetas, notas operacionais e respostas rápidas padronizadas acionadas conscientemente pelo atendente.
 
-## 2. Responsabilidade por autorização e transparência
+---
 
-A organização cliente deve garantir que:
-- possui autoridade para conectar a conta utilizada;
-- informou vendedores sobre o monitoramento e suas finalidades;
-- definiu base legal para dados dos clientes e demais participantes;
-- limitou o acesso às pessoas que precisam dele;
-- não utiliza o sistema para finalidade incompatível, abusiva ou ilícita.
+## 2. Condutas estritamente proibidas no WhatsApp e no painel
 
-## 3. Proibição de ações sobre mensagens
+É proibido utilizar o Customer Conversations para:
 
-É proibido usar ou tentar usar a Plataforma para enviar, responder, iniciar, editar, apagar, reagir ou encaminhar mensagens. O produto deve impedir essas ações tecnicamente.
+1. **Spam e disparos abusivos:** enviar mensagens em massa não solicitadas, listas frias compradas/raspadas, correntes, promoções repetitivas sem permissão do destinatário ou automações externas de disparo;
+2. **Conexão sem autorização:** parear ou tentar parear linhas de WhatsApp pertencentes a terceiros, ex-colaboradores ou pessoas físicas sem autorização expressa, prévia e documentada;
+3. **Fraude, falsidade ideológica e engenharia social:** passar-se por outra pessoa, empresa, instituição financeira ou órgão público, bem como aplicar golpes (*phishing*, cobranças falsas, links maliciosos);
+4. **Conteúdo ilícito ou ofensivo:** transmitir ameaças, assédio, discurso discriminatório, violação de direitos autorais, malware ou qualquer material proibido pela legislação brasileira;
+5. **Coleta abusiva de credenciais e dados críticos:** solicitar ou armazenar no chat/notas senhas, códigos de verificação bancária ou de WhatsApp, números completos de cartão com CVV ou dados pessoais sensíveis/de crianças e adolescentes sem estrita necessidade e base legal comprovada.
 
-## 4. Proibição de acesso não autorizado
+---
 
-É proibido:
-- conectar conta de terceiro sem autorização;
-- coletar conversas por meios que violem termos de serviço ou direitos de terceiros;
-- utilizar sessão ou credencial obtida de forma indevida;
-- contornar autenticação, autorização, limites ou controles de segurança;
-- compartilhar dados com destinatários não autorizados.
+## 3. Governança trabalhista e transparência com a equipe
 
-## 5. Dados proibidos ou de alto risco
+Quando uma organização cliente conecta números operados por vendedores, representantes ou empregados:
+- a organização deve estabelecer política interna clara e dar ciência prévia aos profissionais sobre a existência e a finalidade estritamente profissional da central de atendimento;
+- recomenda-se utilizar exclusivamente linhas corporativas dedicadas ao atendimento comercial, evitando misturar comunicações privadas/íntimas de colaboradores no mesmo número conectado;
+- é vedado utilizar o histórico do painel para vigilância oculta ilícita, assédio moral ou discriminação.
 
-Não inserir dados sensíveis, financeiros, credenciais, documentos de identidade ou dados de crianças/adolescentes, salvo necessidade comprovada, hipótese legal e salvaguardas específicas aprovadas. Nunca usar a Plataforma como repositório de senhas, códigos de autenticação ou dados completos de pagamento.
+---
 
-## 6. Monitoramento de vendedores
+## 4. Integridade técnica e segurança da Plataforma
 
-A organização deve observar legislação trabalhista, contratos, convenções coletivas, expectativas legítimas de privacidade e proporcionalidade. Acesso administrativo não significa autorização irrestrita para ler qualquer conversa. Recomenda-se restringir a conversas comerciais e contas formalmente autorizadas, com política interna clara.
+Os usuários não podem:
+- compartilhar links mágicos de login, cookies de sessão ou usar contas coletivas sem identificação individual;
+- tentar acessar dados de outra organização alterando parâmetros de URL, cabeçalhos, payloads JSON ou chamadas diretas ao Supabase;
+- contornar os limites de frequência (*rate limits*) de envio de e-mail, pareamento ou envio de mensagens;
+- executar testes de intrusão, carga destrutiva ou raspagem automatizada contra a infraestrutura sem autorização formal por escrito do Fornecedor.
 
-## 7. Denúncia e suspensão
+---
 
-Suspeitas de abuso, acesso indevido ou violação devem ser reportadas em [CANAL]. O fornecedor poderá limitar ou suspender acesso necessário para conter riscos, preservar evidências e cumprir a lei, com comunicação ao cliente quando viável.
+## 5. Reporte de violações e medidas aplicáveis
 
-## 8. Consequências
+Qualquer suspeita de uso abusivo, spam, conexão não autorizada de número ou incidente de segurança pode ser comunicada para **servicosdegestaoqradmin@gmail.com**.
 
-Violações podem resultar em revogação de acesso, suspensão, encerramento contratual e medidas legais cabíveis, respeitados os direitos e procedimentos aplicáveis.
+Diante de violação desta Política ou risco iminente à segurança e à integridade de terceiros, o Fornecedor poderá suspender preventivamente a conexão WhatsApp envolvida ou o acesso da conta infratora, preservando os registros técnicos necessários para apuração e cumprimento da lei, nos termos dos [Termos de Uso](TERMS-OF-USE.md).
