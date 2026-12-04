@@ -49,6 +49,9 @@ export async function GET(request: NextRequest) {
       p_organization_id: profile.organization_id,
     });
     if (error) {
+      if (error.message?.includes("organization_owner_required")) {
+        return json({ error: "Somente o proprietário da organização pode solicitar a exclusão integral.", code: "organization_owner_required" }, 403);
+      }
       console.error("Organization deletion preflight failed.", { code: error.code ?? "preflight_failed" });
       return json({ error: "Não foi possível preparar a prévia da exclusão.", code: "preflight_failed" }, 500);
     }
