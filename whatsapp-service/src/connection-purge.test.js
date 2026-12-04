@@ -485,12 +485,16 @@ test("journal de conexão travada não é reprocessado e retry após conclusão 
   assert.equal(again.layers.storage.deletedObjects, 0);
 });
 
-test("purgas simultâneas da mesma conexão são serializadas", async () => {
+test("retry concorrente após timeout acompanha a purga em andamento sem duplicar operações", async () => {
   const ctx = await setup();
   ctx.db.request(TARGET_ID);
   const first = ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE);
-  await assert.rejects(() => ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE), (error) => error.code === "purge_in_progress");
-  assert.equal((await first).complete, true);
+  const retry = ctx.runtime.purgeConnection(TARGET_ID, TARGET_PHONE);
+  const [firstResult, retryResult] = await Promise.all([first, retry]);
+  assert.equal(firstResult.complete, true);
+  assert.equal(retryResult, firstResult, "as duas chamadas compartilham o mesmo resultado");
+  assert.equal(ctx.db.calls.filter((call) => call.op === "purgeData").length, 1, "RPC destrutiva executada uma única vez");
+  await assertOtherConnectionIntact(ctx);
 });
 
 test("conexão inexistente/nunca solicitada e IDs inválidos são recusados", async () => {
