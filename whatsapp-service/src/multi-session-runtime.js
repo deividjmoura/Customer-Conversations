@@ -2,6 +2,7 @@ import { IngestionJournal, journalId } from "./ingestion-journal.js";
 import { mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { existsSync as fsExistsSync } from "node:fs";
 import makeWASocket, {
   Browsers,
@@ -2819,11 +2820,11 @@ export class MultiSessionRuntime {
    * camada falhar, a conexão continua visível, bloqueada e a operação pode
    * ser repetida com segurança (cada passo é idempotente).
    */
-  async purgeConnection(connectionId, expectedPhone) {
+  async purgeConnection(connectionId, expectedPhone, { organizationDeletion = false } = {}) {
     if (!isConnectionId(connectionId)) {
       throw new PairingError("invalid_connection_id", "Identificador de conexão inválido.", 400);
     }
-    if (!this.config.connectionId || connectionId === this.config.connectionId) {
+    if (!organizationDeletion && (!this.config.connectionId || connectionId === this.config.connectionId)) {
       throw new PairingError("primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
     }
     const phone = typeof expectedPhone === "string" ? expectedPhone.trim() : "";
@@ -2843,7 +2844,7 @@ export class MultiSessionRuntime {
     ) {
       throw new PairingError("supabase_unavailable", "Não foi possível confirmar a exclusão no banco de dados.", 503);
     }
-    const run = this.runPurge(connectionId, phone);
+    const run = this.runPurge(connectionId, phone, { organizationDeletion });
     this.purgeRuns.set(connectionId, run);
     try {
       return await run;
@@ -2852,7 +2853,53 @@ export class MultiSessionRuntime {
     }
   }
 
-  async runPurge(connectionId, phone) {
+  /**
+   * Exclusão de todas as conexões pertencentes a uma organização já marcada
+   * pelo backend. Só esta operação interna pode incluir a conexão principal.
+   * A rota HTTP é protegida pelo token de serviço e recebe IDs/telefones
+   * obtidos exclusivamente da RPC administrativa no servidor web.
+   */
+  async purgeOrganizationConnections(organizationId, connections) {
+    if (!isConnectionId(organizationId) || !Array.isArray(connections) || connections.length > 500) {
+      throw new PairingError("invalid_organization_purge", "Solicitação de exclusão de organização inválida.", 400);
+    }
+    const seen = new Set();
+    const normalized = connections.map((item) => {
+      const id = typeof item?.id === "string" ? item.id.trim() : "";
+      const phone = typeof item?.phone_number === "string" ? item.phone_number.trim() : "";
+      if (!isConnectionId(id) || !/^\\+[1-9]\\d{7,14}$/.test(phone) || seen.has(id)) {
+        throw new PairingError("invalid_organization_purge", "A lista de conexões da organização é inválida.", 400);
+      }
+      seen.add(id);
+      return { id, phone_number: phone };
+    });
+    // A principal fica por último: seu diretório legado é a raiz do volume,
+    // que também contém os journals compartilhados e diretórios secundários.
+    normalized.sort((a, b) => Number(a.id === this.config.connectionId) - Number(b.id === this.config.connectionId));
+    const results = [];
+    for (const connection of normalized) {
+      try {
+        const result = await this.purgeConnection(connection.id, connection.phone_number, { organizationDeletion: true });
+        if (result?.complete !== true) {
+          return { ok: false, complete: false, failedConnectionId: connection.id, results };
+        }
+        results.push({ connectionId: connection.id, complete: true });
+      } catch (error) {
+        return {
+          ok: false,
+          complete: false,
+          failedConnectionId: connection.id,
+          code: error?.code ?? "organization_connection_purge_failed",
+          error: error?.message ?? "Falha ao excluir uma conexão da organização.",
+          details: error?.details ?? null,
+          results,
+        };
+      }
+    }
+    return { ok: true, complete: true, organizationId, purgedConnections: results.length, results };
+  }
+
+  async runPurge(connectionId, phone, { organizationDeletion = false } = {}) {
     const layers = {};
     const fail = (layer, code, message, status = 500, extra = {}) => {
       layers[layer] = { ...(layers[layer] ?? {}), status: "failed", code };
@@ -2870,7 +2917,7 @@ export class MultiSessionRuntime {
 
     // 0. Reafirma a proteção da principal no banco (idempotente). Fica aqui,
     //    depois de `purgeRuns.set`, para não abrir janela de concorrência.
-    await this.ensurePrimaryProtected();
+    if (!organizationDeletion) await this.ensurePrimaryProtected();
 
     // 1. Validação (nenhuma alteração ainda).
     let state;
@@ -2881,8 +2928,9 @@ export class MultiSessionRuntime {
     }
     const report = state?.report ?? {};
     const blockers = Array.isArray(report.blockers) ? report.blockers : [];
-    if (state?.purge_protected === true) {
-      // Registrada como principal no banco: nunca trava, para ou apaga.
+    if (state?.purge_protected === true && !organizationDeletion) {
+      // Registrada como principal no banco: nunca trava, para ou apaga fora
+      // do fluxo de exclusão integral da própria organização.
       throw new PairingError("primary_connection_protected", "A conexão principal é protegida e não pode ser excluída.", 409);
     }
     if (!state?.exists && !state?.purge_recorded) {
@@ -2895,9 +2943,12 @@ export class MultiSessionRuntime {
       if (state.phone_number !== phone) {
         throw new PairingError("phone_confirmation_mismatch", "O telefone digitado não corresponde ao cadastro.", 400);
       }
-      if (blockers.length > 0) {
+      const blockingCodes = organizationDeletion
+        ? blockers.filter((code) => code === "cross_tenant_conversations")
+        : blockers;
+      if (blockingCodes.length > 0) {
         const error = new PairingError("purge_blocked", "Há registros que não podem ser atribuídos com segurança a esta conexão. A exclusão foi bloqueada.", 409);
-        error.details = { blockers, report };
+        error.details = { blockers: blockingCodes, report };
         throw error;
       }
     }
@@ -2941,7 +2992,9 @@ export class MultiSessionRuntime {
         remaining: remaining.matching,
         unattributedFiles: temporary.unattributed + remaining.unreadable,
       };
-      if (remaining.matching > 0) throw new Error("journal_records_remaining");
+      if (remaining.matching > 0 || (organizationDeletion && (remaining.unreadable > 0 || temporary.unattributed > 0))) {
+        throw new Error("journal_records_remaining_or_unattributed");
+      }
     } catch {
       throw fail("ingestionJournal", "purge_journal_failed", "Não foi possível remover o journal de ingestão desta conexão.", 500);
     }
@@ -2956,22 +3009,37 @@ export class MultiSessionRuntime {
         remaining: remaining.matching,
         unattributedFiles: temporary.unattributed + remaining.unreadable,
       };
-      if (remaining.matching > 0) throw new Error("receipts_remaining");
+      if (remaining.matching > 0 || (organizationDeletion && (remaining.unreadable > 0 || temporary.unattributed > 0))) {
+        throw new Error("receipts_remaining_or_unattributed");
+      }
     } catch {
       throw fail("outboundReceipts", "purge_receipts_failed", "Não foi possível remover os receipts de envio desta conexão.", 500);
     }
 
     // 6. Credenciais e diretório da sessão (canônico e legado).
     try {
-      const candidates = connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null);
       let removedPaths = 0;
-      for (const dir of candidates) {
-        const existed = await this.pathExists(dir);
-        await this.fsOps.rm(dir, { recursive: true, force: true });
-        if (existed) removedPaths += 1;
+      let remaining = [];
+      if (organizationDeletion && connectionId === this.config.connectionId) {
+        const preserved = new Set([".ingestion", ".outbound", "connections", ".connections"]);
+        const entries = await this.fsOps.readdir(this.config.authDir);
+        for (const entry of entries) {
+          if (preserved.has(entry)) continue;
+          const target = join(this.config.authDir, entry);
+          const existed = await this.pathExists(target);
+          await this.fsOps.rm(target, { recursive: true, force: true });
+          if (existed) removedPaths += 1;
+        }
+        remaining = (await this.fsOps.readdir(this.config.authDir)).filter((entry) => !preserved.has(entry));
+      } else {
+        const candidates = connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null);
+        for (const dir of candidates) {
+          const existed = await this.pathExists(dir);
+          await this.fsOps.rm(dir, { recursive: true, force: true });
+          if (existed) removedPaths += 1;
+        }
+        for (const dir of candidates) if (await this.pathExists(dir)) remaining.push(dir);
       }
-      const remaining = [];
-      for (const dir of candidates) if (await this.pathExists(dir)) remaining.push(dir);
       layers.credentials = { status: remaining.length === 0 ? "ok" : "failed", removedDirectories: removedPaths, remaining: remaining.length };
       if (remaining.length > 0) throw new Error("credentials_remaining");
     } catch {
@@ -3038,8 +3106,13 @@ export class MultiSessionRuntime {
       const journalLeft = (await this.journal.countMatching(owns)).matching;
       const receiptsLeft = (await this.outboundReceipts.countMatching(owns)).matching;
       const dirsLeft = [];
-      for (const dir of connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null)) {
-        if (await this.pathExists(dir)) dirsLeft.push(dir);
+      if (organizationDeletion && connectionId === this.config.connectionId) {
+        const preserved = new Set([".ingestion", ".outbound", "connections", ".connections"]);
+        dirsLeft.push(...(await this.fsOps.readdir(this.config.authDir)).filter((entry) => !preserved.has(entry)));
+      } else {
+        for (const dir of connectionAuthDirCandidates(this.config.authDir, connectionId, this.config.connectionId ?? null)) {
+          if (await this.pathExists(dir)) dirsLeft.push(dir);
+        }
       }
       const queued = this.mediaQueue.some((item) => item.session?.connectionId === connectionId);
       layers.verification = {
