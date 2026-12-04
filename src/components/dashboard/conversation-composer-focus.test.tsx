@@ -20,9 +20,9 @@ describe("ConversationComposerFocus", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  function render(id = "chat-a", active = true) {
+  function render(id = "chat-a", active = true, suspended = false) {
     act(() => root.render(
-      <ConversationComposerFocus conversationId={id} active={active}>
+      <ConversationComposerFocus conversationId={id} active={active} suspended={suspended}>
         <MessageComposer quickReplies={[]} onSendMessage={async () => undefined} />
       </ConversationComposerFocus>,
     ));

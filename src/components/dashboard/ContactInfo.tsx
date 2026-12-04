@@ -34,13 +34,27 @@ export function ContactInfo(props: ContactInfoProps) {
           <Icon className="h-3.5 w-3.5" />{title} <span className="tabular-nums">{resources[id].length}</span>
         </button>)}
     </div>
-    <div id={`${resourceId}-panel`} role="tabpanel" aria-labelledby={`${resourceId}-tab-${tab}`} className="mt-2 max-h-48 overflow-y-auto">
-      {!resources[tab].length && <p className="py-3 text-xs text-ink-3">Nenhum item nas mensagens carregadas.</p>}
-      {tab === "links" ? resources.links.map((link) => <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer" className="block truncate rounded p-2 text-xs text-primary hover:bg-surface-2">{link.url}</a>)
-        : resources[tab].map((message) => <div key={message.id} className="border-b border-line py-2">
-          <p className="mb-1 truncate text-xs text-ink-2">{message.media_filename || "Anexo"}</p>
-          <AttachmentCard message={message} outbound={false} />
-        </div>)}
+    <div id={`${resourceId}-panel`} role="tabpanel" aria-labelledby={`${resourceId}-tab-${tab}`} className="mt-2 min-w-0">
+      {!resources[tab].length ? (
+        <p className="py-3 text-xs text-ink-3">Nenhum item nas mensagens carregadas.</p>
+      ) : (
+        <div className="relative min-w-0">
+          <div data-testid={`contact-resource-scroll-${tab}`} className="flex max-w-full min-w-0 gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-2 [scrollbar-width:thin] [touch-action:pan-x_pan-y]">
+            {tab === "links" ? resources.links.map((link) => (
+              <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer" title={link.url}
+                className="flex h-20 w-[220px] shrink-0 items-center overflow-hidden rounded-md border border-line bg-surface-2 p-3 text-xs text-primary hover:bg-surface-2">
+                <span className="line-clamp-3 break-all">{link.url}</span>
+              </a>
+            )) : resources[tab].map((message) => (
+              <div key={message.id} className="w-[220px] shrink-0 overflow-hidden rounded-md border border-line px-2 py-2">
+                <p className="mb-1 truncate text-xs text-ink-2" title={message.media_filename || "Anexo"}>{message.media_filename || "Anexo"}</p>
+                <AttachmentCard message={message} outbound={false} />
+              </div>
+            ))}
+          </div>
+          {resources[tab].length > 1 && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-surface to-transparent" />}
+        </div>
+      )}
     </div>
   </section>;
   return <CustomerInfoPanel {...props} resourcesSlot={resourcesSlot} />;
