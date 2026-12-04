@@ -33,7 +33,7 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
           if (v.expiresMs <= now) buckets.delete(k);
         }
 
-        const emailCooldownMs = 20_000;
+        const emailCooldownMs = 60_000;
         const windowMs = 15 * 60_000;
         const emailMax = 5;
         const ipMax = 12;
@@ -105,7 +105,7 @@ function createSharedAtomicPgRateLimitStore(nowRef: { nowMs: number }) {
         }
 
         return {
-          data: { allowed: true, reason: null, retry_after_seconds: 20 },
+          data: { allowed: true, reason: null, retry_after_seconds: 60 },
           error: null,
         };
       });
@@ -249,12 +249,12 @@ describe("rate-limit compartilhado e extração segura de IP", () => {
     expect(limitedInBurst).toHaveLength(7);
     if (limitedInBurst[0]?.status === "limited") {
       expect(limitedInBurst[0].reason).toBe("email_cooldown");
-      expect(limitedInBurst[0].retryAfterSeconds).toBe(20);
+      expect(limitedInBurst[0].retryAfterSeconds).toBe(60);
     }
 
     // Mais 4 envios espaçados em 61s completam o teto de 5 envios por 15 minutos do e-mail.
     for (let i = 2; i <= 5; i++) {
-      clock.nowMs += 21_000;
+      clock.nowMs += 61_000;
       const res = await consumeMagicLinkRateLimit(sharedStore.client, "ana@empresa.com.br", headers);
       expect(res.status).toBe("allowed");
     }
