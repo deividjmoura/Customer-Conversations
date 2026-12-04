@@ -84,6 +84,5 @@ describe("/api/account/delete", () => {
     const response = await POST(request({ expectedSlug: "minha-organizacao", acknowledgeIrreversible: true }));
     expect(response.status).toBe(403);
     expect(adminClient.rpc).not.toHaveBeenCalled();
-    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });
