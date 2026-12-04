@@ -50,7 +50,7 @@ acesso ao painel.
 
 Seguir `whatsapp-service/docs/multi-session-rollout.md` e [DEPLOY.md](../DEPLOY.md):
 
-1. backup do Supabase confirmado usando os recursos já contratados;
+1. confirmar o caminho de recuperação com os recursos já contratados; se backup pontual não estiver incluído no plano atual, não contratar upgrade — para migrations aditivas, reverter o app mantendo o schema;
 2. reconciliar o histórico timestampado e os arquivos locais conforme [SUPABASE.md](../SUPABASE.md); preservar as duas migrations locais `0040` sem renumerar;
 3. validar a migration `0043_whatsapp_connection_display_name.sql` em PostgreSQL 17 descartável (Docker local e/ou GitHub Actions), com auditoria de ordem, grants, RLS e isolamento multi-tenant;
 4. testar limpeza de sessão/filesystem e Storage com fixtures artificiais, filesystem temporário, Supabase local quando disponível ou mocks controlados; nunca usar conexões reais de produção;
