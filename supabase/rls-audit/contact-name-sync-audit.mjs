@@ -23,6 +23,7 @@ try {
     "update public.conversations set updated_at = now() - interval '1 minute' where id = any($1::uuid[])",
     [[F.convA, F.convAWithForeignConnection]],
   );
+  await c.query("update public.customers set name = phone_number, name_source = 'phone' where id = $1", [F.custA]);
 
   await c.query("set local role service_role");
   const result = await c.query(
@@ -63,11 +64,12 @@ try {
   );
   check("contato de outra organização permanece intacto", otherTenant.rows[0].name === "Customer B");
 
-  await c.query("set local role service_role");
+  await c.query("reset role");
   await c.query(
     "update public.customers set name = 'Nome manual', name_source = 'manual' where id = $1",
     [F.custA],
   );
+  await c.query("set local role service_role");
   const manualSync = await c.query(
     "select public.sync_baileys_contact_names($1, $2::jsonb) as updated",
     [F.connA, JSON.stringify([{ phone_number: "+554791111111", display_name: "Nome remoto" }])],

@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), refresh: vi.fn(), replace: vi.fn() },
   fetch: vi.fn(), desktop: vi.fn(), chime: vi.fn(), read: vi.fn(), unsub: vi.fn(),
   handlers: new Map<string, { options: Record<string, string>; callback: (payload: unknown) => void }>(),
-  streams: new Map<string, (message: Message) => void>(),
   panels: new Map<string, ComponentProps<typeof ConversationPanel>>(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
@@ -19,11 +18,8 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
   channel: () => {
     const channel = { on: (_type: string, options: Record<string, string>, callback: (payload: unknown) => void) => { mocks.handlers.set(options.table, { options, callback }); return channel; }, subscribe: () => channel };
     return channel;
-  }, removeChannel: vi.fn(),
+  }, removeChannel: mocks.unsub,
 }) }));
-vi.mock("@/lib/whatsapp/realtime", () => ({ subscribeConversationRealtime: (_client: unknown, id: string, onInsert: (message: Message) => void) => {
-  mocks.streams.set(id, onInsert); return mocks.unsub;
-} }));
 vi.mock("@/lib/whatsapp/mark-conversation-read", () => ({ markConversationRead: mocks.read }));
 vi.mock("@/lib/notifications", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/notifications")>(),
@@ -92,7 +88,7 @@ async function changeConnection(value: string) {
   if (current && current.dataset.connectionId !== value) await act(async () => { current.click(); });
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); mocks.streams.clear(); localStorage.clear(); sessionStorage.clear();
+  vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); localStorage.clear(); sessionStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -208,9 +204,9 @@ describe("inbox lifecycle isolation", () => {
     await click(Array.from(container.querySelectorAll("article")).find((a) => a.textContent?.includes("Second A"))?.querySelector("button:nth-child(2)") ?? null);
     mocks.read.mockClear();
     const sample = getDemoMessages(demo.conversations[0].id)[0];
-    await act(async () => { mocks.streams.get("a")!({ ...sample, id: "hidden-inbound", conversation_id: "a", direction: "inbound", source: "live" }); });
+    await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: { ...sample, id: "hidden-inbound", conversation_id: "a", origin_connection_id: A, direction: "inbound", source: "live" } }); });
     expect(mocks.read).not.toHaveBeenCalled();
-    await act(async () => { mocks.streams.get("a2")!({ ...sample, id: "active-inbound", conversation_id: "a2", direction: "inbound", source: "live" }); });
+    await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: { ...sample, id: "active-inbound", conversation_id: "a2", origin_connection_id: A, direction: "inbound", source: "live" } }); });
     expect(mocks.read).toHaveBeenCalledWith("a2", mocks.fetch, A);
   });
 
@@ -292,7 +288,6 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     await render(fixture(), "a");
     const message = { ...getDemoMessages(demo.conversations[0].id)[0], id: "same-message", conversation_id: "a", direction: "inbound" as const, source: "live" as const, origin_connection_id: A };
     await act(async () => {
-      mocks.streams.get("a")!(message);
       mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: message });
     });
     expect(mocks.chime).toHaveBeenCalledTimes(1);
@@ -333,11 +328,11 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     expect(mocks.desktop).not.toHaveBeenCalled();
   });
 
-  it("per-chat conflicting provenance cannot update messages/read or notify", async () => {
+  it("global event with conflicting provenance cannot update messages/read or notify", async () => {
     await render(fixture(), "a");
     mocks.read.mockClear();
-    const message = { ...getDemoMessages(demo.conversations[0].id)[0], id: "wrong-stream-origin", conversation_id: "a", direction: "inbound" as const, source: "live" as const, origin_connection_id: B };
-    await act(async () => { mocks.streams.get("a")!(message); });
+    const message = { ...getDemoMessages(demo.conversations[0].id)[0], id: "wrong-global-origin", conversation_id: "a", direction: "inbound" as const, source: "live" as const, origin_connection_id: B };
+    await act(async () => { mocks.handlers.get("messages")!.callback({ eventType: "INSERT", new: message }); });
     expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.chime).not.toHaveBeenCalled();
     expect(mocks.desktop).not.toHaveBeenCalled();
