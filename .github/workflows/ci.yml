@@ -63,11 +63,11 @@ jobs:
         run: npm test
 
   rls-audit:
-    name: PostgreSQL 16 multi-tenant / migration audit
+    name: PostgreSQL 17 multi-tenant / migration audit
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: user
           POSTGRES_PASSWORD: audit
