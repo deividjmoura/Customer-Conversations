@@ -14,6 +14,7 @@ import { List, ListItem } from "@/components/ui/list";
 import { PhoneIcon, PlugIcon, PlusIcon } from "@/components/ui/icons";
 import { ConnectionDeleteControl } from "./connection-delete-control";
 import { ConnectionResetControl } from "./connection-reset-control";
+import { ConnectionRenameControl } from "./connection-rename-control";
 
 interface ConnectionsPanelProps {
   open: boolean;
@@ -193,9 +194,12 @@ export function ConnectionsContent({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="whitespace-nowrap text-base font-semibold tracking-tight tabular-nums text-ink">
-                        {prettyPhone(connection.phone_number)}
+                      <h3 className="whitespace-nowrap text-base font-semibold tracking-tight text-ink">
+                        {connection.display_name || prettyPhone(connection.phone_number)}
                       </h3>
+                      {connection.display_name && (
+                        <span className="text-aux tabular-nums text-ink-2">{prettyPhone(connection.phone_number)}</span>
+                      )}
                       <StatusPill
                         tone={connectionTone(connection.connection_status)}
                         label={CONNECTION_STATUS_LABELS[connection.connection_status]}
@@ -295,6 +299,8 @@ export function ConnectionsContent({
                       </Button>
                     </>
                   )}
+
+                  <ConnectionRenameControl connection={connection} onRenamed={onChanged} />
 
                   <ConnectionResetControl connection={connection} onReset={onChanged} />
 
