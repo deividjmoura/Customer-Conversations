@@ -2206,13 +2206,26 @@ export class MultiSessionRuntime {
 
   async init() {
     await this.ensurePrimaryProtected();
+    if (typeof this.supabase?.listDeletingConnectionIds === "function") {
+      const pending = await this.supabase.listDeletingConnectionIds();
+      for (const item of Array.isArray(pending) ? pending : []) {
+        const id = typeof item === "string" ? item : item?.connection_id;
+        if (isConnectionId(id)) this.purgeLocked.add(id);
+      }
+    }
     await this.journal.init();
     // Recover a crash between the durable WhatsApp receipt and WAL staging.
+    // Pending tenant-deletion IDs are already locked and cannot be re-enqueued.
     await this.recoverDeliveredOutboundReceipts();
     this.journal.start();
     void this.journal.flush().catch(() => { this.journal.healthy = false; });
     const { targets } = await this.restoreTargets();
     for (const [connectionId, row] of targets) {
+      if (this.isPurgeLocked(connectionId)) {
+        this.metrics.restoreSkipped += 1;
+        this.logger.info("WhatsApp session restore skipped.", { connectionId, reason: "organization_deletion_pending" });
+        continue;
+      }
       const session = this.getSession(connectionId);
       const inspection = await session.inspect();
       session.applyInspection(inspection);
