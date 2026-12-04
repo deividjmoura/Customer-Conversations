@@ -1836,6 +1836,46 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   await runtime.shutdown();
 });
 
+test("sincroniza pushName de mensagens diretas em segundo plano e ignora grupos", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: MAIN_PHONE + "@s.whatsapp.net" };
+  await socket.emit("connection.update", { connection: "open" });
+
+  await socket.emit("messages.upsert", {
+    type: "notify",
+    messages: [
+      {
+        key: { id: "direct-push-name", remoteJid: "5547991234567@s.whatsapp.net", fromMe: false },
+        pushName: "Nome exibido no WhatsApp",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { conversation: "Olá" },
+      },
+      {
+        key: { id: "group-push-name", remoteJid: "120363012345678901@g.us", participant: "5547991234567@s.whatsapp.net", fromMe: false },
+        pushName: "Nome de grupo",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { conversation: "Mensagem no grupo" },
+      },
+    ],
+  });
+
+  assert.equal(await waitFor(() => supabase.calls.some((call) => call.op === "syncContactNames")), true);
+  const sync = supabase.calls.find((call) => call.op === "syncContactNames");
+  assert.deepEqual(sync.contacts, [
+    { phone_number: "+5547991234567", display_name: "Nome exibido no WhatsApp" },
+  ]);
+  assert.equal(supabase.calls.filter((call) => call.op === "ingest").length, 2, "both direct and group messages remain ingested");
+  await runtime.shutdown();
+});
+
 test("ingere mensagens de grupos e listas de transmissão sem criar clientes fictícios", async () => {
   const { runtime, authDir, sockets, supabase } = await createRuntime({
     connectionId: LEGACY_ID,

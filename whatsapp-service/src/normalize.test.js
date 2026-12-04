@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isRecoverableMessage, normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import { contactRecordsFromBaileysMessages, isRecoverableMessage, normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
 
 const base = {
   key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
@@ -319,4 +319,19 @@ test("usa displayName de chats quando name não está disponível", () => {
     normalizeBaileysContactName({ id: "5511999999999@s.whatsapp.net", displayName: "Nome público do chat" }),
     "Nome público do chat",
   );
+});
+
+
+test("extrai nomes de pushName apenas de mensagens recebidas em conversas diretas", () => {
+  const contacts = contactRecordsFromBaileysMessages([
+    { key: { remoteJid: "5511999999999@s.whatsapp.net", fromMe: false }, pushName: "Nome direto" },
+    { key: { remoteJid: "opaque-contact@lid", fromMe: false }, pushName: "Nome LID" },
+    { key: { remoteJid: "120363012345678901@g.us", fromMe: false }, pushName: "Nome de grupo" },
+    { key: { remoteJid: "5511888888888@s.whatsapp.net", fromMe: true }, pushName: "Meu nome" },
+    { key: { remoteJid: "5511777777777@s.whatsapp.net", fromMe: false }, pushName: "+55 11 77777-7777" },
+  ]);
+  assert.deepEqual(contacts, [
+    { id: "5511999999999@s.whatsapp.net", name: "Nome direto" },
+    { id: "opaque-contact@lid", name: "Nome LID" },
+  ]);
 });

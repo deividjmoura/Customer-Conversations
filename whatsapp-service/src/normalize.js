@@ -15,6 +15,28 @@ function timestampToIso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+/**
+ * Convert inbound direct-message pushName metadata into contact records.
+ * Groups, broadcasts, outbound messages and non-phone JIDs are excluded.
+ */
+export function contactRecordsFromBaileysMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  const byJid = new Map();
+  for (const message of messages) {
+    const key = message?.key;
+    if (!key || key.fromMe === true) continue;
+    const jid = typeof key.remoteJid === "string" ? key.remoteJid : "";
+    if (!jid.endsWith("@s.whatsapp.net") && !jid.endsWith("@lid")) continue;
+    const displayName = normalizeBaileysContactName({
+      name: message.pushName,
+      verifiedName: message.verifiedBizName,
+    });
+    if (!displayName) continue;
+    byJid.set(jid, { id: jid, name: displayName });
+  }
+  return [...byJid.values()];
+}
+
 export function normalizeBaileysContactName(contact) {
   if (!contact || typeof contact !== "object") return null;
 

@@ -14,7 +14,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { normalizeBaileysContactName, normalizeBaileysMessage, isRecoverableMessage } from "./normalize.js";
+import { contactRecordsFromBaileysMessages, normalizeBaileysContactName, normalizeBaileysMessage, isRecoverableMessage } from "./normalize.js";
 import { ALLOWED_MEDIA_TYPES, validateOutboundMedia } from "./media-validation.js";
 import { transcodeWebmToOgg } from "./audio-transcode.js";
 import { ownerIdentityMatchesPhone } from "./identity.js";
@@ -559,6 +559,7 @@ export class WhatsAppSession {
       const contactRecords = [
         ...(Array.isArray(contacts) ? contacts : []),
         ...(Array.isArray(chats) ? chats : []),
+        ...contactRecordsFromBaileysMessages(messages),
       ];
       const contactSync = this.runtime.syncContacts(this, contactRecords);
       await this.runtime.ingest(this, messages, "history");
@@ -608,6 +609,9 @@ export class WhatsAppSession {
       if (requestId) this.runtime.metrics.liveRequestIdFromMeMessages += fromMeCount;
       const recovery = requestId ? this.recentHistoryRequests.get(requestId) : null;
       await this.runtime.ingest(this, batch, recovery ? "history" : "live");
+      // Persist direct-chat pushName in the background; never block live ingestion.
+      const messageContacts = contactRecordsFromBaileysMessages(batch);
+      if (messageContacts.length) void this.runtime.syncContacts(this, messageContacts);
       void this.reconcileRecentHistory(batch, requestId).catch(() => {
         this.logger.warn({ code: "recent_history_request_failed" }, "Recent history reconciliation deferred until next connection.");
       });
