@@ -109,7 +109,7 @@ export class IngestionJournal {
   async write(id, record) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const body = Buffer.concat([cipher.update(JSON.stringify(record, (_key, value) => {
+    const body = Buffer.concat([cipher.update(JSON.stringify(record, (key, value) => {
       if (value?.type === "Buffer" && Array.isArray(value.data)) {
         return { type: "BufferBase64", data: Buffer.from(value.data).toString("base64") };
       }
