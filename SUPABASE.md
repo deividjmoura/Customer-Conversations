@@ -86,6 +86,8 @@ A verificação foi feita diretamente no histórico remoto do Supabase de produ�
 
 **Atenção à duplicidade 0040:** o histórico remoto confirma `20261204000141 / email_auth_provisioning_and_consents` e `20261204001625 / backfill_legacy_message_origin`, nesta ordem. Os dois arquivos locais mantêm o prefixo 0040; não renumerar, sobrescrever, apagar ou aplicar por ordem alfabética. A migration 0043 é a próxima numeração livre depois da 0042.
 
+**Ordem de execução automatizada:** `supabase/migrations.order` é o manifesto explícito usado pelo `scripts/test-db.mjs` e pelo CI. Ele registra as duas migrations `0040` na ordem timestampada remota (email/auth antes do backfill) e falha se houver arquivo SQL ausente ou não listado. Não voltar a ordenar migrations apenas pelo nome do arquivo.
+
 **Fluxo obrigatório:** aplicar novas migrations primeiro em staging, validar testes SQL/RLS e só então aplicar em produção. Não usar `supabase db push` nem automatizar reconciliação de versões enquanto o histórico timestampado e os arquivos locais não estiverem alinhados. A migration 0043 não deve ser aplicada diretamente em produção.
 
 A migration 0030_customer_profile_names_and_avatars.sql já foi aplicada em produção. Foi confirmado que a função sync_baileys_customer_profile(uuid,text,text,text) existe e que apenas service_role pode executá-la; anon e authenticated não têm permissão. A mark_conversation_read(uuid) também está presente no banco.
