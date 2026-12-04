@@ -308,6 +308,7 @@ declare
   v_row public.whatsapp_connections%rowtype;
   v_report jsonb;
   v_messages bigint;
+  v_deleted bigint;
   v_conversations bigint;
   v_text_requests bigint;
   v_media_requests bigint;
@@ -358,7 +359,8 @@ begin
   if v_organization_deleting then
     delete from public.messages m
     where m.organization_id = v_row.organization_id and m.origin_connection_id = v_row.id;
-    get diagnostics v_messages = v_messages + row_count;
+    get diagnostics v_deleted = row_count;
+    v_messages := v_messages + v_deleted;
   end if;
 
   delete from public.conversations c where c.whatsapp_connection_id = v_row.id and c.organization_id = v_row.organization_id;
