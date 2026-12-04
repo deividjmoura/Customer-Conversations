@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
 import { requireAdminRequest } from "@/lib/whatsapp/admin-guard";
-import { getServiceConfig, isConnectionId } from "@/lib/whatsapp/connection-service";
+import { getServiceConfig } from "@/lib/whatsapp/connection-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -106,7 +106,7 @@ export async function POST(request: NextRequest) {
       .from("organization_deletion_jobs")
       .select("id, organization_id, requested_by, organization_name, owner_user_id, member_user_ids, remaining_user_ids, state")
       .eq("requested_by", user.id)
-      .in("state", ["auth_cleanup_pending", "owner_cleanup_pending"])
+      .in("state", ["organization_pending", "auth_cleanup_pending", "owner_cleanup_pending"])
       .maybeSingle();
     if (!pendingJob) return json({ error: "Somente o administrador da organização pode excluí-la.", code: "admin_required" }, 403);
     job = pendingJob as DeletionJob;
