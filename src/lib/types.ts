@@ -116,7 +116,8 @@ export interface ConversationSummary {
   connection_phone: string;
   connection_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
-  message_count: number;
+  /** Loaded on demand only while the contact profile is open. */
+  message_count?: number | null;
   last_message_content: string | null;
   last_message_type: MessageType | null;
   /** Optional only when explicitly provided by the data source; never inferred from connection state. */

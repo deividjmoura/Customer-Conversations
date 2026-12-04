@@ -32,6 +32,29 @@ export async function GET(
     return NextResponse.json({ error: "Identificador de conversa inválido." }, { status: 400 });
   }
 
+  const url = new URL(request.url);
+  if (url.searchParams.get("countOnly") === "1") {
+    if (!request.headers.has("x-whatsapp-connection-id")) {
+      return NextResponse.json({ error: "Conexão não informada." }, { status: 400 });
+    }
+    const supabase = await createClient();
+    if (!supabase) return NextResponse.json({}, { status: 503 });
+    const scopeError = await guardConversationScope(request, supabase, id);
+    if (scopeError) return scopeError;
+    const { count, error } = await supabase
+      .from("messages")
+      .select("id", { count: "exact", head: true })
+      .eq("conversation_id", id);
+    if (error) {
+      console.error("Conversation message count query failed.");
+      return NextResponse.json({ error: "Não foi possível carregar a contagem de mensagens." }, { status: 500 });
+    }
+    return NextResponse.json(
+      { count: count ?? 0 },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
+
   if (request.headers.has("x-whatsapp-connection-id")) {
     const supabase = await createClient();
     if (!supabase) return NextResponse.json({}, { status: 503 });
@@ -39,7 +62,6 @@ export async function GET(
     if (scopeError) return scopeError;
   }
 
-  const url = new URL(request.url);
   const limitRaw = url.searchParams.get("limit");
   const limit = limitRaw === null ? undefined : Number(limitRaw);
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
