@@ -942,7 +942,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       router.refresh();
     } catch {
       setToast({
-        tone: "error",
+        id: `logout-failed-${Date.now()}`,
+        tone: "danger",
         message: "Não foi possível encerrar sua sessão. Você continua conectado; tente novamente.",
       });
     }
