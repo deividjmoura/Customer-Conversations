@@ -116,6 +116,44 @@ $$;
 revoke all on function public.protect_whatsapp_primary_connection(uuid) from public, anon, authenticated;
 grant execute on function public.protect_whatsapp_primary_connection(uuid) to service_role;
 
+-- Depois que o tenant entra em exclusão, nenhum fluxo comum pode criar
+-- novos registros enquanto o serviço limpa sessões e mídias.
+create or replace function private.guard_organization_not_deleting()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  if exists (
+    select 1 from public.organizations o
+    where o.id = new.organization_id and o.deletion_requested_at is not null
+  ) then
+    raise exception 'organization_deleting' using errcode = '55000';
+  end if;
+  return new;
+end;
+$;
+revoke all on function private.guard_organization_not_deleting() from public, anon, authenticated;
+
+do $
+declare
+  v_table text;
+begin
+  foreach v_table in array array[
+    'profiles','sellers','customers','conversations','messages',
+    'admin_conversation_access','conversation_tags','conversation_tag_links',
+    'customer_notes','legal_acceptances','organization_invitations','quick_replies'
+  ] loop
+    execute format('drop trigger if exists organization_deletion_write_guard on public.%I', v_table);
+    execute format(
+      'create trigger organization_deletion_write_guard before insert or update on public.%I for each row execute function private.guard_organization_not_deleting()',
+      v_table
+    );
+  end loop;
+end;
+$;
+
 -- Prévia legível somente pelo administrador da própria organização.
 create or replace function public.get_organization_deletion_preflight(p_organization_id uuid)
 returns jsonb
