@@ -8,7 +8,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ### Fixed
 - Retry de exclusão que chega enquanto a primeira purga ainda está em execução agora acompanha a mesma Promise, evitando `purge_in_progress` e execução destrutiva duplicada após timeout HTTP.
-- Voltar no dashboard pede confirmação antes de encerrar a sessão; confirmar executa o logout real, cancelar mantém a sessão ativa.
+- Voltar no dashboard pede confirmação antes de encerrar a sessão; o servidor precisa confirmar o signOut, e falhas mantêm o usuário na aplicação com aviso em vez de simular logout.
 - Exclusão integral da organização: limpa os aceites legais pertencentes à própria organização antes da FK `ON DELETE SET NULL` da conexão, evitando que o bloqueio de escrita do tenant interrompa a purga; exclusão individual continua preservando o histórico de aceite.
 
 ### Added
