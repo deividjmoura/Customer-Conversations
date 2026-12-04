@@ -2622,6 +2622,18 @@ test("falha ao registrar a principal no boot não derruba o serviço", async () 
   assert.equal(await runtime.ensurePrimaryProtected(), false);
 });
 
+test("boot mantém conexões marcadas para exclusão bloqueadas após reinício", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: SECOND_ID, auto_connect: true }],
+  });
+  supabase.listDeletingConnectionIds = async () => [{ connection_id: SECOND_ID }];
+  await runtime.init();
+  assert.equal(runtime.isPurgeLocked(SECOND_ID), true);
+  assert.equal(runtime.sessions.has(SECOND_ID), false);
+  await runtime.shutdown();
+});
+
 
 
 test("purge integral processa conexões secundárias antes da principal e valida a lista", async () => {
