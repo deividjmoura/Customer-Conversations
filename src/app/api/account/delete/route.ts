@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
   if (authError || !user) return json({ error: "Faça login para continuar.", code: "not_authenticated" }, 401);
   const { data: profile } = await supabase.from("profiles").select("organization_id, role").eq("id", user.id).maybeSingle();
 
-  if (profile?.organization_id) {
+  if (profile?.role === "admin" && profile.organization_id) {
     const { data, error } = await supabase.rpc("get_organization_deletion_preflight", {
       p_organization_id: profile.organization_id,
     });
@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
   let job: DeletionJob | null = null;
   let requestPayload: Record<string, unknown> | null = null;
 
-  if (profile?.organization_id) {
+  if (profile?.role === "admin" && profile.organization_id) {
     const { data: existingJob, error: existingJobError } = await admin
       .from("organization_deletion_jobs")
       .select("state")
