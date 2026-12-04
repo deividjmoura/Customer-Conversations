@@ -73,3 +73,34 @@ export function mediaFailureDiagnostic(error, stage) {
     mediaHttpStatus: Number.isInteger(rawStatus) ? rawStatus : null,
   };
 }
+
+
+/**
+ * Rate-limit repeated, equivalent diagnostic events without losing a count of
+ * suppressed messages. Keys must contain only sanitized identifiers.
+ */
+export function createDiagnosticRateLimiter({
+  intervalMs = 60_000,
+  maxKeys = 500,
+  now = Date.now,
+} = {}) {
+  const entries = new Map();
+  return (key) => {
+    const safeKey = String(key);
+    const timestamp = now();
+    const current = entries.get(safeKey);
+    if (!current || timestamp - current.lastLoggedAt >= intervalMs) {
+      const suppressed = current?.suppressed ?? 0;
+      entries.delete(safeKey);
+      entries.set(safeKey, { lastLoggedAt: timestamp, suppressed: 0 });
+      while (entries.size > maxKeys) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+      return { allowed: true, suppressed };
+    }
+    current.suppressed += 1;
+    return { allowed: false, suppressed: current.suppressed };
+  };
+}
