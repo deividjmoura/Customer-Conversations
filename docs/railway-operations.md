@@ -1,12 +1,11 @@
 # Operação Railway: inventário, verificação e recomendação
 
-> **Última verificação: 2026-12-02.** A conexão com Railway e Supabase foi
-> consultada diretamente. Os três serviços do ambiente production estavam
-> **online**, com zero réplicas em crash, zero alertas críticos/avisos e zero
-> falhas recentes de deployment. Web e Baileys estavam no commit
-> `a757c5b4`; o serviço de referência `conversations` permaneceu online,
-> sem alteração nesta revisão. O volume persistente do Baileys permaneceu
-> montado; nenhuma credencial ou sessão foi apagada.
+> **Última verificação: 2026-12-04.** Railway e Supabase foram consultados
+> diretamente. Os serviços relevantes de produção `customer-conversations-web`
+> e `whatsapp-baileys` estavam **online**, com deployments bem-sucedidos; o
+> volume persistente do Baileys permanecia montado em `/app/data`. O serviço
+> de referência `conversations` foi preservado. Nenhuma credencial, sessão,
+> conexão ou conta real foi apagada durante esta auditoria.
 
 ## Serviços verificados
 
@@ -49,15 +48,19 @@ acesso ao painel.
 
 ## Checklist de deploy desta entrega
 
-Seguir `whatsapp-service/docs/multi-session-rollout.md`:
+Seguir `whatsapp-service/docs/multi-session-rollout.md` e [DEPLOY.md](../DEPLOY.md):
 
 1. backup do Supabase confirmado;
-2. consultar o histórico remoto e comparar com a seção **Status das migrations** em [SUPABASE.md](../SUPABASE.md). As migrations de schema `0001`, `0002`, `0004`–`0030` constavam aplicadas na última verificação; aplicar somente novas migrations pendentes, em ordem numérica, com backup confirmado. A seed `supabase/seed/demo.sql` fica fora da pasta de migrations e nunca deve ser aplicada em produção. Não usar `supabase db push` enquanto os IDs timestampados do histórico remoto não estiverem reconciliados com os nomes locais.
-3. deploy do serviço Baileys mantendo `WHATSAPP_CONNECTION_ID` e o volume;
-4. verificação `/health`, `/connections`, `/connections/<principal>/status`;
-5. deploy do app web;
-6. confirmação real do número principal e, depois, tentativa do segundo número;
-7. nenhum número pareado = não declarar sucesso.
+2. reconciliar o histórico timestampado e os arquivos locais conforme [SUPABASE.md](../SUPABASE.md); preservar as duas migrations locais `0040` sem renumerar;
+3. criar/validar staging isolado e aplicar nele a migration `0043_whatsapp_connection_display_name.sql`;
+4. executar auditoria PostgreSQL/RLS e testes reais de exclusão com conexões artificiais e Storage isolado; nunca usar conexões reais de produção;
+5. somente após staging e CI verdes, aplicar a migration aprovada em produção;
+6. deploy do serviço Baileys mantendo `WHATSAPP_CONNECTION_ID` e o volume;
+7. verificar `/health`, `/connections`, `/connections/<principal>/status`;
+8. deploy do app web;
+9. confirmar os fluxos de nome, rename, navegação e exclusão sem executar purga real em produção.
+
+**Staging em 2026-12-04:** o projeto Supabase consultado ainda não possuía branch de staging. A criação da branch paga foi apresentada para autorização; até a aprovação, não aplicar schema em produção nem declarar a migration 0043 validada.
 
 ## IP do cliente e rate limit de autenticação (web)
 
@@ -80,3 +83,12 @@ Antes de usar **Configurações → Conta e perfil → Excluir organização e t
 5. A exclusão real é irreversível; referências cruzadas entre organizações bloqueiam a operação. Falhas parciais permanecem marcadas e podem ser retomadas pelo administrador iniciador.
 
 A migration 0041 não remove dados durante sua aplicação: instala guardas de escrita, RPCs privilegiadas e o estado/job de exclusão. A remoção só começa após a confirmação explícita do administrador na aplicação.
+
+
+## Recuperação de exclusão WhatsApp após timeout
+
+- A web pode encerrar a espera antes de o Baileys concluir a purga. Não interpretar timeout HTTP como cancelamento ou sucesso.
+- O runtime compartilha a mesma operação para retries concorrentes com o mesmo UUID e telefone; retries não devem disparar uma segunda purga simultânea.
+- O estado persistente do PostgreSQL é a fonte de verdade. Após reinicialização, o administrador deve poder retomar a purga; a trava em memória não substitui o estado persistente.
+- Monitorar logs dos dois serviços por \`connectionId\`, \`purge\`, \`timeout\`, \`storage\` e \`purge_in_progress\`, sem registrar telefone, credenciais, tokens ou conteúdo de mensagens.
+- Não remover o volume persistente nem limpar diretórios manualmente como workaround.
