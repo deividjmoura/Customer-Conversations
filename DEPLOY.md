@@ -12,12 +12,13 @@
 
 ## Fluxo de deploy (ordem obrigatória)
 
-1. **Migrations no Supabase antes do deploy** — confira o histórico remoto e a seção
-   “Status das migrations” de [SUPABASE.md](./SUPABASE.md). Aplique somente migrations
-   novas, na ordem numérica aprovada, pelo fluxo controlado do SQL Editor. Não execute
-   supabase db push enquanto os IDs timestampados do histórico remoto não estiverem
-   reconciliados com os arquivos locais. A seed supabase/seed/demo.sql nunca faz parte
-   do deploy nem deve ser executada em produção.
+1. **Staging primeiro** — confira o histórico remoto e a seção “Status das
+   migrations” de [SUPABASE.md](./SUPABASE.md). Aplique migrations novas em staging
+   isolado e valide PostgreSQL, RLS e os fluxos afetados antes de produção. Preserve
+   as duas migrations locais com prefixo `0040` na ordem timestampada remota; nunca
+   renumere ou sobrescreva o histórico. Não execute `supabase db push` enquanto os
+   IDs timestampados não estiverem reconciliados. A seed `supabase/seed/demo.sql`
+   nunca faz parte do deploy nem deve ser executada em produção.
 2. **Serviço Baileys** — deploy mantendo `WHATSAPP_CONNECTION_ID` e o volume
    `whatsapp-auth` intactos (a sessão do número principal mora na raiz do
    volume). Passo a passo, variáveis e rollback em
@@ -45,6 +46,7 @@ ter **o mesmo valor**.
 
 ## Checklist de deploy
 
+- [ ] Migration validada em staging isolado antes de qualquer aplicação em produção.
 - [ ] Migrations novas aplicadas no Supabase (status conferido em SUPABASE.md).
 - [ ] Backup do Supabase confirmado.
 - [ ] Deploy do Baileys com `WHATSAPP_CONNECTION_ID` e volume preservados.
