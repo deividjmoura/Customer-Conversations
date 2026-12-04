@@ -7,11 +7,17 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Recuperação de anexos expirados na Baileys 7.0.0: lê `Boom.output.statusCode` para acionar reupload em 404/410 e, em 403, somente quando o parâmetro de expiração `oe` do URL efetivamente solicitado já venceu.
+- Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
+
+### Added
+- Testes locais HTTP da implementação instalada da Baileys para 404, 410, 403 expirado, 403 não expirado e 500; sem sessão WhatsApp, conta ou dados reais.
+- Rate limiter unitário para logs de persistência e mídia, com janela de 60 segundos e mapa limitado a 500 chaves.
+
 - Retry de exclusão que chega enquanto a primeira purga ainda está em execução agora acompanha a mesma Promise, evitando `purge_in_progress` e execução destrutiva duplicada após timeout HTTP.
 - Voltar no dashboard pede confirmação antes de encerrar a sessão; o servidor precisa confirmar o signOut, e falhas mantêm o usuário na aplicação com aviso em vez de simular logout.
 - Exclusão integral da organização: limpa os aceites legais pertencentes à própria organização antes da FK `ON DELETE SET NULL` da conexão, evitando que o bloqueio de escrita do tenant interrompa a purga; exclusão individual continua preservando o histórico de aceite.
 
-### Added
 - Nome visual opcional por conexão WhatsApp, com diálogo no cadastro, renomeação administrativa e exibição conjunta de nome + telefone; migration aditiva `0043_whatsapp_connection_display_name.sql`.
 - Ação acessível para copiar a identificação exata nos diálogos de exclusão de conexão e de organização, com fallback quando Clipboard API não está disponível.
 - Documentação de arquitetura de gerenciamento de conexões e navegação/encerramento de sessão.

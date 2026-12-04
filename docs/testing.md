@@ -38,6 +38,15 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
+## Recuperação de mídia Baileys sem WhatsApp real
+
+`npm test` em `whatsapp-service` executa:
+- `scripts/patch-baileys-media-reupload.test.mjs`: contrato do patch local, expiração `oe`, URL realmente solicitado, idempotência e falha fechada em versão/fonte inesperada;
+- `src/expired-media-reupload.test.js`: implementação instalada da Baileys contra HTTP local, cobrindo 404, 410, 403 com `oe` vencido, 403 futuro e 500;
+- `src/ingestion-diagnostics.test.js`: sanitização e rate limit de logs repetidos.
+
+O servidor HTTP de teste é local e sintético. Nenhum número, conta, sessão, URL ou arquivo de cliente é usado. O endpoint renovado responde 500 de propósito para provar que o reupload foi solicitado e que a segunda URL foi consultada, sem depender de WhatsApp.
+
 ## Integração de purga sem infraestrutura hospedada adicional
 
 O caminho destrutivo é validado com fixtures artificiais e recursos descartáveis:

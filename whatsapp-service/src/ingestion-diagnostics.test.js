@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
+import { createDiagnosticRateLimiter, mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
 
 test("diagnóstico de mídia expõe apenas estágio, nome/código allowlisted e status", () => {
   const cause = Object.assign(new Error("private URL https://wa.example/media?token=secret"), {
@@ -44,4 +44,24 @@ test("falha de download de mídia é classificada como retry isolado do journal"
   assert.equal(diagnostic.validationCode, "media_download_failed");
   assert.equal(diagnostic.reason, "media_download_failed");
   assert.equal(JSON.stringify(diagnostic).includes("private@g.us"), false);
+});
+
+
+test("diagnostic limiter allows the first event and suppresses duplicates in the window", () => {
+  let now = 1_000;
+  const limit = createDiagnosticRateLimiter({ intervalMs: 60_000, now: () => now });
+  assert.deepEqual(limit("connection-a:media:403"), { allowed: true, suppressed: 0 });
+  assert.deepEqual(limit("connection-a:media:403"), { allowed: false, suppressed: 1 });
+  assert.deepEqual(limit("connection-a:media:403"), { allowed: false, suppressed: 2 });
+  assert.deepEqual(limit("connection-a:media:404"), { allowed: true, suppressed: 0 });
+  now += 60_000;
+  assert.deepEqual(limit("connection-a:media:403"), { allowed: true, suppressed: 2 });
+});
+
+test("diagnostic limiter bounds retained keys", () => {
+  const limit = createDiagnosticRateLimiter({ maxKeys: 2, now: () => 1_000 });
+  assert.equal(limit("a").allowed, true);
+  assert.equal(limit("b").allowed, true);
+  assert.equal(limit("c").allowed, true);
+  assert.equal(limit("c").allowed, false);
 });
