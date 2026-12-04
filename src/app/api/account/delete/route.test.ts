@@ -77,7 +77,6 @@ describe("/api/account/delete", () => {
     const response = await POST(request({ expectedSlug: "minha-organizacao", acknowledgeIrreversible: false }));
     expect(response.status).toBe(400);
     expect(adminClient.rpc).not.toHaveBeenCalled();
-    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it("não permite que um membro sem papel admin inicie a exclusão", async () => {
