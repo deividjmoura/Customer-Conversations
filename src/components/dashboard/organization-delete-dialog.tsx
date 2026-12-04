@@ -66,7 +66,7 @@ export function OrganizationDeleteDialog({ open, onClose, onDeleted }: Props) {
   }, [open, load]);
 
   const close = () => { if (!busy) onClose(); };
-  const blocked = preflight?.blockers.includes("cross_tenant_conversations") === true;
+  const blocked = preflight?.blockers.some((code) => ["cross_tenant_conversations", "cross_tenant_media_reference"].includes(code)) === true;
   const canDelete = Boolean(preflight?.organizationSlug)
     && typedSlug.trim() === preflight?.organizationSlug
     && acknowledged && !busy && !loading && !blocked;
