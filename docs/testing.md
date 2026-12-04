@@ -34,6 +34,7 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Lista de conexões | Nome personalizado e telefone aparecem juntos. |
 | Dropdown/Select | Portal fora de ancestrais com overflow, posicionamento fixed, seleção e fechamento. |
 | Voltar/Avançar | Navegação interna do dashboard não abre confirmação; sair da rota principal pede confirmação. |
+| Logout | Route Handler só retorna sucesso após signOut; falha HTTP/rede mantém a interface no dashboard. |
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
