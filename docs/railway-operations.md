@@ -67,3 +67,16 @@ Seguir `whatsapp-service/docs/multi-session-rollout.md`:
 - **Configuração em produção após verificação:** `TRUST_RAILWAY_EDGE_HEADERS=1` está ativo no serviço web. A decisão foi baseada no domínio Railway gerado (sem custom domain/CDN externo cadastrado) e no fato de que os dois serviços do ambiente (`customer-conversations-web` e `whatsapp-baileys`) são serviços próprios e confiáveis. O app usa `X-Real-IP`; `TRUSTED_PROXY_DEPTH` permanece ausente. Tráfego privado `*.railway.internal` continua dentro do limite de confiança do ambiente.
 - **Segredo obrigatório:** `SUPABASE_SERVICE_ROLE_KEY` precisa estar presente no serviço web (nunca como `NEXT_PUBLIC_*`), pois a RPC `consume_auth_rate_limit` é exclusiva de `service_role`; sem ela, `POST /api/auth/magic-link` responde `503` (fail-closed).
 - **Proteção gratuita complementar:** avaliar limites gratuitos do Supabase Auth e controles de borda disponíveis no plano Railway; não presumir que exista WAF gratuito habilitado.
+
+
+## Exclusão integral de organização (migration 0041)
+
+Antes de usar **Configurações → Conta e perfil → Excluir organização e todas as contas**:
+
+1. Aplique `0041_organization_account_deletion.sql` no Supabase de destino, depois de confirmar a migration no histórico remoto.
+2. Publique o serviço Baileys com a rota autenticada `GET/POST /organizations/:id/purge`. O runtime consulta a RPC `list_whatsapp_connections_pending_deletion` no boot e não restaura conexões já marcadas para exclusão.
+3. Publique o app web. A rota de exclusão verifica a capacidade do serviço Baileys antes de marcar a organização; se a versão nova do serviço ainda não estiver disponível, não inicia a exclusão.
+4. Verifique o health do serviço e faça uma prévia de exclusão sem confirmar. Não use uma organização real como teste destrutivo.
+5. A exclusão real é irreversível; referências cruzadas entre organizações bloqueiam a operação. Falhas parciais permanecem marcadas e podem ser retomadas pelo administrador iniciador.
+
+A migration 0041 não remove dados durante sua aplicação: instala guardas de escrita, RPCs privilegiadas e o estado/job de exclusão. A remoção só começa após a confirmação explícita do administrador na aplicação.
