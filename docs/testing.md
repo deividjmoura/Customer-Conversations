@@ -56,7 +56,10 @@ produção.
 ## Estado desta entrega
 
 Os testes descritos na tabela foram adicionados à branch
-\`fix/connection-management-hardening\`. No SHA validado pelo CI, os três jobs
-estão aprovados: Typecheck/tests/build, Baileys e PostgreSQL 16 multi-tenant/migration.
-A auditoria PostgreSQL inclui a migration 0043 e 16 verificações da RPC de nome.
-A migration \`0043\` ainda não está aplicada em produção.
+\`fix/connection-management-hardening\`. No SHA
+\`0f350ae2a05880ac124af95ee14042cd053d399f\`, os três jobs estavam aprovados:
+Typecheck/tests/build, Baileys e PostgreSQL 16 multi-tenant/migration.
+Commits posteriores atualizaram somente documentação e exigem nova execução do CI
+no HEAD atual antes da aprovação final. A auditoria PostgreSQL inclui a migration
+0043 e 16 verificações da RPC de nome. A migration \`0043\` ainda não está aplicada
+em produção.
