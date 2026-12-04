@@ -67,15 +67,16 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 35 | `0038_connection_scoped_inbox.sql` | Caixa de entrada e arquivamento (`archived_at`) por conexão WhatsApp e proveniência explícita `origin_connection_id`. |
 | 36 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e coordenada de conexão WhatsApp com escopo estrito por `connection_id`, proteção da conexão principal, preflight administrativo e auditoria sem dados pessoais (`whatsapp_connection_purges`). |
 | 37 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento de organização somente após `email_confirmed_at` (`owner_user_id` + `admin`), imutabilidade de identidade em `profiles`, convites por tenant com hash `SHA-256` (`organization_invitations`), trilha auditável e imutável de aceites legais (`legal_acceptances`) com catálogo de versões vigentes (`private.legal_document_versions`), aceite jurídico obrigatório validado no banco antes do provisionamento e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). |
+| 38 | `0041_organization_account_deletion.sql` | Exclusão integral somente pelo proprietário (`organizations.owner_user_id`): prévia e confirmação pelo slug, job retomável, bloqueio serializado de novas escritas, proteção contra referências cross-tenant, purga de todas as sessões/arquivos/conexões (inclusive principal neste fluxo), remoção em cascata dos dados e exclusão dos usuários Auth; RPCs privadas para o serviço Baileys. |
 
-### Status das migrations (verificado em 2026-12-02)
+### Status das migrations (verificado em 2026-12-04)
 
 A verificação foi feita diretamente no histórico de migrations do projeto Supabase de produção e por consultas somente de leitura ao catálogo PostgreSQL.
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **Aplicadas em produção** | 0001, 0002, 0004–0039 | Inclui a migration `0039_whatsapp_connection_purge.sql` integrada e aplicada em produção. |
-| **Pendente de aplicação após merge** | 0040_email_auth_provisioning_and_consents.sql | Migration aditiva para provisionamento pós-confirmação condicionado a aceites jurídicos vigentes, convites por organização, catálogo de versões jurídicas e rate limit atômico (`private.auth_rate_limits`, RPC somente `service_role`). Requer `SUPABASE_SERVICE_ROLE_KEY` no servidor web antes do deploy. |
+| **Aplicadas em produção** | 0001, 0002, 0004–0034, 0037–0041 | Inclui 0039 (purga segura de conexão), 0040 (auth/aceites legais) e 0041 (exclusão integral da organização). A migration 0041 foi aplicada e validada em 2026-12-04; o job está vazio e nenhuma organização foi marcada para exclusão. |
+| **Pendente de aplicação** | Nenhuma | O histórico remoto confirma 0040 e 0041 aplicadas. |
 | **Não aplicada em produção** | supabase/seed/demo.sql | Seed fictícia, separada da pasta de migrations. Não deve ser executada em produção. |
 | **Registro histórico adicional no Supabase** | baileys_service_role_authorization | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011_baileys_ingestion.sql. Não reaplicar como uma alteração separada. |
 
@@ -106,6 +107,10 @@ A auditoria automatizada de PostgreSQL no GitHub Actions aplica as migrations em
 | `provision_authenticated_account(full_name, organization_name, invite_token)` | `authenticated` | Provisionamento transacional e idempotente após confirmação de e-mail (`email_confirmed_at`) ou ingresso por convite válido. |
 | `create_organization_invitation(email, role)` / `revoke_organization_invitation(invitation_id)` | `authenticated` (somente admin da organização) | Emite ou revoga convites de membros da própria organização, persistindo apenas o hash `SHA-256` do token. |
 | `record_legal_acceptance(document_type, document_version, acceptance_scope, whatsapp_connection_id, metadata)` | `authenticated` (admin quando `whatsapp_connection_consent`) | Registra aceites explícitos de Termos, Privacidade e Conexão WhatsApp em trilha somente leitura para o cliente. |
+| `get_organization_deletion_preflight(organization_id)` | `authenticated` (proprietário da organização) | Prévia de membros, números, conversas, mensagens, arquivos e referências cross-tenant. |
+| `request_organization_deletion(requested_by, expected_slug)` | `service_role` | Marca a organização e todas as conexões em exclusão numa única transação; valida o proprietário e o slug digitado. |
+| `list_whatsapp_connections_pending_deletion()` | `service_role` | Impede o Baileys de restaurar conexões que já estão em processo de exclusão após reinicialização. |
+| `protect_whatsapp_primary_connection(connection_id)` / `purge_whatsapp_connection_data(connection_id, expected_phone)` | `service_role` | Mantém a proteção individual da conexão principal e só permite removê-la no fluxo integral autorizado da organização. |
 
 Nenhuma dessas RPCs pode ser executada pelo papel `anon`. O navegador não grava linhas diretamente em `messages`: o envio de texto é uma ação explícita de administrador, autorizada por `send_outbound_message` e encaminhada pelo backend ao serviço Baileys. As escritas diretas do cliente via RLS permanecem limitadas a etiquetas, vínculos, respostas rápidas e notas/workflow conforme grants e políticas específicas.
 
