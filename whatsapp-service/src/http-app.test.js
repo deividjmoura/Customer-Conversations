@@ -543,6 +543,11 @@ test("exclusão integral de organização exige bearer e confirmação e encamin
   try {
     const organizationId = "405522e8-56f4-4af5-9bf6-a90cd0e3f754";
     const connections = [{ id: SECOND_ID, phone_number: "+5547992209877" }];
+    const readiness = await call(server, `/organizations/${organizationId}/purge`, { method: "GET" });
+    assert.equal(readiness.status, 200);
+    assert.equal(readiness.payload.organizationPurge, true);
+    assert.equal(readiness.payload.available, true);
+
     const unauthorized = await call(server, `/organizations/${organizationId}/purge`, {
       headers: { "content-type": "application/json" },
       body: { confirm: true, connections },
