@@ -36,6 +36,12 @@ Essa proposta upstream foi fechada sem merge; a implementação local deve perma
 - A RPC de ingestão é idempotente por ID externo; retry não deve criar uma segunda mensagem.
 - A mídia só é enviada ao Storage depois de ser baixada integralmente. Falha no upload mantém o WAL para retry, salvo rejeições permanentes explicitamente classificadas.
 
+## Proteção contra excesso de logs
+
+A consulta histórica Railway também encontrou 186 avisos de rate limit de logs no serviço Baileys, com 20.393 mensagens descartadas no período de retenção consultado (7 dias). Dois logs por evento de mídia falha eram emitidos: o erro de download e o aviso de que o WAL foi mantido para retry.
+
+O runtime agora limita cada categoria por hash de conexão/origem/tipo/causa/status a um log por minuto e inclui `suppressedSinceLastLog` no próximo evento liberado. O limite de chaves em memória é 500. Isso afeta somente observabilidade; não remove WAL, não reduz tentativas e não altera a persistência das mensagens ou arquivos.
+
 ## Limitações
 
 - Uma resposta `NOT_FOUND` do telefone ao pedido de reupload significa que o dispositivo vinculado não conseguiu fornecer aquele arquivo; o sistema não pode recuperar bytes que não estejam disponíveis no WhatsApp/telefone.
