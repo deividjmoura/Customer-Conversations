@@ -102,16 +102,6 @@ export function patchSource(source) {
   }
   return { source: patched, changed: true };
 }
-  if (
-    !patched.includes(PATCH_MARKER) ||
-    !patched.includes("error?.output?.statusCode ?? error?.status") ||
-    !patched.includes("isExpiredMediaLinkError(error, message)") ||
-    (patched.match(/REUPLOAD_REQUIRED_STATUS\.includes\(mediaStatus\)/g) ?? []).length !== 1
-  ) {
-    fail("the media retry patch could not be verified after insertion");
-  }
-  return { source: patched, changed: true };
-}
 
 export function assertSupportedVersion(version) {
   if (version !== SUPPORTED_BAILEYS_VERSION) {
