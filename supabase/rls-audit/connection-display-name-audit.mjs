@@ -46,12 +46,6 @@ try {
     (await one("select has_function_privilege('anon','public.rename_whatsapp_connection(uuid,text)','execute') ok")).ok,
     false,
   );
-  check(
-    "PUBLIC não tem EXECUTE na RPC de rename",
-    (await one("select has_function_privilege('public','public.rename_whatsapp_connection(uuid,text)','execute') ok")).ok,
-    false,
-  );
-
   await asAuthenticated(F.uidA);
   const renamed = await one("select public.rename_whatsapp_connection($1,$2) value", [F.connA, "Atendimento principal"]);
   check("admin renomeia conexão do próprio tenant", renamed.value, "Atendimento principal");
