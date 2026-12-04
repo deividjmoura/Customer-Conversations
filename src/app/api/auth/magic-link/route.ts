@@ -222,18 +222,25 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       const formatted = formatAuthError(error);
-      const isRateLimited = formatted.startsWith("Muitas tentativas seguidas");
+      const providerRateLimited = error.code === "over_email_send_rate_limit";
+      const isRateLimited = providerRateLimited || formatted.startsWith("Muitas tentativas seguidas");
+      console.warn("Supabase Auth email send rejected.", {
+        status: error.status ?? null,
+        code: error.code ?? null,
+      });
       return NextResponse.json(
         {
-          error: isRateLimited
-            ? formatted
-            : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
+          error: providerRateLimited
+            ? "O Supabase atingiu o limite de envio de e-mails do projeto. Verifique se o SMTP personalizado está ativo e ajuste a cota em Authentication → Rate Limits."
+            : isRateLimited
+              ? formatted
+              : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
         },
         {
           status: isRateLimited ? 429 : 502,
           headers: {
             ...NO_STORE_HEADERS,
-            ...(isRateLimited ? { "retry-after": "60" } : {}),
+            ...(!providerRateLimited && isRateLimited ? { "retry-after": "60" } : {}),
           },
         },
       );
@@ -254,18 +261,25 @@ export async function POST(request: NextRequest) {
     // cadastro, não cria conta sem aceite dos Termos, mas devolve a mesma resposta 200.
     if (error && !isUserNotRegisteredOtpError(error)) {
       const formatted = formatAuthError(error);
-      const isRateLimited = formatted.startsWith("Muitas tentativas seguidas");
+      const providerRateLimited = error.code === "over_email_send_rate_limit";
+      const isRateLimited = providerRateLimited || formatted.startsWith("Muitas tentativas seguidas");
+      console.warn("Supabase Auth email send rejected.", {
+        status: error.status ?? null,
+        code: error.code ?? null,
+      });
       return NextResponse.json(
         {
-          error: isRateLimited
-            ? formatted
-            : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
+          error: providerRateLimited
+            ? "O Supabase atingiu o limite de envio de e-mails do projeto. Verifique se o SMTP personalizado está ativo e ajuste a cota em Authentication → Rate Limits."
+            : isRateLimited
+              ? formatted
+              : "Não foi possível enviar o e-mail de acesso no momento. Tente novamente em instantes.",
         },
         {
           status: isRateLimited ? 429 : 502,
           headers: {
             ...NO_STORE_HEADERS,
-            ...(isRateLimited ? { "retry-after": "60" } : {}),
+            ...(!providerRateLimited && isRateLimited ? { "retry-after": "60" } : {}),
           },
         },
       );
