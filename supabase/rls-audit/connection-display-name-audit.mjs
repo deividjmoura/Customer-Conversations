@@ -21,6 +21,13 @@ async function asAuthenticated(uid) {
 async function asPostgres() {
   await c.query("reset role");
 }
+async function asServiceRole() {
+  await c.query("reset role");
+  await c.query("set local role service_role");
+  await c.query("select set_config('request.jwt.claims',$1,true)", [
+    JSON.stringify({ role: "service_role" }),
+  ]);
+}
 async function rejected(name, sql, params, code, message) {
   await c.query("savepoint rename_reject");
   let error;
@@ -90,12 +97,22 @@ try {
   const afterClear = await one("select display_name from public.whatsapp_connections where id=$1", [F.connA]);
   check("limpeza do rótulo persiste NULL", afterClear.display_name, null);
 
-  await c.query("update public.whatsapp_connections set deletion_requested_at=now() where id=$1", [F.connA]);
+  await asPostgres();
+  const deletingConnection = (await one(
+    "insert into public.whatsapp_connections (organization_id,seller_id,phone_number,account_type,connection_status,auto_connect) values ($1,$2,$3,'business','connected',true) returning id",
+    [F.orgA, F.sellerA, "+554790000099"],
+  )).id;
+  await asServiceRole();
+  const requested = (await one(
+    "select public.request_whatsapp_connection_purge($1,$2,$3,$4) r",
+    [deletingConnection, "+554790000099", F.uidA, F.connA],
+  )).r;
+  check("RPC administrativa marca a conexão de fixture para exclusão", requested.state, "deleting");
   await asAuthenticated(F.uidA);
   await rejected(
     "conexão em exclusão não pode ser renomeada",
     "select public.rename_whatsapp_connection($1,$2)",
-    [F.connA, "Bloqueada"],
+    [deletingConnection, "Bloqueada"],
     "55000",
     "connection_deleting",
   );
