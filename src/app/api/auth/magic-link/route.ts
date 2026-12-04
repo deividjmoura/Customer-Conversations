@@ -24,6 +24,7 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
 const RATE_LIMIT_UNAVAILABLE_SECONDS = 30;
+const MAGIC_LINK_COOLDOWN_SECONDS = 20;
 
 interface MagicLinkRequestBody {
   email?: unknown;
@@ -160,6 +161,10 @@ export async function POST(request: NextRequest) {
     return rateLimitUnavailableResponse(rateCheck.retryAfterSeconds);
   }
   if (rateCheck.status === "limited") {
+    console.warn("Auth magic-link request rate-limited.", {
+      reason: rateCheck.reason,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+    });
     return NextResponse.json(
       {
         error: `Aguarde ${rateCheck.retryAfterSeconds}s antes de solicitar um novo e-mail de acesso.`,
@@ -271,7 +276,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
-      cooldownSeconds: rateCheck.cooldownSeconds,
+      cooldownSeconds: MAGIC_LINK_COOLDOWN_SECONDS,
     },
     { status: 200, headers: NO_STORE_HEADERS },
   );
