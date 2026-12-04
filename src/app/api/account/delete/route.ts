@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
     // O administrador autenticado ainda pode retomar a limpeza dos usuários.
     const { data: pendingJob } = await admin
       .from("organization_deletion_jobs")
-      .select("id, organization_id, requested_by, organization_name, owner_user_id, member_user_ids, remaining_user_ids, state")
+      .select("id, organization_id, requested_by, organization_name, organization_slug, owner_user_id, member_user_ids, remaining_user_ids, state")
       .eq("requested_by", user.id)
       .in("state", ["organization_pending", "auth_cleanup_pending", "owner_cleanup_pending"])
       .maybeSingle();
