@@ -504,7 +504,6 @@ describe("0041 — exclusão integral e retomável de organização", () => {
     const body = functionBody(sql0041, "create or replace function public.request_organization_deletion(");
     expect(body).toContain("current_setting('role', true) <> 'service_role'");
     expect(body).toContain("v_profile.role is distinct from 'admin'");
-    expect(body).toContain("v_profile.role is distinct from 'admin'");
     expect(body).toContain("v_org.slug is distinct from btrim(p_expected_slug)");
     expect(sql0041).toContain("grant execute on function public.request_organization_deletion(uuid, text) to service_role;");
     expect(sql0041).toContain("revoke all on function public.request_organization_deletion(uuid, text) from public, anon, authenticated;");
@@ -520,7 +519,7 @@ describe("0041 — exclusão integral e retomável de organização", () => {
 
   it("bloqueia referências cruzadas e mantém um job retomável para remover todos os usuários Auth", () => {
     expect(sql0041).toContain("cross_tenant_conversations");
-    expect(sql0041).toContain("cross_tenant_media_reference");
+    expect(sql0041).toContain("cross_tenant_message_reference");
     expect(sql0041).toContain("cross_tenant_related_record");
     expect(sql0041).toContain("organization_deletion_jobs_one_active");
     expect(sql0041).toContain("member_user_ids uuid[]");
