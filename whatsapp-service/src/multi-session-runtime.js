@@ -1,5 +1,5 @@
 import { IngestionJournal, journalId } from "./ingestion-journal.js";
-import { mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
+import { createDiagnosticRateLimiter, mediaFailureDiagnostic, persistenceDiagnostic } from "./ingestion-diagnostics.js";
 import { mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -1703,6 +1703,7 @@ export class MultiSessionRuntime {
     this.purgeLocked = new Set();
     this.purgedConnections = new Set();
     this.customerProfileCache = new Map();
+    this.diagnosticLogRateLimit = createDiagnosticRateLimiter({ intervalMs: 60_000, maxKeys: 500 });
     this.sessions = new Map();
     this.stopping = false;
     this.versionPromise = null;
@@ -1711,10 +1712,25 @@ export class MultiSessionRuntime {
       directory: `${config.authDir}/.ingestion`,
       managed: (id) => this.isManaged(id) && !this.isPurgeLocked(id),
       process: (payload) => this.processJournalRecord(payload),
-      onFailure: (payload, error) => this.logger.warn({
-        ...persistenceDiagnostic(payload.connectionId, payload.event, error, payload.origin),
-        durable: true,
-      }, "WhatsApp persistence deferred; original event retained."),
+      onFailure: (payload, error) => {
+        const diagnostic = persistenceDiagnostic(payload.connectionId, payload.event, error, payload.origin);
+        const key = [
+          "persistence",
+          diagnostic.connection,
+          diagnostic.origin,
+          diagnostic.messageType,
+          diagnostic.reason,
+          diagnostic.rpcStatus ?? "none",
+        ].join(":");
+        const rate = this.diagnosticLogRateLimit(key);
+        if (rate.allowed) {
+          this.logger.warn({
+            ...diagnostic,
+            durable: true,
+            suppressedSinceLastLog: rate.suppressed,
+          }, "WhatsApp persistence deferred; original event retained.");
+        }
+      },
     });
     this.outboundReceipts = new IngestionJournal({ directory: `${config.authDir}/.outbound`, process: async () => {} });
     this.metrics = {
@@ -2751,12 +2767,28 @@ export class MultiSessionRuntime {
             cause: error,
           })
         : error;
-      this.logger.warn({
+      const diagnostic = {
         ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
         ...mediaFailureDiagnostic(error, mediaStage),
-      }, skipped
-        ? "WhatsApp media skipped: unsupported or permanently rejected."
-        : "WhatsApp media download failed.");
+      };
+      const logKey = [
+        "media",
+        diagnostic.connection,
+        diagnostic.origin,
+        diagnostic.messageType,
+        diagnostic.reason,
+        diagnostic.mediaStage,
+        diagnostic.mediaHttpStatus ?? "none",
+      ].join(":");
+      const logRate = this.diagnosticLogRateLimit(logKey);
+      if (logRate.allowed) {
+        this.logger.warn({
+          ...diagnostic,
+          suppressedSinceLastLog: logRate.suppressed,
+        }, skipped
+          ? "WhatsApp media skipped: unsupported or permanently rejected."
+          : "WhatsApp media download failed.");
+      }
 
       // Download failures are per-message; retain this encrypted WAL item and
       // allow unrelated text/history records to continue through the journal.
