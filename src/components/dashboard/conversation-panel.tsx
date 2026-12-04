@@ -754,23 +754,27 @@ function MessageList({
 
 function MessagesSkeleton({ centered }: { centered: boolean }) {
   return (
-    <div
-      className={cn(
-        "space-y-3 px-4 py-6 sm:px-6",
-        centered && "mx-auto max-w-[880px]",
-      )}
-      aria-hidden="true"
-    >
-      {[0, 1, 2].map((index) => (
-        <div key={index} className={cn("flex", index % 2 === 0 ? "justify-start" : "justify-end")}>
-          <Skeleton
-            className={cn(
-              "h-14 rounded-bubble",
-              index === 0 ? "w-1/2 rounded-tl-tail" : index === 1 ? "w-2/5 rounded-tr-tail" : "w-3/5 rounded-tl-tail",
-            )}
-          />
-        </div>
-      ))}
+    <div className={cn("px-4 py-6 sm:px-6", centered && "mx-auto max-w-[880px]")}>
+      <div
+        role="status"
+        aria-live="polite"
+        className="mx-auto mb-6 flex w-fit items-center gap-2 rounded-full border border-primary-border bg-primary-tint px-4 py-2 text-xs font-medium text-primary"
+      >
+        <Spinner className="h-4 w-4 animate-spin" />
+        <span>Carregando mensagens e sincronizando dados...</span>
+      </div>
+      <div className="space-y-3" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <div key={index} className={cn("flex", index % 2 === 0 ? "justify-start" : "justify-end")}>
+            <Skeleton
+              className={cn(
+                "h-14 rounded-bubble",
+                index === 0 ? "w-1/2 rounded-tl-tail" : index === 1 ? "w-2/5 rounded-tr-tail" : "w-3/5 rounded-tl-tail",
+              )}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

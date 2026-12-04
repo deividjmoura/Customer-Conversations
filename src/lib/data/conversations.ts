@@ -34,6 +34,7 @@ type DashboardConversationRow = {
   unread_count: number;
   last_message_at: string | null;
   created_at: string;
+  updated_at: string;
   chat_type?: ConversationSummary["chat_type"];
   chat_jid?: string;
   chat_name?: string | null;
@@ -55,7 +56,7 @@ type DashboardConversationRow = {
 };
 
 const DASHBOARD_CONVERSATION_SELECT = [
-  "id", "organization_id", "status", "unread_count", "last_message_at", "created_at",
+  "id", "organization_id", "status", "unread_count", "last_message_at", "created_at", "updated_at",
   "chat_type", "chat_jid", "chat_name", "whatsapp_connection_id", "archived_at",
   "customers(name,phone_number,avatar_url)",
   "sellers!inner(id,name,avatar_url)",
@@ -168,6 +169,7 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
         unread_count: item.unread_count,
         last_message_at: item.last_message_at,
         created_at: item.created_at,
+        updated_at: item.updated_at,
         customer_name: resolveConversationContactName(item.chat_type, item.chat_name, item.customers?.name),
         customer_phone: item.customers?.phone_number ?? "",
         customer_avatar: item.customers?.avatar_url ?? null,

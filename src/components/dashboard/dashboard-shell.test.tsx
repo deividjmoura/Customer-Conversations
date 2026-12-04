@@ -9,6 +9,7 @@ import {
 } from "./dashboard-shell";
 import LoginPage from "@/app/login/page";
 import CadastroPage from "@/app/cadastro/page";
+import DashboardLoading from "@/app/dashboard/loading";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => undefined, push: () => undefined, replace: () => undefined }),
@@ -41,6 +42,7 @@ describe("DashboardShell", () => {
     expect(html).toContain("Rascunho");
     expect(html).toContain("O envio fica disponível quando uma conta WhatsApp estiver conectada");
     expect(html).toContain("respostas rápidas");
+    expect(html).toContain("Carregando mensagens e sincronizando dados...");
     expect(html).not.toContain("CONVERSA MINIMIZADA");
     expect(html).not.toContain("Ações da conversa");
     expect(html).not.toContain("Copiar telefone");
@@ -71,6 +73,16 @@ describe("DashboardShell", () => {
     const html = renderToString(<DashboardShell data={data} initialConversationId={null} />);
     expect(html).not.toContain("Todos os vendedores");
     expect(html).not.toContain("Filtrar por vendedor");
+  });
+});
+
+describe("DashboardLoading", () => {
+  it("informa o carregamento dos dados enquanto mostra skeletons", () => {
+    const html = renderToString(<DashboardLoading />);
+    expect(html).toContain("Carregando conversas, mensagens e dados da sua conta...");
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("animate-spin");
+    expect(html).toContain("animate-pulse");
   });
 });
 
