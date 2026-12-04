@@ -302,3 +302,33 @@ A exclusão desta documentação remove **uma conexão não principal** e preser
 Para encerrar definitivamente o uso do serviço, inclusive quando existe apenas um número, o proprietário da organização deve usar **Configurações → Conta e perfil → Excluir organização e todas as contas**. Esse fluxo separado exige digitar o slug e marcar uma segunda confirmação; remove todos os números (inclusive a principal), sessões, conversas, arquivos, dados da organização e usuários de todos os membros. Consulte [Exclusão integral de organização e contas](organization-account-deletion.md).
 
 Referências cruzadas com outra organização bloqueiam a exclusão integral para preservar o isolamento entre tenants. Falhas parciais deixam o processo marcado e retomável; a aplicação só informa conclusão depois da limpeza das sessões, Storage, banco e Supabase Auth.
+
+
+## Retomada após timeout e idempotência
+
+O timeout da requisição HTTP não é confirmação de que o processo Baileys foi
+interrompido. A operação pode continuar no serviço depois que o navegador ou a
+rota web deixam de aguardar a resposta.
+
+O runtime mantém uma trava em memória por UUID de conexão apenas para
+**coalescer chamadas simultâneas**:
+
+- um retry com o mesmo UUID e o mesmo telefone acompanha a Promise da purga
+  já em andamento e recebe o mesmo resultado;
+- uma chamada com telefone diferente é recusada;
+- a entrada é removida somente pela execução que a criou, evitando que uma
+  finalização antiga apague uma trava mais recente;
+- o retry não executa uma segunda RPC destrutiva enquanto a primeira purga
+  permanece ativa.
+
+A trava em memória não é fonte de verdade nem mecanismo de recuperação após
+reinicialização. O estado persistente de solicitação e a trilha de purga no
+PostgreSQL continuam sendo a autoridade. Depois de timeout, falha parcial ou
+reinicialização do serviço, o administrador pode retomar a operação pela
+mesma ação da interface; cada camada deve ser segura para repetição e o
+resultado só pode ser declarado completo após a verificação final.
+
+**Regra operacional:** nunca testar a purga em um número real de produção.
+Os cenários de serviço online, timeout, indisponibilidade, falha parcial,
+retry, repetição idempotente e isolamento de organização devem usar conexões
+artificiais em staging, com PostgreSQL e Storage isolados.
