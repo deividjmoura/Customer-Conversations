@@ -166,7 +166,7 @@ describe("inbox lifecycle isolation", () => {
   it("archives via scoped persistent API, removes the card and restores in the archived inbox", async () => {
     await render();
     await click(container.querySelector('[aria-label="Mais opções de Shared group"]'));
-    await click(Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Arquivar conversa") ?? null);
+    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === "Arquivar conversa") ?? null);
     expect(mocks.fetch).toHaveBeenCalledWith("/api/conversations/a/archive", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-whatsapp-connection-id": A }), body: JSON.stringify({ archived: true }) }));
     expect(Array.from(container.querySelectorAll("article")).some((a) => a.textContent?.includes("Shared group"))).toBe(false);
     const archivedData = { ...fixture(), archived: true, conversations: [{ ...fixture().conversations[0], archived_at: "2026-12-03T12:00:00Z" }] };
