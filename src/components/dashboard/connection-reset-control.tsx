@@ -79,7 +79,9 @@ export function ConnectionResetControl({ connection, onReset }: ConnectionResetC
         <p className="text-body leading-6 text-ink-2">
           Para confirmar que selecionou o número correto, digite exatamente:
         </p>
-        <p className="mt-1 font-mono text-body font-semibold text-ink">{connection.phone_number}</p>
+        <p className="mt-1 font-mono text-body font-semibold text-ink">
+          {connection.display_name ? `${connection.display_name} · ` : ""}{connection.phone_number}
+        </p>
         <TextInput
           value={confirmation}
           onChange={(event) => setConfirmation(event.target.value)}
