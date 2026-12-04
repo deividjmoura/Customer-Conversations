@@ -195,8 +195,9 @@ begin
     )) item;
     if exists (
       select 1 from public.messages m
-      where m.organization_id <> p_organization_id
-        and m.media_storage_path like v_connection.id::text || '/%'
+      join public.conversations c on c.id = m.conversation_id
+      where m.media_storage_path like v_connection.id::text || '/%'
+        and (m.organization_id <> p_organization_id or c.organization_id <> p_organization_id)
     ) or exists (
       select 1 from public.messages m
       join public.conversations c on c.id = m.conversation_id
@@ -313,8 +314,9 @@ begin
         where b = 'cross_tenant_conversations'
       ) or exists (
         select 1 from public.messages m
-        where m.organization_id <> v_org.id
-          and m.media_storage_path like v_connection.id::text || '/%'
+        join public.conversations c on c.id = m.conversation_id
+        where m.media_storage_path like v_connection.id::text || '/%'
+          and (m.organization_id <> v_org.id or c.organization_id <> v_org.id)
       ) or exists (
         select 1 from public.messages m
         join public.conversations c on c.id = m.conversation_id
