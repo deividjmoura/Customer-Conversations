@@ -31,6 +31,8 @@ export interface WhatsAppConnection {
   organization_id: string;
   seller_id: string;
   phone_number: string;
+  /** Rótulo visual opcional; nunca usado como identidade ou autorização. */
+  display_name?: string | null;
   account_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
   auto_connect: boolean;
