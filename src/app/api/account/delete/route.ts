@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
   if (authError || !user) return json({ error: "Faça login para continuar.", code: "not_authenticated" }, 401);
   const { data: profile } = await supabase.from("profiles").select("organization_id, role").eq("id", user.id).maybeSingle();
 
-  if (profile?.role === "admin" && profile.organization_id) {
+  if (profile?.organization_id) {
     const { data, error } = await supabase.rpc("get_organization_deletion_preflight", {
       p_organization_id: profile.organization_id,
     });
@@ -144,6 +144,9 @@ export async function POST(request: NextRequest) {
     });
     if (error) {
       const message = error.message ?? "";
+      if (message.includes("organization_owner_required")) {
+        return json({ error: "Somente o proprietário da organização pode solicitar a exclusão integral.", code: "organization_owner_required" }, 403);
+      }
       if (message.includes("organization_confirmation_mismatch")) {
         return json({ error: "O identificador digitado não corresponde à organização. Nada foi apagado.", code: "organization_confirmation_mismatch" }, 400);
       }
