@@ -85,3 +85,19 @@ test("unsupported Baileys versions fail closed", () => {
 test("unexpected upstream source fails closed", () => {
   assert.throws(() => patchSource("const unrelated = true;"), /REUPLOAD_REQUIRED_STATUS declaration/);
 });
+
+test("message fallback unwraps ephemeral and view-once media containers", () => {
+  const expired = "/v/media?oe=" + past;
+  const message = {
+    message: {
+      ephemeralMessage: {
+        message: {
+          viewOnceMessageV2: {
+            message: { documentMessage: { directPath: expired } },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(isExpiredMediaLinkError({}, message), true);
+});
