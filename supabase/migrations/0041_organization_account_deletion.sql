@@ -187,8 +187,8 @@ declare
 begin
   if auth.uid() is null then raise exception 'not_authenticated' using errcode = '42501'; end if;
   select * into v_profile from public.profiles where id = auth.uid();
-  if v_profile.role is distinct from 'admin' or v_profile.organization_id is distinct from p_organization_id then
-    raise exception 'admin_required' using errcode = '42501';
+  if v_profile.organization_id is distinct from p_organization_id then
+    raise exception 'organization_owner_required' using errcode = '42501';
   end if;
   select * into v_org from public.organizations where id = p_organization_id;
   if not found then raise exception 'organization_not_found' using errcode = 'P0002'; end if;
@@ -295,8 +295,8 @@ begin
     raise exception 'invalid_deletion_request' using errcode = '22023';
   end if;
   select * into v_profile from public.profiles where id = p_requested_by;
-  if v_profile.role is distinct from 'admin' or v_profile.organization_id is null then
-    raise exception 'admin_required' using errcode = '42501';
+  if v_profile.organization_id is null then
+    raise exception 'organization_owner_required' using errcode = '42501';
   end if;
   select * into v_org from public.organizations where id = v_profile.organization_id for update;
   if not found then raise exception 'organization_not_found' using errcode = 'P0002'; end if;
