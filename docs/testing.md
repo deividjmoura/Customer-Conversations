@@ -30,7 +30,7 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Retry de purga concorrente | O retry com o mesmo UUID/telefone acompanha a Promise ativa e não repete a RPC destrutiva. |
 | Nome de conexão | A RPC é chamada antes do pareamento; limite de 80 caracteres; nome opcional. |
 | Renomeação | UUID real, admin, conexão da própria organização, bloqueio durante exclusão e remoção do rótulo. |
-| Multi-tenant | A RPC filtra pelo \`organization_id\` derivado de \`auth.uid()\` e não aceita organização do cliente. |
+| Multi-tenant (PostgreSQL real) | `connection-display-name-audit.mjs` executa a RPC com os dois admins da fixture, prova recusa cross-tenant, papel member, limite de 80 caracteres, limpeza para NULL e bloqueio durante exclusão. |
 | Lista de conexões | Nome personalizado e telefone aparecem juntos. |
 | Dropdown/Select | Portal fora de ancestrais com overflow, posicionamento fixed, seleção e fechamento. |
 | Voltar/Avançar | Navegação interna do dashboard não abre confirmação; sair da rota principal pede confirmação. |
