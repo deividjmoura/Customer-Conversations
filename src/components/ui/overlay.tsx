@@ -20,15 +20,39 @@ import {
 let openDialogCount = 0;
 let bodyOverflowBeforeDialogs: string | null = null;
 
-function useLockedDialog(open: boolean, onClose: () => void) {
+function useLockedDialog(open: boolean, onClose: () => void, historyAware: boolean) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const historyId = useId();
+  const historyEntryActive = useRef(false);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
     previousFocus.current = document.activeElement as HTMLElement | null;
+
+    if (historyAware) {
+      const currentState =
+        window.history.state && typeof window.history.state === "object"
+          ? window.history.state
+          : {};
+      window.history.pushState(
+        { ...currentState, __ccDialogHistoryId: historyId },
+        "",
+        window.location.href,
+      );
+      historyEntryActive.current = true;
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      if (!historyAware || !historyEntryActive.current) return;
+      if (event.state?.__ccDialogHistoryId !== historyId) {
+        historyEntryActive.current = false;
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
 
     const layer: OverlayLayer = {
       kind: "dialog",
@@ -47,6 +71,13 @@ function useLockedDialog(open: boolean, onClose: () => void) {
     focusTarget?.focus({ preventScroll: true });
 
     return () => {
+      window.removeEventListener("popstate", handlePopState);
+      if (historyEntryActive.current) {
+        historyEntryActive.current = false;
+        if (window.history.state?.__ccDialogHistoryId === historyId) {
+          window.history.back();
+        }
+      }
       popOverlayLayer(layer);
       openDialogCount -= 1;
       if (openDialogCount === 0) {
@@ -55,7 +86,7 @@ function useLockedDialog(open: boolean, onClose: () => void) {
       }
       previousFocus.current?.focus?.({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, historyAware, historyId]);
 
   return panelRef;
 }
@@ -84,6 +115,8 @@ export interface DialogProps {
   size?: DialogSize;
   /** Desabilita fechamento ao clicar no overlay (usado em confirmações). */
   disableOverlayClose?: boolean;
+  /** Integra a abertura ao histórico Voltar/Avançar do navegador. */
+  historyAware?: boolean;
   className?: string;
 }
 
@@ -113,11 +146,12 @@ export function Dialog({
   headerActions,
   size = "md",
   disableOverlayClose = false,
+  historyAware = true,
   className,
 }: DialogProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const panelRef = useLockedDialog(open, onClose);
+  const panelRef = useLockedDialog(open, onClose, historyAware);
 
   if (!open || typeof document === "undefined") return null;
 
