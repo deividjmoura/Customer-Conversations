@@ -274,6 +274,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const [codeCopied, setCodeCopied] = useState(false);
   const [pairingAccountAuthorized, setPairingAccountAuthorized] = useState(false);
   const [pairingBaileysAcknowledged, setPairingBaileysAcknowledged] = useState(false);
+  const [connectionNameOpen, setConnectionNameOpen] = useState(false);
+  const [connectionName, setConnectionName] = useState("");
 
   // Notificações fora da tela (estilo WhatsApp Web) com persistência em localStorage.
   const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(
@@ -1010,10 +1012,12 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     setCodeCopied(false);
     setPairingAccountAuthorized(false);
     setPairingBaileysAcknowledged(false);
+    setConnectionName("");
+    setConnectionNameOpen(false);
     setPairingOpen(true);
   }, []);
 
-  const requestPairingCode = async (overrideForceReset?: boolean) => {
+  const requestPairingCode = async (overrideForceReset?: boolean, displayName?: string) => {
     if (!pairingAccountAuthorized || !pairingBaileysAcknowledged) {
       setPairingError(
         "Confirme as duas declarações obrigatórias abaixo antes de gerar o código de pareamento.",
@@ -1035,6 +1039,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         body: JSON.stringify({
           phone,
           accountType,
+          ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
           consent: {
             accountAuthorized: pairingAccountAuthorized,
             baileysAcknowledged: pairingBaileysAcknowledged,
@@ -1068,7 +1073,19 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pairingLoading) return;
-    await requestPairingCode();
+    const phoneDigits = phone.replace(/\\D/g, "").length;
+    if (phoneDigits < 10 || phoneDigits > 15) {
+      setPairingError("Informe um número válido com DDD e código do país.");
+      return;
+    }
+    // Números já cadastrados seguem direto para o pareamento. Um número novo
+    // recebe o diálogo de nome antes de ser registrado e pareado.
+    if (findConnectionForPhone(connections, phone)) {
+      await requestPairingCode();
+      return;
+    }
+    setConnectionName("");
+    setConnectionNameOpen(true);
   };
 
   const copyCode = async () => {
@@ -1829,6 +1846,52 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           <PhoneIcon className="h-3.5 w-3.5 shrink-0" />
           Assim que você digitar o código no celular, a conexão fica ativa automaticamente.
         </p>
+      </Dialog>
+
+      <Dialog
+        open={connectionNameOpen}
+        onClose={() => !pairingLoading && setConnectionNameOpen(false)}
+        title="Qual nome deseja dar a esta conexão?"
+        description={`Número validado: ${phone}. O nome é apenas um identificador visual; o telefone e o ID continuam sendo a identidade real.`}
+        size="confirm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={pairingLoading}
+              onClick={() => {
+                setConnectionNameOpen(false);
+                void requestPairingCode();
+              }}
+            >
+              Continuar sem nome
+            </Button>
+            <Button
+              variant="primary"
+              disabled={pairingLoading || !connectionName.trim() || connectionName.trim().length > 80}
+              loading={pairingLoading}
+              onClick={() => {
+                setConnectionNameOpen(false);
+                void requestPairingCode(undefined, connectionName.trim());
+              }}
+            >
+              Salvar nome
+            </Button>
+          </>
+        }
+      >
+        <label htmlFor="new-whatsapp-connection-name" className="mb-1.5 block text-aux font-medium text-ink">
+          Nome personalizado
+        </label>
+        <TextInput
+          id="new-whatsapp-connection-name"
+          value={connectionName}
+          onChange={(event) => setConnectionName(event.target.value)}
+          maxLength={80}
+          autoComplete="off"
+          placeholder="Ex.: Atendimento principal"
+        />
+        <p className="mt-1.5 text-caption text-ink-3">Até 80 caracteres. Se continuar sem nome, o telefone será usado como identificação.</p>
       </Dialog>
 
       <ForwardMessageDialog
