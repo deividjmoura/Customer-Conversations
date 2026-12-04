@@ -141,4 +141,23 @@ describe("DropdownMenu", () => {
     });
     expect(document.activeElement).toBe(custom);
   });
+  it("renderiza o menu em portal fora de ancestrais com overflow", async () => {
+    container.style.overflow = "hidden";
+    container.style.maxHeight = "60px";
+    const onSelect = vi.fn();
+    const trigger = await render([{ label: "Renomear", onSelect }]);
+    const menu = document.body.querySelector('[role="menu"]') as HTMLDivElement;
+    expect(menu).toBeTruthy();
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.style.position).toBe("fixed");
+    expect(menu.style.visibility).toBe("visible");
+
+    const item = menu.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    act(() => item.click());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).not.toBeNull();
+    expect(trigger).toBeTruthy();
+  });
+
 });
