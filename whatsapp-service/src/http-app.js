@@ -157,6 +157,11 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  function handleOrganizationPurgeAvailability(organizationId, response) {
+    if (requireEnabled(response)) return;
+    return sendJson(response, 200, { available: true, organizationPurge: true, organizationId });
+  }
+
   async function handleOrganizationPurge(organizationId, request, response) {
     if (requireEnabled(response)) return;
     let body = {};
@@ -291,10 +296,11 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized", code: "unauthorized" });
 
     const organizationPurge = /^\/organizations\/([^/]+)\/purge\/?$/.exec(path);
-    if (organizationPurge && request.method === "POST") {
+    if (organizationPurge && (request.method === "GET" || request.method === "POST")) {
       if (!isConnectionId(organizationPurge[1])) {
         return sendJson(response, 400, { error: "Identificador de organização inválido.", code: "invalid_organization_id" });
       }
+      if (request.method === "GET") return handleOrganizationPurgeAvailability(organizationPurge[1], response);
       return handleOrganizationPurge(organizationPurge[1], request, response);
     }
 
