@@ -59,8 +59,7 @@ Nunca declarar sucesso antes da confirmação de todas as camadas.
   \`organization_id\` informado pelo navegador.
 - Conexões de outras organizações resultam em \`connection_not_found\`.
 - Conexões em exclusão não podem ser renomeadas, reconectadas ou pareadas.
-- Testes de purga com PostgreSQL e Storage reais devem usar ambiente staging
-  isolado e conexões artificiais, nunca números reais de produção.
+- Testes de purga usam PostgreSQL descartável e filesystem temporário; Storage pode ser validado com Supabase local quando disponível ou mocks controlados. Nunca criar staging hospedado nem usar números reais de produção.
 
 ## Histórico de migrations
 
@@ -68,4 +67,4 @@ O histórico local contém dois arquivos distintos com prefixo \`0040\`, aplicad
 no Supabase em versões timestampadas distintas. Preservar a ordem remota
 documentada em [SUPABASE.md](../../SUPABASE.md). Não renumerar nem sobrescrever
 migrations já aplicadas. A migration \`0043\` adiciona o rótulo visual e sua RPC;
-ela permanece pendente até validação em staging e aprovação do rollout.
+ela permanece pendente até CI PostgreSQL aprovado, revisão do diff e aprovação do rollout nos serviços existentes.
