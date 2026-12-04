@@ -2867,7 +2867,7 @@ export class MultiSessionRuntime {
     const normalized = connections.map((item) => {
       const id = typeof item?.id === "string" ? item.id.trim() : "";
       const phone = typeof item?.phone_number === "string" ? item.phone_number.trim() : "";
-      if (!isConnectionId(id) || !/^\\+[1-9]\\d{7,14}$/.test(phone) || seen.has(id)) {
+      if (!isConnectionId(id) || !/^[+]?[1-9]\d{7,14}$/.test(phone) || seen.has(id)) {
         throw new PairingError("invalid_organization_purge", "A lista de conexões da organização é inválida.", 400);
       }
       seen.add(id);
