@@ -56,6 +56,7 @@ describe("cliente administrativo do Supabase (server-only)", () => {
       .sort();
     expect(importers).toEqual(
       [
+        path.join("app", "api", "account", "delete", "route.ts"),
         path.join("app", "api", "auth", "magic-link", "route.ts"),
         path.join("app", "api", "whatsapp", "connections", "[id]", "purge", "route.ts"),
       ].sort(),
