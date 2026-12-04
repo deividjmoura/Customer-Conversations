@@ -47,7 +47,39 @@ const SAFE_MEDIA_ERROR_CODES = new Set([
  * Extract only allowlisted transport diagnostics. Never log the error message,
  * URL, media key, message payload, phone number or chat JID.
  */
-export function mediaFailureDiagnostic(error, stage) {
+function mediaPayload(message) {
+  let node = message?.message;
+  for (let index = 0; index < 4; index += 1) {
+    const wrapped = node?.ephemeralMessage?.message
+      ?? node?.viewOnceMessage?.message
+      ?? node?.viewOnceMessageV2?.message
+      ?? node?.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    node = wrapped;
+  }
+  for (const key of ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage"]) {
+    if (node?.[key]) return node[key];
+  }
+  return null;
+}
+
+function mediaKeyShape(message) {
+  const key = mediaPayload(message)?.mediaKey;
+  if (Buffer.isBuffer(key)) return { kind: "buffer", length: key.length };
+  if (key instanceof Uint8Array) return { kind: "uint8array", length: key.byteLength };
+  if (typeof key === "string") return { kind: "string", length: key.length };
+  if (key && typeof key === "object") {
+    const keys = Object.keys(key);
+    const byteObject = keys.length === 32 && keys.every((name, index) =>
+      name === String(index) && Number.isInteger(key[name]) && key[name] >= 0 && key[name] <= 255);
+    if (byteObject) return { kind: "numeric-object", length: 32 };
+    if (key.type === "BufferBase64" && typeof key.data === "string") return { kind: "buffer-base64", length: Buffer.from(key.data, "base64").length };
+    return { kind: "object", length: null };
+  }
+  return { kind: "missing", length: null };
+}
+
+export function mediaFailureDiagnostic(error, stage, message) {
   const chain = [];
   const pending = [error];
   const seen = new Set();
@@ -65,12 +97,20 @@ export function mediaFailureDiagnostic(error, stage) {
   const rawStatus = chain.map((entry) =>
     entry.status ?? entry.statusCode ?? entry.output?.statusCode,
   ).find((value) => Number.isInteger(value) && value >= 100 && value <= 599);
+  const retryResult = chain.map((entry) => {
+    if (typeof entry.message !== "string") return null;
+    return /^Media re-upload failed by device \\((SUCCESS|DECRYPTION_ERROR|NOT_FOUND|GENERAL_ERROR)\\)$/.exec(entry.message)?.[1] ?? null;
+  }).find(Boolean) ?? null;
+  const keyShape = mediaKeyShape(message);
 
   return {
     mediaStage: stage === "upload" ? "upload" : "download",
     mediaErrorName: typeof rawName === "string" && SAFE_MEDIA_ERROR_NAMES.has(rawName) ? rawName : "Unknown",
     mediaErrorCode: typeof rawCode === "string" ? rawCode : "unclassified",
     mediaHttpStatus: Number.isInteger(rawStatus) ? rawStatus : null,
+    mediaRetryResult: retryResult,
+    mediaKeyKind: keyShape.kind,
+    mediaKeyLength: keyShape.length,
   };
 }
 
