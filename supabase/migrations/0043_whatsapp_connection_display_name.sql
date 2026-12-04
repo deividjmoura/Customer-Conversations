@@ -21,7 +21,6 @@ alter table public.whatsapp_connections
 comment on column public.whatsapp_connections.display_name is
   'Rótulo visual opcional definido por um administrador da organização. Nunca é identificador de segurança.';
 
-commit;
 
 create or replace function public.rename_whatsapp_connection(
   p_connection_id uuid,
@@ -87,3 +86,5 @@ revoke all on function public.rename_whatsapp_connection(uuid, text) from public
 grant execute on function public.rename_whatsapp_connection(uuid, text) to authenticated;
 
 notify pgrst, 'reload schema';
+
+commit;
