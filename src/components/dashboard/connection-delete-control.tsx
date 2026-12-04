@@ -56,6 +56,9 @@ export function ConnectionDeleteControl({
   };
 
   const deleting = Boolean(connection.deletion_requested_at);
+  const connectionLabel = connection.display_name
+    ? `${connection.display_name} · ${prettyPhone(connection.phone_number)}`
+    : prettyPhone(connection.phone_number);
   const menuItems = [
     {
       label: "Excluir conexão",
