@@ -144,7 +144,8 @@ begin
   foreach v_table in array array[
     'profiles','sellers','customers','conversations','messages',
     'admin_conversation_access','conversation_tags','conversation_tag_links',
-    'customer_notes','legal_acceptances','organization_invitations','quick_replies'
+    'customer_notes','legal_acceptances','organization_invitations','quick_replies',
+    'whatsapp_outbound_text_requests','whatsapp_outbound_media_requests'
   ] loop
     execute format('drop trigger if exists organization_deletion_write_guard on public.%I', v_table);
     execute format(
