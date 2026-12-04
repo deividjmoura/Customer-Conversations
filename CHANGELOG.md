@@ -7,6 +7,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Entrada do painel: substitui a view de resumo por uma consulta RLS com relacionamentos e somente a última mensagem por conversa; a contagem total de mensagens agora é carregada sob demanda ao abrir o perfil do contato.
+- Contagem do perfil: consulta somente o total da conversa selecionada, com validação da conexão e RLS, sem varrer as mensagens de todas as conversas na entrada do painel.
 - Perfil do contato: suspende e desfoca o compositor enquanto as informações estão abertas, sem reabrir o teclado ao fechar o perfil; o foco automático continua restrito à abertura/ativação de uma conversa.
 - Listas de Mídia, Links e Documentos no perfil passam a ter rolagem horizontal própria, responsiva e contida, preservando abertura e visualização dos itens.
 - Botão **Arquivadas** restaurado no cabeçalho mobile da caixa de conversas, com alternância para a caixa de entrada e estado acessível; o dock desktop existente permanece inalterado.
@@ -38,6 +40,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
 ### Changed
+- O fallback de atualização integral do painel só executa quando algum canal Realtime não está inscrito; com os dois canais ativos, os eventos continuam atualizando a interface sem polling que re-renderiza a página inteira a cada 20 segundos.
 - Diálogos participam do histórico nativo do navegador; seletores e menus usam portal e posicionamento fixo para não serem cortados por contêineres com overflow ou pela viewport mobile.
 - Inventário do Supabase documenta explicitamente as duas migrations locais `0040` distintas e sua ordem timestampada; a migration `0043` foi validada no PostgreSQL 17 descartável do CI e aplicada em produção em 2026-12-04 (versão remota `20261204125357`).
 - Documentação de deploy e testes alinhada à política de orçamento zero: PostgreSQL descartável, GitHub Actions e Supabase local/mocks, sem exigir staging hospedado.
