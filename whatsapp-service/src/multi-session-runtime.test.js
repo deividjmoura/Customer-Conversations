@@ -1717,7 +1717,9 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
   socket.signalRepository.lidMapping = {
     async getPNForLID(lid) {
-      return lid === "opaque-contact@lid" ? "5547991112222@s.whatsapp.net" : null;
+      if (lid === "opaque-contact@lid") return "5547991112222@s.whatsapp.net";
+      if (lid === "opaque-chat@lid") return "5547990008888@s.whatsapp.net";
+      return null;
     },
   };
   await socket.emit("connection.update", { connection: "open" });
@@ -1751,7 +1753,7 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
     ],
     chats: [
       { id: "5547990006666@s.whatsapp.net", name: "Nome vindo do histórico de chats" },
-      { id: "opaque-contact@lid", name: "Nome do chat por LID" },
+      { id: "opaque-chat@lid", name: "Nome do chat por LID" },
       { id: "120363012345678901@g.us", name: "Grupo não deve virar contato" },
     ],
     syncType: "INITIAL_BOOTSTRAP",
@@ -1769,6 +1771,7 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
       { phone_number: "+5547990002222", display_name: "Empresa verificada" },
       { phone_number: "+5547991112222", display_name: "Contato identificado por LID" },
       { phone_number: "+5547990006666", display_name: "Nome vindo do histórico de chats" },
+      { phone_number: "+5547990008888", display_name: "Nome do chat por LID" },
     ],
   });
 

@@ -77,7 +77,7 @@ try {
   const manualName = await c.query("select name, name_source from public.customers where id = $1", [F.custA]);
   check("origem manual é preservada", manualName.rows[0].name === "Nome manual" && manualName.rows[0].name_source === "manual");
 
-  console.log("\\n=== CONTACT NAME SYNC AUDIT: " + passed + " passed ===");
+  console.log("\n=== CONTACT NAME SYNC AUDIT: " + passed + " passed ===");
 } finally {
   await c.query("rollback");
   await c.end();

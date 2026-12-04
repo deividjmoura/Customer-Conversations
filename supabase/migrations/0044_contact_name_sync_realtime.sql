@@ -1,3 +1,5 @@
+begin;
+
 -- Notify existing dashboard subscribers when a WhatsApp contact name changes.
 -- The conversations table is already in the Realtime publication; bumping updated_at
 -- lets the scoped inbox reload the customers relation without refreshing on every message.
@@ -99,5 +101,12 @@ begin
   return v_updated;
 end;
 $function$;
+
+revoke all on function public.sync_baileys_contact_names(uuid, jsonb)
+  from public, anon, authenticated;
+grant execute on function public.sync_baileys_contact_names(uuid, jsonb)
+  to service_role;
+
+commit;
 
 notify pgrst, 'reload schema';
