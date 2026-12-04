@@ -6,6 +6,9 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ## [Unreleased]
 
+### Fixed
+- Exclusão integral da organização: limpa os aceites legais pertencentes à própria organização antes da FK `ON DELETE SET NULL` da conexão, evitando que o bloqueio de escrita do tenant interrompa a purga; exclusão individual continua preservando o histórico de aceite.
+
 ### Added
 - Fluxo de cadastro (`/cadastro`) e login (`/login`) exclusivamente por e-mail via link mágico no Supabase Auth, com estados de envio, reenvio com contagem regressiva, link expirado e alternância clara entre criar conta e entrar.
 - Migration `0040_email_auth_provisioning_and_consents.sql` com provisionamento transacional pós-confirmação de e-mail (`provision_authenticated_account`), rastreamento de proprietário inicial (`organizations.owner_user_id`), convites por organização (`organization_invitations`), trilha auditável de aceites legais (`legal_acceptances`) e rate limit persistente e compartilhado no PostgreSQL (`private.auth_rate_limits` + `consume_auth_rate_limit`).
