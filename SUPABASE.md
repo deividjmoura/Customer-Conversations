@@ -72,7 +72,7 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 39 | `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK dos aceites legais para não bloquear a purga integral da organização; preserva o comportamento de exclusão individual de conexão. |
 | 40 | `0043_whatsapp_connection_display_name.sql` | Adiciona rótulo visual opcional à conexão e RPC `rename_whatsapp_connection` restrita ao admin da mesma organização; não altera o UUID nem os critérios de ownership. |
 
-**Nota de segurança da RPC 0043:** `rename_whatsapp_connection` é `SECURITY DEFINER` e precisa ser executável por `authenticated` para o admin renomear a própria conexão pela API. Por isso, o Supabase Advisor pode sinalizá-la como função privilegiada exposta. A exposição é intencional e limitada: execução revogada de `PUBLIC` e `anon`, validação de `auth.uid()`, papel `admin`, organização da conexão, UUID exato, estado de exclusão e alteração exclusiva de `display_name`; `search_path` é vazio e as referências estão qualificadas por schema. Não conceder execução a `anon` nem ampliar a operação sem nova auditoria.
+**Nota de segurança da RPC 0043:** `rename_whatsapp_connection` é `SECURITY DEFINER` e precisa ser executável por `authenticated` para o admin renomear a própria conexão pela API. Por isso, o Supabase Advisor pode sinalizá-la como função privilegiada exposta. A exposição é intencional e limitada: execução revogada de `PUBLIC` e `anon`, validação de `auth.uid()`, papel `admin`, organização da conexão, UUID exato, estado de exclusão e alteração exclusiva de `display_name`; `search_path` é vazio e as referências estão qualificadas por schema. Não conceder execução a `anon` nem ampliar a operação sem nova auditoria. Após a aplicação, o Advisor reportou 17 funções desta categoria (16 preexistentes + esta RPC) e o aviso separado de proteção contra senhas vazadas desativada; a RPC nova é o único acréscimo identificado e permanece documentada como privilégio intencional.
 
 
 ### Status das migrations (verificado em 2026-12-04)
@@ -81,13 +81,13 @@ A verificação foi feita diretamente no histórico remoto do Supabase de produ�
 
 | Estado | Migrations | Evidência |
 | --- | --- | --- |
-| **Aplicadas em produção** | 0001, 0002, 0004–0034 e 0037–0042 | O histórico remoto contém ambas as migrations locais `0040` como versões timestampadas distintas, além de 0041 e 0042. |
-| **Pendente de aplicação** | `0043_whatsapp_connection_display_name.sql` | Criada nesta branch e validada no PostgreSQL 17 descartável do CI, incluindo privilégios/RLS e isolamento multi-tenant. Ainda não aplicada em produção; depende da revisão, merge e publicação pelos serviços existentes. |
+| **Aplicadas em produção** | 0001, 0002, 0004–0034 e 0037–0043 | O histórico remoto contém ambas as migrations locais `0040` como versões timestampadas distintas, além de 0041, 0042 e `20261204125357 / whatsapp_connection_display_name` (0043). |
+| **Aplicada em produção** | `0043_whatsapp_connection_display_name.sql` | Aplicada em 2026-12-04 como versão remota `20261204125357`; consulta somente de leitura confirmou coluna `display_name`, RPC `rename_whatsapp_connection(uuid,text)` e execução negada a `anon`. |
 | **Ausentes no histórico remoto atual** | 0035 e 0036 | Não existem como versões remotas no inventário consultado; não criar migrations retroativas nem preencher lacunas renumerando arquivos existentes. |
 | **Não aplicada em produção** | `supabase/seed/demo.sql` | Seed fictícia, separada da pasta de migrations. Nunca executar em produção. |
 | **Registro histórico adicional no Supabase** | `baileys_service_role_authorization` | Entrada remota adicional; os REVOKE/GRANT atuais das RPCs Baileys estão representados na migration 0011. Não reaplicar como alteração separada. |
 
-**Atenção à duplicidade 0040:** o histórico remoto confirma `20261204000141 / email_auth_provisioning_and_consents` e `20261204001625 / backfill_legacy_message_origin`, nesta ordem. Os dois arquivos locais mantêm o prefixo 0040; não renumerar, sobrescrever, apagar ou aplicar por ordem alfabética. A migration 0043 é a próxima numeração livre depois da 0042.
+**Atenção à duplicidade 0040:** o histórico remoto confirma `20261204000141 / email_auth_provisioning_and_consents` e `20261204001625 / backfill_legacy_message_origin`, nesta ordem. Os dois arquivos locais mantêm o prefixo 0040; não renumerar, sobrescrever, apagar ou aplicar por ordem alfabética. A migration 0043 sucedeu a 0042 e foi aplicada em produção em 2026-12-04; a versão remota correspondente é `20261204125357`.
 
 **Ordem de execução automatizada:** `supabase/migrations.order` é o manifesto explícito usado pelo `scripts/test-db.mjs` e pelo CI. Ele registra as duas migrations `0040` na ordem timestampada remota (email/auth antes do backfill) e falha se houver arquivo SQL ausente ou não listado. Não voltar a ordenar migrations apenas pelo nome do arquivo.
 

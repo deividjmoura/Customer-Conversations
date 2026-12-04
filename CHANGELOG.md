@@ -27,7 +27,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ### Changed
 - Diálogos participam do histórico nativo do navegador; seletores e menus usam portal e posicionamento fixo para não serem cortados por contêineres com overflow ou pela viewport mobile.
-- Inventário do Supabase documenta explicitamente as duas migrations locais `0040` distintas e sua ordem timestampada; a migration `0043` foi validada no PostgreSQL 17 descartável do CI e permanece pendente de aplicação em produção.
+- Inventário do Supabase documenta explicitamente as duas migrations locais `0040` distintas e sua ordem timestampada; a migration `0043` foi validada no PostgreSQL 17 descartável do CI e aplicada em produção em 2026-12-04 (versão remota `20261204125357`).
 - Documentação de deploy e testes alinhada à política de orçamento zero: PostgreSQL descartável, GitHub Actions e Supabase local/mocks, sem exigir staging hospedado.
 - Revisão integral dos documentos de `docs/legal/` (`v0.2-draft`) com identificação empresarial oficial do fornecedor (`69.987.201 DEIVID DE JESUS DE MOURA`, CNPJ `69.987.201/0001-20`), distinção entre Fornecedor (Operador/Controlador independente da conta) e Empresa Cliente (Controladora do tenant), inventário real de cookies/armazenamento local, purga definitiva de conexões e transparência sobre o conector não oficial Baileys.
 - Modal administrativo de conexão WhatsApp e rota `POST /api/whatsapp/pairing` passam a exigir confirmação explícita de titularidade/autorização do número e ciência sobre a integração Baileys antes da geração do código de pareamento.

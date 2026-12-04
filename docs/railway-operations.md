@@ -50,7 +50,7 @@ acesso ao painel.
 
 Seguir `whatsapp-service/docs/multi-session-rollout.md` e [DEPLOY.md](../DEPLOY.md):
 
-1. backup do Supabase confirmado usando os recursos já contratados;
+1. confirmar o caminho de recuperação com os recursos já contratados; se backup pontual não estiver incluído no plano atual, não contratar upgrade — para migrations aditivas, reverter o app mantendo o schema;
 2. reconciliar o histórico timestampado e os arquivos locais conforme [SUPABASE.md](../SUPABASE.md); preservar as duas migrations locais `0040` sem renumerar;
 3. validar a migration `0043_whatsapp_connection_display_name.sql` em PostgreSQL 17 descartável (Docker local e/ou GitHub Actions), com auditoria de ordem, grants, RLS e isolamento multi-tenant;
 4. testar limpeza de sessão/filesystem e Storage com fixtures artificiais, filesystem temporário, Supabase local quando disponível ou mocks controlados; nunca usar conexões reais de produção;
@@ -61,6 +61,18 @@ Seguir `whatsapp-service/docs/multi-session-rollout.md` e [DEPLOY.md](../DEPLOY.
 9. confirmar os fluxos de nome, rename, navegação e exclusão sem executar purga real em produção.
 
 **Regra de custo zero:** não criar branch Supabase paga, projeto Railway, staging hospedado ou segunda infraestrutura. Se a validação de Storage local não estiver disponível, registrar a limitação e manter mocks controlados; não contornar isso com testes destrutivos em produção.
+
+## Publicação verificada — 2026-12-04
+
+- PR #116 mergeada em `5f9b6af9ad546d00b5d085297551681764a344c3`.
+- Migration 0043 aplicada no Supabase existente como versão remota `20261204125357`; PostgreSQL 17.12, coluna e RPC presentes, `anon` sem EXECUTE.
+- `customer-conversations-web`: deployment `426d76dc-0002-4bc2-92bc-972ca79117f3`, SUCCESS, commit `5f9b6af9ad546d00b5d085297551681764a344c3`; Next.js iniciou e registrou `Ready`.
+- `whatsapp-baileys`: deployment `7202b1b0-4905-4596-a437-337cb57cb883`, SUCCESS, mesmo commit; health check Railway aprovado e volume `whatsapp-auth` mantido em `/app/data`.
+- Estado Railway pós-deploy: dois serviços online, 1 réplica em execução cada, zero crashes, zero falhas recentes e zero alertas de serviço.
+- Logs Baileys exibiram mensagens informativas `WhatsApp media download failed` / `persistence deferred; original event retained` tanto no deployment anterior quanto no novo. O padrão antecede a publicação e não aparece como log `error`; manter investigação separada, sem teste destrutivo em conexões reais.
+- A interface autenticada não foi exercitada com conta real nem com nova conexão WhatsApp; a verificação pós-deploy limitou-se a status, inicialização, migration, permissões e logs.
+
+**Recuperação:** migration 0043 é aditiva. Em eventual rollback do app, manter coluna e função; não remover schema nem dados.
 
 ## IP do cliente e rate limit de autenticação (web)
 
