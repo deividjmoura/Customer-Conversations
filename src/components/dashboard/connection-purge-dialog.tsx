@@ -204,7 +204,10 @@ export function ConnectionPurgeDialog({ connection, open, onClose, onPurged, onC
     >
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-aux leading-5">
         <dt className="text-ink-3">Número</dt>
-        <dd className="font-semibold tabular-nums text-ink">{prettyPhone(connection.phone_number)}</dd>
+        <dd className="font-semibold text-ink">
+          {connection.display_name && <span>{connection.display_name} · </span>}
+          <span className="tabular-nums">{prettyPhone(connection.phone_number)}</span>
+        </dd>
         <dt className="text-ink-3">Identificação</dt>
         <dd className="min-w-0 break-all font-mono text-ink-2">
           <span data-testid="purge-connection-id">{connection.id}</span>
