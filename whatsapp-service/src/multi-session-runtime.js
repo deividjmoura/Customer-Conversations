@@ -2844,17 +2844,17 @@ export class MultiSessionRuntime {
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
       throw new PairingError("invalid_phone_confirmation", "Confirme o telefone exato antes de excluir.", 400);
     }
-    this.assertManageable(connectionId);
     const inFlight = this.purgeRuns.get(connectionId);
     if (inFlight) {
-      // Um retry após timeout HTTP deve acompanhar a operação original, não
-      // receber um 409 enquanto a primeira limpeza ainda está trabalhando.
+      // A própria execução já marcou a conexão como purgeLocked; por isso o
+      // retry compatível precisa ser reconhecido antes de assertManageable().
       // O telefone continua vinculado à execução que já foi validada no banco.
       if (inFlight.phone !== phone) {
         throw new PairingError("phone_confirmation_mismatch", "O telefone digitado não corresponde ao cadastro.", 400);
       }
       return await inFlight.promise;
     }
+    this.assertManageable(connectionId);
     const supabase = this.supabase;
     if (
       typeof supabase?.getConnectionPurgeState !== "function" ||
