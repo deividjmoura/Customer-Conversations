@@ -9,7 +9,7 @@ Este documento orienta como desenvolver alterações, manter o `CHANGELOG.md`, a
 1. Sempre crie uma branch dedicada a partir da `main` atualizada.
 2. Não misture correções independentes (por exemplo, ajustes visuais mobile em andamento em outra PR) no mesmo conjunto de arquivos.
 3. Nunca versione credenciais, arquivos `.env.local`, volumes do Baileys, chaves `service_role` ou dados reais de clientes.
-4. Toda migration em `supabase/migrations/` deve ser **aditiva**, numerada sequencialmente e acompanhada de verificação de privilégios (`anon`, `authenticated`, `service_role`) e isolamento multi-tenant (`supabase/rls-audit/`).
+4. Toda migration em `supabase/migrations/` deve ser **aditiva**, usar o próximo prefixo livre após o maior já registrado e vir acompanhada de verificação de privilégios (`anon`, `authenticated`, `service_role`) e isolamento multi-tenant (`supabase/rls-audit/`). O histórico atual contém duas migrations distintas com prefixo `0040`; elas são preservadas em sua ordem remota timestampada. Não renumerar, sobrescrever ou ordenar por nome esses arquivos. A próxima migration desta linha é `0043`.
 
 ---
 
