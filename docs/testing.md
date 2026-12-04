@@ -122,4 +122,4 @@ real de cliente foi usada nos testes ou no rollout.
 - A migration 0044_contact_name_sync_realtime.sql atualiza somente clientes da própria organização/conexão, preserva name_source='manual' e toca updated_at apenas nas conversas ligadas aos clientes efetivamente alterados. O audit contact-name-sync-audit.mjs cobre tenant, conexão e nome manual.
 - Testes unitários: src/lib/whatsapp/realtime-inbox.test.ts, src/components/dashboard/dashboard-shell.test.tsx, whatsapp-service/src/multi-session-runtime.test.js e whatsapp-service/src/normalize.test.js.
 
-- No boot, a sessão legada configurada no volume só é restaurada/protegida se a listagem confirmada de conexões ainda contiver o ID. Uma sessão órfã é ignorada; se a listagem falhar, mantém-se o fallback anterior para não descartar uma sessão por indisponibilidade temporária do banco.
+- No boot, a sessão legada configurada no volume só é ignorada quando uma listagem não vazia e confirmada de conexões não contém seu ID. Se a listagem falhar ou vier vazia, mantém-se o fallback legado para compatibilidade; conexões válidas listadas continuam sendo restauradas normalmente.

@@ -2171,7 +2171,7 @@ export class MultiSessionRuntime {
     const targets = new Map();
     const legacy = this.config.connectionId;
     if (isConnectionId(legacy)) {
-      if (!connectionListSucceeded || byId.has(legacy)) {
+      if (!connectionListSucceeded || byId.size === 0 || byId.has(legacy)) {
         targets.set(legacy, byId.get(legacy) ?? null);
       } else {
         this.metrics.restoreSkipped += 1;
@@ -2268,7 +2268,7 @@ export class MultiSessionRuntime {
     void this.journal.flush().catch(() => { this.journal.healthy = false; });
     const { targets, byId, connectionListSucceeded } = await this.restoreTargets();
     const primaryId = this.config.connectionId;
-    if (isConnectionId(primaryId) && (!connectionListSucceeded || byId.has(primaryId))) {
+    if (isConnectionId(primaryId) && (!connectionListSucceeded || byId.size === 0 || byId.has(primaryId))) {
       await this.ensurePrimaryProtected();
     }
     for (const [connectionId, row] of targets) {
