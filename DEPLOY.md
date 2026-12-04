@@ -13,7 +13,7 @@
 ## Fluxo de deploy (ordem obrigatória)
 
 1. **Validação sem ambiente hospedado adicional** — confira o histórico remoto e a seção “Status das
-   migrations” de [SUPABASE.md](./SUPABASE.md). Valide migrations em PostgreSQL 16 descartável
+   migrations” de [SUPABASE.md](./SUPABASE.md). Valide migrations em PostgreSQL 17 descartável
    (Docker local e/ou GitHub Actions), incluindo ordem, RLS, grants e auditorias multi-tenant.
    Use Supabase CLI/local Storage somente quando disponível, sem criar projetos hospedados.
    Preserve as duas migrations locais com prefixo `0040` na ordem timestampada remota; nunca
@@ -48,7 +48,7 @@ ter **o mesmo valor**.
 
 ## Checklist de deploy
 
-- [ ] Migration validada em PostgreSQL 16 descartável e CI aprovado no SHA exato; Storage validado localmente ou com mocks controlados, sem dados reais.
+- [ ] Migration validada em PostgreSQL 17 descartável e CI aprovado no SHA exato; Storage validado localmente ou com mocks controlados, sem dados reais.
 - [ ] Migrations novas aplicadas no Supabase (status conferido em SUPABASE.md).
 - [ ] Backup do Supabase confirmado.
 - [ ] Deploy do Baileys com `WHATSAPP_CONNECTION_ID` e volume preservados.
