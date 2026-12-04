@@ -18,7 +18,7 @@ try {
     (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql")),
   );
   const orderedMigrations = (await readFile("supabase/migrations.order", "utf8"))
-    .split(/\\r?\\n/)
+    .split(/\r?\n/)
     .map((entry) => entry.trim())
     .filter(Boolean);
   const listedNames = orderedMigrations.map((entry) => entry.startsWith(`${migrationDirectory}/`)
