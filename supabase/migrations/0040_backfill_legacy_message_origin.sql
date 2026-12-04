@@ -114,7 +114,7 @@ begin
 
   -- The normal identity trigger deliberately makes origin immutable. Disable
   -- only that trigger inside this single transaction, after all evidence checks.
-  alter table public.messages disable trigger messages_connection_identity;
+  execute 'alter table public.messages disable trigger messages_connection_identity';
 
   insert into private.message_origin_backfill_audit (
     message_id,
@@ -145,7 +145,7 @@ begin
 
   get diagnostics v_updated = row_count;
 
-  alter table public.messages enable trigger messages_connection_identity;
+  execute 'alter table public.messages enable trigger messages_connection_identity';
 
   if v_updated <> v_expected then
     raise exception 'legacy_origin_backfill_count_mismatch: expected %, updated %',
