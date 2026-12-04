@@ -793,6 +793,7 @@ export function ConversationPanel({
   splitMode = false,
   onToggleSplit,
   onBack,
+  onLogout,
   onClose,
   onMinimize,
   onToggleInfo,
