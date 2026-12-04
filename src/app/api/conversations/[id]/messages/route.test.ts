@@ -23,8 +23,8 @@ import { GET, POST } from "./route";
 const SITE = "https://customer-conversations.vercel.app";
 const CONV_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-function call(query: string, id = CONV_ID) {
-  return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`), {
+function call(query: string, id = CONV_ID, headers: Record<string, string> = {}) {
+  return GET(new NextRequest(`${SITE}/api/conversations/${id}/messages${query}`, { headers }), {
     params: Promise.resolve({ id }),
   });
 }
@@ -39,6 +39,61 @@ describe("GET /api/conversations/[id]/messages", () => {
       nextBeforeId: null,
       error: null,
     });
+  });
+
+  it("exige o escopo da conexão para consultar somente a contagem", async () => {
+    const response = await call("?countOnly=1");
+    expect(response.status).toBe(400);
+    expect(createClientMock).not.toHaveBeenCalled();
+    expect(getMessagesMock).not.toHaveBeenCalled();
+  });
+
+  it("retorna a contagem sob RLS e valida a conexão antes da consulta", async () => {
+    const expectedConnection = "afa33516-72ea-46d9-8850-37eb3d1fa157";
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { id: CONV_ID }, error: null });
+    const eqConnection = vi.fn().mockReturnValue({ maybeSingle });
+    const eqConversation = vi.fn().mockReturnValue({ eq: eqConnection });
+    const selectConversation = vi.fn().mockReturnValue({ eq: eqConversation });
+    const eqMessage = vi.fn().mockResolvedValue({ count: 42, error: null });
+    const selectMessages = vi.fn().mockReturnValue({ eq: eqMessage });
+    supabaseMock.from.mockImplementation((table: string) => {
+      if (table === "conversations") return { select: selectConversation };
+      if (table === "messages") return { select: selectMessages };
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    createClientMock.mockResolvedValue(supabaseMock);
+
+    const response = await call("?countOnly=1", CONV_ID, {
+      "x-whatsapp-connection-id": expectedConnection,
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ count: 42 });
+    expect(selectConversation).toHaveBeenCalledWith("id");
+    expect(eqConversation).toHaveBeenCalledWith("id", CONV_ID);
+    expect(eqConnection).toHaveBeenCalledWith("whatsapp_connection_id", expectedConnection);
+    expect(selectMessages).toHaveBeenCalledWith("id", { count: "exact", head: true });
+    expect(eqMessage).toHaveBeenCalledWith("conversation_id", CONV_ID);
+    expect(getMessagesMock).not.toHaveBeenCalled();
+  });
+
+  it("não retorna contagem quando a conversa não pertence à conexão informada", async () => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
+    const eqConnection = vi.fn().mockReturnValue({ maybeSingle });
+    const eqConversation = vi.fn().mockReturnValue({ eq: eqConnection });
+    const selectConversation = vi.fn().mockReturnValue({ eq: eqConversation });
+    supabaseMock.from.mockImplementation((table: string) => {
+      if (table === "conversations") return { select: selectConversation };
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    createClientMock.mockResolvedValue(supabaseMock);
+
+    const response = await call("?countOnly=1", CONV_ID, {
+      "x-whatsapp-connection-id": "afa33516-72ea-46d9-8850-37eb3d1fa157",
+    });
+
+    expect(response.status).toBe(409);
+    expect(supabaseMock.from).not.toHaveBeenCalledWith("messages");
   });
 
   it("repassa cursor e limite para a consulta paginada", async () => {

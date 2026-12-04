@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationSummary, ConversationTag, Message } from "@/lib/types";
 import { ACCOUNT_TYPE_LABELS, CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { prettyPhone } from "@/lib/design";
@@ -52,6 +52,41 @@ export function CustomerInfoPanel({
   const [tagBusy, setTagBusy] = useState(false);
   const [tagError, setTagError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [messageCount, setMessageCount] = useState<number | null>(conversation?.message_count ?? null);
+  const [messageCountLoading, setMessageCountLoading] = useState(false);
+
+  useEffect(() => {
+    if (!conversation || mode !== "supabase" || typeof conversation.message_count === "number") {
+      setMessageCount(conversation?.message_count ?? null);
+      setMessageCountLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setMessageCount(null);
+    setMessageCountLoading(true);
+    void fetch(`/api/conversations/${encodeURIComponent(conversation.id)}/messages?countOnly=1`, {
+      cache: "no-store",
+      headers: { "x-whatsapp-connection-id": conversation.whatsapp_connection_id },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Message count unavailable");
+        const payload = await response.json() as { count?: unknown };
+        if (typeof payload.count !== "number" || !Number.isFinite(payload.count)) {
+          throw new Error("Invalid message count");
+        }
+        setMessageCount(payload.count);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMessageCount(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setMessageCountLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [conversation?.id, conversation?.whatsapp_connection_id, conversation?.message_count, mode]);
 
   const pickerContainerRef = useRef<HTMLDivElement>(null);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -336,7 +371,7 @@ export function CustomerInfoPanel({
             </InfoRow>
             <InfoRow label="Mensagens trocadas">
               <span className="tabular-nums">
-                {conversation.message_count}
+                {messageCountLoading ? "Carregando…" : messageCount ?? "—"}
                 {messages.length > 0
                   ? ` (${inboundCount} recebidas · ${outboundCount} enviadas)`
                   : ""}
