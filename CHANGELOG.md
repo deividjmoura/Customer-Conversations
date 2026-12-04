@@ -7,6 +7,9 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Mensagens em tempo real: elimina a assinatura duplicada por conversa e atualizações completas do dashboard a cada mensagem; o canal global atualiza o histórico aberto e a prévia localmente, deixando o refresh completo para mudanças de metadados e novas conversas.
+- Histórico em segundo plano: reconciliação agora é deduplicada, ocorre em intervalo maior e mantém as mensagens já visíveis; falhas de atualização não substituem o histórico carregado por tela de erro.
+- Nomes de contatos: o Baileys agora aproveita Conversation.name/displayName de messaging-history.set, chats.upsert e chats.update, além dos eventos contacts.*; nomes sincronizados notificam o dashboard pela atualização da conversa associada, sem sobrescrever nomes manuais.
 - Cabeçalho da conversa: remove ações redundantes de sair, galeria/atalho para o perfil, menu de três pontos e alternância de divisão; mantém a identidade clicável, o botão Voltar e somente a pesquisa nas ações à direita.
 - Nomes de contatos: corrige a resolução na consulta otimizada da caixa de entrada; conversas individuais priorizam o nome salvo em `customers`, grupos/transmissões priorizam o título do chat e valores vazios/genéricos não escondem o nome real nem o telefone formatado.
 - Entrada do painel: substitui a view de resumo por uma consulta RLS com relacionamentos e somente a última mensagem por conversa; a contagem total de mensagens agora é carregada sob demanda ao abrir o perfil do contato.
@@ -19,6 +22,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
 
 ### Added
+- Indicadores acessíveis e animados durante o carregamento inicial do painel e do histórico de mensagens, com texto explícito de carregamento.
 - Testes locais HTTP da implementação instalada da Baileys para 404, 410, 403 expirado, 403 não expirado e 500; sem sessão WhatsApp, conta ou dados reais.
 - WAL criptografado preserva `Uint8Array` como bytes Base64 e recupera objetos numéricos legados somente no campo `mediaKey` de 32 bytes; logs distinguem `DECRYPTION_ERROR` e o formato/tamanho da chave sem expor seu conteúdo.
 - `mediaKey` em Base64/Base64url canônico de 32 bytes é normalizado para Buffer no write/read do WAL; strings inválidas não são convertidas.

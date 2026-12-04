@@ -110,3 +110,14 @@ real de cliente foi usada nos testes ou no rollout.
 - A resolução de nomes usa o registro do cliente como fonte principal em conversas diretas e o título do chat em grupos/listas de transmissão. Placeholders, strings vazias e valores que são apenas números não devem ocultar nomes válidos nem impedir o fallback para telefone formatado.
 - Cobertura: `conversation-panel.media.test.tsx`, `conversation-display-name.test.tsx` e `src/lib/whatsapp/contact-name.test.ts`.
 - Nenhuma migration, política RLS, fluxo de autenticação, integração Baileys ou configuração Railway é alterada por esta correção.
+
+
+## Realtime, carregamento e nomes de contatos
+
+- O dashboard mantém um único canal Realtime global para mensagens e conversas. Eventos de mensagens atualizam o cache do chat aberto e a prévia da caixa localmente; mensagens recebidas não devem disparar router.refresh() do dashboard inteiro.
+- Atualizações de conversas reconciliam unread_count e last_message_at localmente. Alterações somente de metadados (como nome do cliente sincronizado) atualizam conversations.updated_at pela migration 0044_contact_name_sync_realtime.sql e provocam refresh para reler a relação customers.
+- O fallback de mensagens é executado apenas com a aba visível e em intervalo de 60 segundos. Ele não deve exibir skeleton sobre mensagens em cache; chamadas simultâneas para a mesma conversa compartilham uma única requisição.
+- src/app/dashboard/loading.tsx comunica o carregamento da rota. ConversationPanel exibe skeleton com status acessível enquanto a primeira página de mensagens ainda não existe.
+- O serviço Baileys sincroniza nomes a partir de contacts.*, messaging-history.set.chats, chats.upsert e chats.update. Os testes cobrem JID PN/LID, nomes de chat, descarte de grupos como clientes e preservação do fluxo de mensagens.
+- A migration 0044_contact_name_sync_realtime.sql atualiza somente clientes da própria organização/conexão, preserva name_source='manual' e toca updated_at apenas nas conversas ligadas aos clientes efetivamente alterados. O audit contact-name-sync-audit.mjs cobre tenant, conexão e nome manual.
+- Testes unitários: src/lib/whatsapp/realtime-inbox.test.ts, src/components/dashboard/dashboard-shell.test.tsx, whatsapp-service/src/multi-session-runtime.test.js e whatsapp-service/src/normalize.test.js.
