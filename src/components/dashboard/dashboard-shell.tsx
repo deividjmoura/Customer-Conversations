@@ -21,8 +21,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { requestServerLogout } from "@/lib/auth/logout-client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
+import { hasMetadataOnlyConversationUpdate, mergeRealtimeConversationRow, mergeRealtimeMessageSummary, type RealtimeConversationRow } from "@/lib/whatsapp/realtime-inbox";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -292,6 +292,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const notificationPrefsRef = useRef(notificationPreferences);
   const notificationPermRef = useRef<BrowserNotificationPermission>(notificationPermission);
   const conversationsRef = useRef(conversations);
+  const openChatIdsRef = useRef(openChatIds);
   const displayedChatIdsRef = useRef<string[]>([]);
   const handleSelectRef = useRef<(id: string) => void>(() => undefined);
   const activeOsNotificationsRef = useRef<Map<string, Notification>>(new Map());
@@ -303,6 +304,9 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     notificationPermRef.current = notificationPermission;
   }, [notificationPermission]);
   conversationsRef.current = conversations;
+  useEffect(() => {
+    openChatIdsRef.current = openChatIds;
+  }, [openChatIds]);
 
   useEffect(() => {
     // Existing OS alerts must not retain callbacks from a previous selection/user.
@@ -403,10 +407,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     pageRef.current = pageState;
   }, [pageState]);
 
+  const messageFetchesRef = useRef(new Map<string, Promise<void>>());
   const fetchMessages = useCallback(
     async (id: string, options: { force?: boolean; older?: boolean } = {}) => {
       if (!canAct(id)) return;
-      // Demo fixtures use named IDs, not production UUIDs. Keep them local and never relax API guards.
       if (data.mode === "demo") {
         const { getDemoMessages } = await import("@/lib/data/demo-data");
         if (!canAct(id)) return;
@@ -418,53 +422,68 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       if (!older && !force && messagesRef.current[id]) return;
       if (older && !pageRef.current[id]?.hasMore) return;
 
-      if (older) setLoadingOlderById((previous) => ({ ...previous, [id]: true }));
-      else setLoadingById((previous) => ({ ...previous, [id]: true }));
-      setErrorsById((previous) => ({ ...previous, [id]: null }));
-      try {
-        const cursor = older ? pageRef.current[id] : null;
-        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
-        if (cursor?.before) {
-          params.set("before", cursor.before);
-          if (cursor.beforeId) params.set("beforeId", cursor.beforeId);
-        }
-        const response = await fetch(`/api/conversations/${id}/messages?${params.toString()}`, {
-          cache: "no-store",
-          headers: { "x-whatsapp-connection-id": conversationConnection(id) },
-        });
-        const body = (await response.json().catch(() => ({}))) as {
-          messages?: Message[];
-          hasMore?: boolean;
-          nextBefore?: string | null;
-          nextBeforeId?: string | null;
-          error?: string;
-        };
-        if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
+      const inFlight = messageFetchesRef.current.get(id);
+      if (inFlight) return inFlight;
 
-        if (!canAct(id)) return;
-        const incoming = (body.messages ?? []).filter((message) => message.conversation_id === id);
-        const incomingBefore = body.nextBefore ?? incoming[0]?.sent_at ?? null;
-        const incomingBeforeId = body.nextBeforeId ?? incoming[0]?.id ?? null;
-        setMessagesCache((previous) => ({
-          ...previous,
-          [id]: mergeConversationMessages(previous[id] ?? [], incoming),
-        }));
-        setPageState((previous) => ({
-          ...previous,
-          [id]: mergeHistoryPageState(previous[id], {
-            hasMore: body.hasMore === true,
-            before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
-            beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
-          }, older && incoming.length === 0),
-        }));
-      } catch (err) {
-        setErrorsById((previous) => ({
-          ...previous,
-          [id]: err instanceof Error ? err.message : "Erro desconhecido.",
-        }));
+      const hasCachedMessages = Object.prototype.hasOwnProperty.call(messagesRef.current, id);
+      if (older) setLoadingOlderById((previous) => ({ ...previous, [id]: true }));
+      else if (!hasCachedMessages) setLoadingById((previous) => ({ ...previous, [id]: true }));
+      setErrorsById((previous) => ({ ...previous, [id]: null }));
+
+      const request = (async () => {
+        try {
+          const cursor = older ? pageRef.current[id] : null;
+          const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+          if (cursor?.before) {
+            params.set("before", cursor.before);
+            if (cursor.beforeId) params.set("beforeId", cursor.beforeId);
+          }
+          const url = "/api/conversations/" + encodeURIComponent(id) + "/messages?" + params.toString();
+          const response = await fetch(url, {
+            cache: "no-store",
+            headers: { "x-whatsapp-connection-id": conversationConnection(id) },
+          });
+          const body = (await response.json().catch(() => ({}))) as {
+            messages?: Message[];
+            hasMore?: boolean;
+            nextBefore?: string | null;
+            nextBeforeId?: string | null;
+            error?: string;
+          };
+          if (!response.ok) throw new Error(body.error ?? "Erro ao carregar mensagens.");
+          if (!canAct(id)) return;
+
+          const incoming = (body.messages ?? []).filter((message) => message.conversation_id === id);
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], incoming),
+          }));
+          setPageState((previous) => ({
+            ...previous,
+            [id]: mergeHistoryPageState(previous[id], {
+              hasMore: body.hasMore === true,
+              before: body.nextBefore ?? incoming[0]?.sent_at ?? null,
+              beforeId: body.nextBeforeId ?? incoming[0]?.id ?? null,
+            }, older && incoming.length === 0),
+          }));
+        } catch (err) {
+          if (!hasCachedMessages) {
+            setErrorsById((previous) => ({
+              ...previous,
+              [id]: err instanceof Error ? err.message : "Erro desconhecido.",
+            }));
+          }
+        } finally {
+          if (!hasCachedMessages && !older) setLoadingById((previous) => ({ ...previous, [id]: false }));
+          if (older) setLoadingOlderById((previous) => ({ ...previous, [id]: false }));
+        }
+      })();
+
+      messageFetchesRef.current.set(id, request);
+      try {
+        await request;
       } finally {
-        setLoadingById((previous) => ({ ...previous, [id]: false }));
-        setLoadingOlderById((previous) => ({ ...previous, [id]: false }));
+        if (messageFetchesRef.current.get(id) === request) messageFetchesRef.current.delete(id);
       }
     },
     [canAct, conversationConnection, data.mode],
@@ -584,54 +603,8 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     [connectionId, data.archived, data.preferenceKey, phoneScope, navigatePhoneScope, eventGate, scopeVersion, resolveEventOrigin],
   );
 
-  // Cada chat aberto mantém sua própria assinatura Realtime e fallback.
-  useEffect(() => {
-    if (data.mode !== "supabase") return;
-    const supabase = createClient();
-    if (!supabase) return;
-    const activeIds = openChatIds.filter((id) => !minimizedChatIds.includes(id));
-    const cleanups = activeIds.map((id) => {
-      let listening = true;
-      const accepts = (message: Message) => listening && canAct(id) && eventGate.allows(message,
-        { id, whatsapp_connection_id: conversationConnection(id) }, scopeVersion);
-      const unsubscribe = subscribeConversationRealtime(
-        supabase,
-        id,
-        (message) => {
-          if (!accepts(message)) return;
-          setMessagesCache((previous) => ({
-            ...previous,
-            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
-          }));
-          if (message.direction === "inbound") {
-            notifyInboundMessage(message);
-            const isHidden =
-              typeof document !== "undefined" && document.visibilityState === "hidden";
-            if (!isHidden && displayedChatIdsRef.current.includes(id)) {
-              void markRead(id);
-            }
-          }
-          scheduleRefresh();
-        },
-        (updatedMessage) => {
-          if (!accepts(updatedMessage)) return;
-          setMessagesCache((previous) => ({
-            ...previous,
-            [id]: mergeConversationMessages(previous[id] ?? [], [updatedMessage]),
-          }));
-        },
-      );
-      const timer = window.setInterval(() => void fetchMessages(id, { force: true }), 20_000);
-      return () => {
-        listening = false;
-        unsubscribe();
-        window.clearInterval(timer);
-      };
-    });
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [data.mode, openChatIds, minimizedChatIds, scheduleRefresh, fetchMessages, markRead, notifyInboundMessage, canAct, eventGate, scopeVersion, conversationConnection]);
-
-  // Lista lateral sempre atualizada (mensagens, não lidas, etiquetas) + captura global de novas mensagens.
+  // Um único canal recebe mensagens de todas as conversas permitidas por RLS.
+  // O cache e a prévia são atualizados localmente; não fazemos router.refresh por mensagem.
   useEffect(() => {
     if (data.mode !== "supabase") return;
     const supabase = createClient();
@@ -644,8 +617,38 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       .channel("dashboard:conversations")
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, (payload) => {
         if (!isCurrent()) return;
-        const row = (payload.eventType === "DELETE" ? payload.old : payload.new) as { id?: string; whatsapp_connection_id?: string };
-        if (row?.id && eventGate.allows({ conversation_id: row.id }, row as { id: string; whatsapp_connection_id: string }, token)) scheduleRefresh();
+        const row = (payload.eventType === "DELETE" ? payload.old : payload.new) as
+          (Partial<ConversationSummary> & { id?: string; whatsapp_connection_id?: string });
+        if (!row?.id) return;
+        if (!row.whatsapp_connection_id) {
+          scheduleRefresh();
+          return;
+        }
+        if (!eventGate.allows(
+          { conversation_id: row.id },
+          row as { id: string; whatsapp_connection_id: string },
+          token,
+        )) return;
+
+        if (payload.eventType === "DELETE") {
+          setConversations((previous) => previous.filter((item) => item.id !== row.id));
+          return;
+        }
+
+        const current = conversationsRef.current.find((item) => item.id === row.id);
+        if (!current) {
+          scheduleRefresh();
+          return;
+        }
+
+        const metadataChanged = hasMetadataOnlyConversationUpdate(current, row as RealtimeConversationRow);
+        if (metadataChanged) {
+          scheduleRefresh();
+          return;
+        }
+        setConversations((previous) => previous.map((item) =>
+          item.id === row.id ? mergeRealtimeConversationRow(item, row as RealtimeConversationRow) : item,
+        ));
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
         if (!isCurrent()) return;
@@ -654,9 +657,43 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         if (payload.eventType === "INSERT" && incoming.id && incoming.direction === "inbound") {
           void notifyInboundMessage(incoming);
         }
-        // Resolve unknown/new conversations as well; never refresh A because B changed.
+
         void resolveEventOrigin(incoming).then((origin) => {
-          if (isCurrent() && eventGate.allows(incoming, origin, token)) scheduleRefresh();
+          if (!isCurrent() || !origin || !eventGate.allows(incoming, origin, token)) return;
+          if (Boolean(origin.archived_at) !== Boolean(data.archived)) return;
+
+          if (payload.eventType === "DELETE") {
+            scheduleRefresh();
+            return;
+          }
+
+          const conversationId = incoming.conversation_id;
+          if (openChatIdsRef.current.includes(conversationId)) {
+            setMessagesCache((previous) => ({
+              ...previous,
+              [conversationId]: mergeConversationMessages(previous[conversationId] ?? [], [incoming]),
+            }));
+          }
+
+          if (payload.eventType === "INSERT") {
+            setConversations((previous) => {
+              const index = previous.findIndex((item) => item.id === conversationId);
+              if (index < 0) return [...previous, mergeRealtimeMessageSummary(origin, incoming)];
+              return previous.map((item) => item.id === conversationId
+                ? mergeRealtimeMessageSummary(item, incoming)
+                : item);
+            });
+
+            const isHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+            if (
+              incoming.direction === "inbound" &&
+              incoming.source !== "history" &&
+              !isHidden &&
+              displayedChatIdsRef.current.includes(conversationId)
+            ) {
+              void markRead(conversationId);
+            }
+          }
         });
       })
       .subscribe();
@@ -668,17 +705,33 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       })
       .subscribe();
 
-    // Preserve a reconciliation fallback, but avoid a full dashboard refresh every 20s.
+    // Reconciliação discreta: não troca o histórico visível por skeleton e roda só com a aba ativa.
     const fallbackTimer = window.setInterval(() => {
-      if (document.visibilityState === "visible") scheduleRefresh();
+      if (document.visibilityState !== "visible") return;
+      scheduleRefresh();
+      for (const id of displayedChatIdsRef.current) {
+        void fetchMessages(id, { force: true });
+      }
     }, 60_000);
+
     return () => {
       listening = false;
       void supabase.removeChannel(channel);
       void supabase.removeChannel(connectionChannel);
       window.clearInterval(fallbackTimer);
     };
-  }, [data.mode, scheduleRefresh, router, notifyInboundMessage, eventGate, scopeVersion, resolveEventOrigin]);
+  }, [
+    data.mode,
+    data.archived,
+    scheduleRefresh,
+    router,
+    notifyInboundMessage,
+    eventGate,
+    scopeVersion,
+    resolveEventOrigin,
+    markRead,
+    fetchMessages,
+  ]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {

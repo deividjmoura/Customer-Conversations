@@ -538,7 +538,7 @@ export class WhatsAppSession {
       }
     });
 
-    socket.ev.on("messaging-history.set", async ({ messages, contacts, syncType, isLatest, progress }) => {
+    socket.ev.on("messaging-history.set", async ({ messages, contacts, chats, syncType, isLatest, progress }) => {
       if (socket !== this.socket) return;
       const count = Array.isArray(messages) ? messages.length : 0;
       this.historyMessages += count;
@@ -547,14 +547,32 @@ export class WhatsAppSession {
       this.logger.info("WhatsApp history sync received.", {
         connectionId: this.connectionId,
         messages: count,
+        contacts: Array.isArray(contacts) ? contacts.length : 0,
+        chats: Array.isArray(chats) ? chats.length : 0,
         syncType: syncType ?? null,
         isLatest: isLatest ?? null,
         progress: progress ?? null,
       });
-      // A lista de contatos faz parte do próprio evento de histórico. Ela deve
-      // ser processada junto com as mensagens, não descartada silenciosamente.
+      // Conversation.name/displayName também vem no histórico de chats. É
+      // uma fonte de nomes que não aparece em todos os eventos contacts.*.
+      // Grupos e broadcasts são descartados pelo resolvedor de JID.
+      const contactRecords = [
+        ...(Array.isArray(contacts) ? contacts : []),
+        ...(Array.isArray(chats) ? chats : []),
+      ];
+      const contactSync = this.runtime.syncContacts(this, contactRecords);
       await this.runtime.ingest(this, messages, "history");
-      await this.runtime.syncContacts(this, contacts);
+      await contactSync;
+    });
+
+    socket.ev.on("chats.upsert", async (chats) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, chats);
+    });
+
+    socket.ev.on("chats.update", async (chats) => {
+      if (socket !== this.socket) return;
+      await this.runtime.syncContacts(this, chats);
     });
 
     socket.ev.on("contacts.upsert", async (contacts) => {
@@ -2137,10 +2155,14 @@ export class MultiSessionRuntime {
    */
   async restoreTargets() {
     let rows = [];
+    let connectionListSucceeded = false;
     if (this.supabase?.listConnections) {
       try {
         const result = await this.supabase.listConnections();
-        if (Array.isArray(result)) rows = result;
+        if (Array.isArray(result)) {
+          rows = result;
+          connectionListSucceeded = true;
+        }
       } catch {
         this.logger.error("Could not list WhatsApp connections for restore.");
       }
@@ -2148,14 +2170,24 @@ export class MultiSessionRuntime {
     const byId = new Map(rows.map((row) => [row.connection_id ?? row.id, row]));
     const targets = new Map();
     const legacy = this.config.connectionId;
-    if (isConnectionId(legacy)) targets.set(legacy, byId.get(legacy) ?? null);
+    if (isConnectionId(legacy)) {
+      if (!connectionListSucceeded || byId.size === 0 || byId.has(legacy)) {
+        targets.set(legacy, byId.get(legacy) ?? null);
+      } else {
+        this.metrics.restoreSkipped += 1;
+        this.logger.warn("Skipping orphaned legacy WhatsApp session restore.", {
+          connectionId: legacy,
+          reason: "connection_record_missing",
+        });
+      }
+    }
     if (this.config.multiSession) {
       for (const row of rows) {
         const id = row.connection_id ?? row.id;
         if (isConnectionId(id) && this.isManaged(id)) targets.set(id, row);
       }
     }
-    return { targets, byId };
+    return { targets, byId, connectionListSucceeded };
   }
 
   async cleanupOrphanedMedia() {
@@ -2221,7 +2253,6 @@ export class MultiSessionRuntime {
   }
 
   async init() {
-    await this.ensurePrimaryProtected();
     if (typeof this.supabase?.listDeletingConnectionIds === "function") {
       const pending = await this.supabase.listDeletingConnectionIds();
       for (const item of Array.isArray(pending) ? pending : []) {
@@ -2235,7 +2266,11 @@ export class MultiSessionRuntime {
     await this.recoverDeliveredOutboundReceipts();
     this.journal.start();
     void this.journal.flush().catch(() => { this.journal.healthy = false; });
-    const { targets } = await this.restoreTargets();
+    const { targets, byId, connectionListSucceeded } = await this.restoreTargets();
+    const primaryId = this.config.connectionId;
+    if (isConnectionId(primaryId) && (!connectionListSucceeded || byId.size === 0 || byId.has(primaryId))) {
+      await this.ensurePrimaryProtected();
+    }
     for (const [connectionId, row] of targets) {
       if (this.isPurgeLocked(connectionId)) {
         this.metrics.restoreSkipped += 1;

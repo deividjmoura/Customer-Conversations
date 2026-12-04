@@ -104,6 +104,7 @@ export interface ConversationSummary {
   unread_count: number;
   last_message_at: string | null;
   created_at: string;
+  updated_at?: string;
   customer_name: string;
   customer_phone: string;
   customer_avatar: string | null;

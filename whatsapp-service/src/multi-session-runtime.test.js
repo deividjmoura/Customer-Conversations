@@ -470,6 +470,34 @@ test("não restaura sessão secundária sem credenciais válidas", async () => {
   assert.equal(second, null, "o diretório da conexão secundária não deve ser criado sem pareamento");
 });
 
+test("não restaura sessão legada órfã quando o banco confirma que a conexão não existe", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    connections: [{ connection_id: SECOND_ID, auto_connect: true }],
+    phones: { [SECOND_ID]: SECOND_PHONE },
+  });
+  const protectedIds = [];
+  supabase.protectPrimaryConnection = async (id) => {
+    protectedIds.push(id);
+    return { connection_id: id, protected: true };
+  };
+  await writeCreds(authDir, { registered: true });
+  await writeCreds(join(authDir, "connections", SECOND_ID), { registered: true });
+
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  assert.equal(runtime.sessions.has(LEGACY_ID), false);
+  assert.equal(runtime.sessions.has(SECOND_ID), true);
+  assert.deepEqual(protectedIds, [], "não tenta proteger um ID principal removido do banco");
+  assert.equal(
+    supabase.calls.some((call) => call.op === "status" && call.connectionId === LEGACY_ID),
+    false,
+    "não envia status para uma conexão inexistente",
+  );
+  assert.equal(runtime.metrics.restoreSkipped, 1);
+  await runtime.shutdown();
+});
+
 test("restaura a sessão legada registrada na raiz do volume (número principal intacto)", async () => {
   const { runtime, authDir, sockets } = await createRuntime({
     connectionId: LEGACY_ID,
@@ -1717,7 +1745,9 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
   socket.signalRepository.lidMapping = {
     async getPNForLID(lid) {
-      return lid === "opaque-contact@lid" ? "5547991112222@s.whatsapp.net" : null;
+      if (lid === "opaque-contact@lid") return "5547991112222@s.whatsapp.net";
+      if (lid === "opaque-chat@lid") return "5547990008888@s.whatsapp.net";
+      return null;
     },
   };
   await socket.emit("connection.update", { connection: "open" });
@@ -1749,6 +1779,11 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
         name: "   ",
       },
     ],
+    chats: [
+      { id: "5547990006666@s.whatsapp.net", name: "Nome vindo do histórico de chats" },
+      { id: "opaque-chat@lid", name: "Nome do chat por LID" },
+      { id: "120363012345678901@g.us", name: "Grupo não deve virar contato" },
+    ],
     syncType: "INITIAL_BOOTSTRAP",
     isLatest: true,
     progress: 100,
@@ -1763,6 +1798,8 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
       { phone_number: "+5547990001111", display_name: "Nome salvo na agenda" },
       { phone_number: "+5547990002222", display_name: "Empresa verificada" },
       { phone_number: "+5547991112222", display_name: "Contato identificado por LID" },
+      { phone_number: "+5547990006666", display_name: "Nome vindo do histórico de chats" },
+      { phone_number: "+5547990008888", display_name: "Nome do chat por LID" },
     ],
   });
 
@@ -1772,17 +1809,29 @@ test("sincroniza nomes recebidos no histórico e nos eventos de contato, resolve
   await socket.emit("contacts.update", [
     { id: "opaque-contact@lid", notify: "Nome atualizado" },
   ]);
+  await socket.emit("chats.upsert", [
+    { id: "5547990007777@s.whatsapp.net", name: "Nome via chats.upsert" },
+  ]);
+  await socket.emit("chats.update", [
+    { id: "opaque-contact@lid", name: "Nome via chats.update" },
+  ]);
 
   calls = supabase.calls.filter((call) => call.op === "syncContactNames");
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
   assert.deepEqual(calls[1].contacts, [
     { phone_number: "+5547990005555", display_name: "Novo contato" },
   ]);
   assert.deepEqual(calls[2].contacts, [
     { phone_number: "+5547991112222", display_name: "Nome atualizado" },
   ]);
-  assert.equal(runtime.metrics.contactsReceived, 7);
-  assert.equal(runtime.metrics.contactNamesUpdated, 5);
+  assert.deepEqual(calls[3].contacts, [
+    { phone_number: "+5547990007777", display_name: "Nome via chats.upsert" },
+  ]);
+  assert.deepEqual(calls[4].contacts, [
+    { phone_number: "+5547991112222", display_name: "Nome via chats.update" },
+  ]);
+  assert.equal(runtime.metrics.contactsReceived, 12);
+  assert.equal(runtime.metrics.contactNamesUpdated, 9);
   assert.equal(runtime.metrics.contactSyncFailed, 0);
   await runtime.shutdown();
 });
