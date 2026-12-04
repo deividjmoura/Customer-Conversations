@@ -192,6 +192,9 @@ begin
   end if;
   select * into v_org from public.organizations where id = p_organization_id;
   if not found then raise exception 'organization_not_found' using errcode = 'P0002'; end if;
+  if v_org.owner_user_id is distinct from auth.uid() then
+    raise exception 'organization_owner_required' using errcode = '42501';
+  end if;
   select count(*) into v_connections from public.whatsapp_connections where organization_id = p_organization_id;
   select count(*) into v_members from public.profiles where organization_id = p_organization_id;
   select count(*) into v_conversations from public.conversations where organization_id = p_organization_id;
@@ -297,6 +300,9 @@ begin
   end if;
   select * into v_org from public.organizations where id = v_profile.organization_id for update;
   if not found then raise exception 'organization_not_found' using errcode = 'P0002'; end if;
+  if v_org.owner_user_id is distinct from p_requested_by then
+    raise exception 'organization_owner_required' using errcode = '42501';
+  end if;
   if v_org.slug is distinct from btrim(p_expected_slug) then
     raise exception 'organization_confirmation_mismatch' using errcode = '22023';
   end if;
