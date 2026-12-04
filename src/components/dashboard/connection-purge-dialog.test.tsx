@@ -209,4 +209,20 @@ describe("Excluir permanentemente", () => {
     await flush();
     expect(document.body.textContent).toContain("já foi iniciada e não terminou");
   });
+  it("copia o UUID exato da conexão e informa o resultado", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(PREFLIGHT));
+    await openPurge();
+
+    act(() => dialogButton("Copiar identificação")?.click());
+    await flush();
+
+    expect(writeText).toHaveBeenCalledWith(CONNECTION.id);
+    expect(document.body.textContent).toContain("Identificação copiada.");
+  });
+
 });
