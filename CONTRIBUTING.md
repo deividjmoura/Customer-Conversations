@@ -58,7 +58,7 @@ npm run build
 E aguarde os três jobs do GitHub Actions ficarem verdes na PR:
 - `Typecheck, tests & build`
 - `Baileys service tests`
-- `PostgreSQL 16 multi-tenant / migration audit`
+- `PostgreSQL 17 multi-tenant / migration audit`
 
 ---
 
