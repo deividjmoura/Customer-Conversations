@@ -72,6 +72,9 @@ As migrations obrigatórias devem ser aplicadas na ordem:
 | 39 | `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK dos aceites legais para não bloquear a purga integral da organização; preserva o comportamento de exclusão individual de conexão. |
 | 40 | `0043_whatsapp_connection_display_name.sql` | Adiciona rótulo visual opcional à conexão e RPC `rename_whatsapp_connection` restrita ao admin da mesma organização; não altera o UUID nem os critérios de ownership. |
 
+**Nota de segurança da RPC 0043:** `rename_whatsapp_connection` é `SECURITY DEFINER` e precisa ser executável por `authenticated` para o admin renomear a própria conexão pela API. Por isso, o Supabase Advisor pode sinalizá-la como função privilegiada exposta. A exposição é intencional e limitada: execução revogada de `PUBLIC` e `anon`, validação de `auth.uid()`, papel `admin`, organização da conexão, UUID exato, estado de exclusão e alteração exclusiva de `display_name`; `search_path` é vazio e as referências estão qualificadas por schema. Não conceder execução a `anon` nem ampliar a operação sem nova auditoria.
+
+
 ### Status das migrations (verificado em 2026-12-04)
 
 A verificação foi feita diretamente no histórico remoto do Supabase de produção e por consultas somente de leitura ao catálogo PostgreSQL.
@@ -88,7 +91,7 @@ A verificação foi feita diretamente no histórico remoto do Supabase de produ�
 
 **Ordem de execução automatizada:** `supabase/migrations.order` é o manifesto explícito usado pelo `scripts/test-db.mjs` e pelo CI. Ele registra as duas migrations `0040` na ordem timestampada remota (email/auth antes do backfill) e falha se houver arquivo SQL ausente ou não listado. Não voltar a ordenar migrations apenas pelo nome do arquivo.
 
-**Fluxo obrigatório sem custo adicional:** validar novas migrations primeiro em PostgreSQL 17 descartável (Docker local e/ou GitHub Actions), incluindo ordem, aplicação desde base limpa, SQL/RLS, grants e isolamento multi-tenant. Confirmar o histórico remoto de produção por leitura somente antes de qualquer aplicação. Após CI aprovado, revisão, merge e backup disponível nos recursos já contratados, aplicar pelo procedimento existente no projeto Supabase atual. Não criar staging hospedado, não usar `supabase db push` nem automatizar reconciliação de versões enquanto o histórico timestampado e os arquivos locais não estiverem alinhados. Nunca executar teste destrutivo em produção.
+**Fluxo obrigatório sem custo adicional:** validar novas migrations primeiro em PostgreSQL 17 descartável (Docker local e/ou GitHub Actions), incluindo ordem, aplicação desde base limpa, SQL/RLS, grants e isolamento multi-tenant. Confirmar o histórico remoto de produção por leitura somente antes de qualquer aplicação. Após CI aprovado, revisão e merge, aplicar pelo procedimento existente no projeto Supabase atual. Para a migration 0043, a recuperação é não destrutiva: se o deploy do app precisar ser revertido, manter a coluna e a função aditivas no banco; não executar DROP nem tentar reverter dados. Se um backup pontual não estiver incluído nos recursos atuais, não contratar plano nem infraestrutura adicional. Não criar staging hospedado, não usar `supabase db push` nem automatizar reconciliação de versões enquanto o histórico timestampado e os arquivos locais não estiverem alinhados. Nunca executar teste destrutivo em produção.
 
 A migration 0030_customer_profile_names_and_avatars.sql já foi aplicada em produção. Foi confirmado que a função sync_baileys_customer_profile(uuid,text,text,text) existe e que apenas service_role pode executá-la; anon e authenticated não têm permissão. A mark_conversation_read(uuid) também está presente no banco.
 
