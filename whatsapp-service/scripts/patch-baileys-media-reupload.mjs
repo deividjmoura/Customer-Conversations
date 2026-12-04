@@ -56,7 +56,7 @@ const HELPER_SOURCE = [
   isExpiredMediaLinkError.toString(),
 ].join("\n\n");
 
-const STATUS_CONDITION = /typeof\s+error\??\.status\s*===\s*['"]number['"]\s*&&\s*REUPLOAD_REQUIRED_STATUS\.includes\(\s*error\??\.status(?:\s+as\s+number)?\s*\)/;
+const STATUS_CONDITION = /typeof\s+error\??\.status\s*===\s*['"]number['"]\s*&&[\s\S]{0,240}?REUPLOAD_REQUIRED_STATUS\.includes\(\s*error\??\.status(?:\s+as\s+number)?\s*\)/;
 
 export function patchSource(source) {
   if (typeof source !== "string" || !source.trim()) fail("messages.js is empty or unreadable");
