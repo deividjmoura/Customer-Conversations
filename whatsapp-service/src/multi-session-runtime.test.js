@@ -2632,7 +2632,14 @@ test("purge integral processa conexões secundárias antes da principal e valida
     logger: silentLogger,
   });
   const calls = [];
+  const stopped = [];
+  runtime.stopSessionForPurge = async (id) => {
+    assert.equal(runtime.isPurgeLocked(id), true);
+    stopped.push(id);
+    return { status: "ok", wasActive: true };
+  };
   runtime.purgeConnection = async (id, phone, options) => {
+    assert.ok([LEGACY_ID, SECOND_ID].every((target) => runtime.isPurgeLocked(target)));
     calls.push({ id, phone, options });
     return { complete: true };
   };
@@ -2643,6 +2650,7 @@ test("purge integral processa conexões secundárias antes da principal e valida
   ]);
 
   assert.equal(result.complete, true);
+  assert.deepEqual(stopped, [LEGACY_ID, SECOND_ID]);
   assert.deepEqual(calls.map((item) => item.id), [SECOND_ID, LEGACY_ID]);
   assert.ok(calls.every((item) => item.options.organizationDeletion === true));
 
