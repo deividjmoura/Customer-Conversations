@@ -37,10 +37,14 @@ de \`/dashboard\` continuam sob controle do App Router.
 
 ## Logout
 
-A ação de saída executa \`POST /api/auth/logout\`, chama
-\`supabase.auth.signOut()\` quando o Supabase está configurado e redireciona
-para \`/login\`. O diálogo especial usa \`historyAware={false}\` para não
-reintroduzir a entrada de histórico que acabou de ser interceptada.
+A ação de saída executa \`POST /api/auth/logout\`; o Route Handler só
+responde sucesso depois de \`supabase.auth.signOut()\` concluir sem erro. A
+interface só redireciona para \`/login\` após HTTP 2xx. Se houver falha HTTP
+ou de rede, permanece no dashboard, mantém o fluxo ativo e exibe aviso para
+tentar novamente. A chamada local do cliente é apenas sincronização adicional;
+não substitui a confirmação do servidor. O diálogo especial usa
+\`historyAware={false}\` para não reintroduzir a entrada de histórico
+que acabou de ser interceptada.
 
 ## Estado e formulários
 
