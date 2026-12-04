@@ -149,7 +149,7 @@ describe("DropdownMenu", () => {
     const menu = document.body.querySelector('[role="menu"]') as HTMLDivElement;
     expect(menu).toBeTruthy();
     expect(menu.parentElement).toBe(document.body);
-    expect(menu.style.position).toBe("fixed");
+    expect(menu.className).toContain("fixed");
     expect(menu.style.visibility).toBe("visible");
 
     const item = menu.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
