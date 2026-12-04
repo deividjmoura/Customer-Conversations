@@ -33,6 +33,7 @@ describe("POST /api/auth/logout", () => {
   });
 
   it("recusa origem externa sem tocar na sessão", async () => {
+    sameOriginMock.mockReturnValueOnce(false);
     const response = await POST(request("https://attacker.example"));
     expect(response.status).toBe(403);
     expect(createClientMock).not.toHaveBeenCalled();
