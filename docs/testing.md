@@ -57,10 +57,10 @@ produção.
 ## Estado desta entrega
 
 Os testes descritos na tabela foram adicionados à branch
-\`fix/connection-management-hardening\`. No SHA
-\`0f350ae2a05880ac124af95ee14042cd053d399f\`, os três jobs estavam aprovados:
-Typecheck/tests/build, Baileys e PostgreSQL 17 multi-tenant/migration.
-Commits posteriores atualizaram somente documentação e exigem nova execução do CI
-no HEAD atual antes da aprovação final. A auditoria PostgreSQL inclui a migration
-0043 e 16 verificações da RPC de nome. A migration \`0043\` ainda não está aplicada
+\`fix/connection-management-hardening\`. O SHA
+\`0f350ae2a05880ac124af95ee14042cd053d399f\` passou nos três jobs usando
+PostgreSQL 16 descartável. Como a produção Supabase está em PostgreSQL 17, o
+workflow foi atualizado para PostgreSQL 17; a validação do HEAD atual deve
+concluir antes da aprovação final. A auditoria inclui a migration 0043 e
+16 verificações da RPC de nome. A migration \`0043\` ainda não está aplicada
 em produção.
