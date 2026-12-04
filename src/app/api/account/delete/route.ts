@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
   let job: DeletionJob | null = null;
   let requestPayload: Record<string, unknown> | null = null;
 
-  if (profile?.role === "admin" && profile.organization_id) {
+  if (profile?.organization_id) {
     const { data: existingJob, error: existingJobError } = await admin
       .from("organization_deletion_jobs")
       .select("state")
