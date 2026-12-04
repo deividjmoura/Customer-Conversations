@@ -1073,7 +1073,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const handlePairing = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pairingLoading) return;
-    const phoneDigits = phone.replace(/\\D/g, "").length;
+    const phoneDigits = phone.replace(/\D/g, "").length;
     if (phoneDigits < 10 || phoneDigits > 15) {
       setPairingError("Informe um número válido com DDD e código do país.");
       return;
