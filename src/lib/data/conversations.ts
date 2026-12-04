@@ -130,7 +130,8 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
     supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
     supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
   ]);
-  const ids = (conversationsResult.data ?? []).map((row) => row.id);
+  const conversationRows = (conversationsResult.data ?? []) as unknown as DashboardConversationRow[];
+  const ids = conversationRows.map((row) => row.id);
   const linksResult = ids.length
     ? await supabase.from("conversation_tag_links").select("conversation_id, tag_id").in("conversation_id", ids)
     : { data: [], error: null };
@@ -155,7 +156,7 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
     tagsByConversation.set(link.conversation_id, current);
   }
 
-  const conversations = ((conversationsResult.data ?? []) as unknown as DashboardConversationRow[])
+  const conversations = conversationRows
     .filter((item) => item.sellers !== null && item.whatsapp_connections !== null)
     .map((item): ConversationSummary => {
       const latestMessage = item.messages[0];
