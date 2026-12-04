@@ -203,6 +203,7 @@ test("WAL preserva Uint8Array de mediaKey como bytes após reinício", async () 
   try {
     await assert.rejects(journal.submit(id, original), /keep record/);
     const restarted = new IngestionJournal({ directory, process: async () => {} });
+    await restarted.init();
     const recovered = await restarted.read(id);
     const mediaKey = recovered.payload.raw.message.imageMessage.mediaKey;
     assert(Buffer.isBuffer(mediaKey));
