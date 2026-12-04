@@ -259,6 +259,8 @@ test("WAL grava mediaKey Base64 como bytes e recupera strings legadas", async ()
   const journal = new IngestionJournal({ directory, process: async () => { throw new Error("keep"); } });
   const newId = journalId("media-key-base64-new");
   const legacyId = journalId("media-key-base64-legacy");
+  const invalidId = journalId("media-key-base64-invalid");
+  const invalidKey = "A".repeat(44);
   try {
     await assert.rejects(journal.submit(newId, {
       raw: { message: { imageMessage: { mediaKey: encodedKey } } },
@@ -267,6 +269,13 @@ test("WAL grava mediaKey Base64 como bytes e recupera strings legadas", async ()
     const current = await journal.read(newId);
     assert(Buffer.isBuffer(current.payload.raw.message.imageMessage.mediaKey));
     assert.deepEqual(current.payload.raw.message.imageMessage.mediaKey, originalKey);
+
+    await assert.rejects(journal.submit(invalidId, {
+      raw: { message: { imageMessage: { mediaKey: invalidKey } } },
+      event: { external_message_id: "invalid-base64-key" },
+    }), /keep/);
+    const invalid = await journal.read(invalidId);
+    assert.equal(invalid.payload.raw.message.imageMessage.mediaKey, invalidKey);
 
     const legacyRecord = { raw: { message: { imageMessage: { mediaKey: encodedKey } } } };
     const iv = randomBytes(12);
