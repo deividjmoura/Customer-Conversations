@@ -80,7 +80,11 @@ export function patchSource(source) {
     + source.slice(afterAnchor);
 
   const conditions = [...withHelpers.matchAll(new RegExp(STATUS_CONDITION.source, "g"))];
-  if (conditions.length !== 1) fail("the expected downloadMediaMessage status expression was not found exactly once");
+  if (conditions.length !== 1) {
+    const index = withHelpers.indexOf("REUPLOAD_REQUIRED_STATUS.includes");
+    const snippet = index < 0 ? "retry include not found" : withHelpers.slice(Math.max(0, index - 240), index + 180);
+    fail(`the expected downloadMediaMessage status expression was not found exactly once; observed=${JSON.stringify(snippet)}`);
+  }
   const condition = conditions[0];
   const replacement = [
     "typeof (error?.output?.statusCode ?? error?.status) === 'number' && (",
