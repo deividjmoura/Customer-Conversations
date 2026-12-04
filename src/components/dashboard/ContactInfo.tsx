@@ -39,14 +39,14 @@ export function ContactInfo(props: ContactInfoProps) {
         <p className="py-3 text-xs text-ink-3">Nenhum item nas mensagens carregadas.</p>
       ) : (
         <div className="relative min-w-0">
-          <div data-testid={`contact-resource-scroll-${tab}`} className="flex max-w-full min-w-0 gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-2 [scrollbar-width:thin] [touch-action:pan-x_pan-y]">
+          <div data-testid={`contact-resource-scroll-${tab}`} className="flex max-h-48 max-w-full min-w-0 gap-2 overflow-x-auto overflow-y-auto overscroll-x-contain pb-2 [scrollbar-width:thin] [touch-action:pan-x_pan-y]">
             {tab === "links" ? resources.links.map((link) => (
               <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer" title={link.url}
                 className="flex h-20 w-[220px] shrink-0 items-center overflow-hidden rounded-md border border-line bg-surface-2 p-3 text-xs text-primary hover:bg-surface-2">
                 <span className="line-clamp-3 break-all">{link.url}</span>
               </a>
             )) : resources[tab].map((message) => (
-              <div key={message.id} className="w-[220px] shrink-0 overflow-hidden rounded-md border border-line px-2 py-2">
+              <div key={message.id} className="w-[320px] shrink-0 rounded-md border border-line px-2 py-2">
                 <p className="mb-1 truncate text-xs text-ink-2" title={message.media_filename || "Anexo"}>{message.media_filename || "Anexo"}</p>
                 <AttachmentCard message={message} outbound={false} />
               </div>

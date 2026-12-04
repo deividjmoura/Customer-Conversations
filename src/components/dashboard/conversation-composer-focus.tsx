@@ -16,7 +16,10 @@ export function ConversationComposerFocus({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const suspendedRef = useRef(suspended);
-  suspendedRef.current = suspended;
+
+  useLayoutEffect(() => {
+    suspendedRef.current = suspended;
+  }, [suspended]);
 
   useLayoutEffect(() => {
     if (!active || suspendedRef.current) return;
