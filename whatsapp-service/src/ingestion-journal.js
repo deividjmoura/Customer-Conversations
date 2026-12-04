@@ -93,7 +93,10 @@ export class IngestionJournal {
         if (key === "mediaKey" && isSerializedMediaKey(value)) return Buffer.from(
           Array.from({ length: 32 }, (_, index) => value[String(index)]),
         );
-        if (key === "mediaKey" && typeof value === "string") return decodeMediaKeyBase64(value);
+        if (key === "mediaKey" && typeof value === "string") {
+          const bytes = decodeMediaKeyBase64(value);
+          if (bytes) return bytes;
+        }
         return value;
       });
     } catch (error) {
