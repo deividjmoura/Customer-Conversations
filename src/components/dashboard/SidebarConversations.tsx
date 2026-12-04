@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { LayoutGrid } from "lucide-react";
+import { Archive, LayoutGrid } from "lucide-react";
 import type { ConversationSummary, ConversationTag } from "@/lib/types";
 import type { InboxPresentation } from "@/lib/inbox-presentation";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,8 @@ export interface SidebarConversationsProps {
   presentation: InboxPresentation;
   onTogglePreference: (kind: "pinned" | "muted", id: string) => void;
   onOpenBoard: () => void;
+  archived: boolean;
+  onOpenArchived: () => void;
   hiddenOnMobile: boolean;
 }
 const TABS = [{ id: "all", label: "Tudo" }, { id: "unread", label: "Não lidas" }, { id: "groups", label: "Grupos" }] as const;
@@ -48,6 +50,16 @@ export function SidebarConversations(props: SidebarConversationsProps) {
       <header className="flex h-16 shrink-0 items-center justify-between px-4">
         <h2 className="text-[22px] font-semibold tracking-tight">Conversas</h2>
         <div className="flex gap-1">
+          <button
+            type="button"
+            title={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
+            aria-label={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
+            aria-pressed={props.archived}
+            onClick={props.onOpenArchived}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
+          >
+            <Archive className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
           <IconButton label="Abrir quadro de atendimento" onClick={props.onOpenBoard}><LayoutGrid className="h-5 w-5" /></IconButton>
         </div>
       </header>
