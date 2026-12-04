@@ -135,7 +135,10 @@ begin
   from public.organizations o
   where o.id = new.organization_id
   for share;
-  if coalesce(v_deleting, false) then
+  if coalesce(v_deleting, false) and not exists (
+    select 1 from private.organization_deletion_authorizations a
+    where a.organization_id = new.organization_id and a.txid = txid_current()
+  ) then
     raise exception 'organization_deleting' using errcode = '55000';
   end if;
   return new;
@@ -148,7 +151,7 @@ declare
   v_table text;
 begin
   foreach v_table in array array[
-    'profiles','sellers','customers','conversations','messages',
+    'profiles','sellers','customers','conversations','messages','whatsapp_connections',
     'admin_conversation_access','conversation_tags','conversation_tag_links',
     'customer_notes','legal_acceptances','organization_invitations','quick_replies',
     'whatsapp_outbound_text_requests','whatsapp_outbound_media_requests'
