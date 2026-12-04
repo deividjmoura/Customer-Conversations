@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ConnectionOverview } from "@/lib/types";
+import { prettyPhone } from "@/lib/design";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/overlay";
 import { TextInput } from "@/components/ui/inputs";
