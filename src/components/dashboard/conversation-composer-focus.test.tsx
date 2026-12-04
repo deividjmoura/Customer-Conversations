@@ -20,9 +20,9 @@ describe("ConversationComposerFocus", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  function render(id = "chat-a", active = true) {
+  function render(id = "chat-a", active = true, suspended = false) {
     act(() => root.render(
-      <ConversationComposerFocus conversationId={id} active={active}>
+      <ConversationComposerFocus conversationId={id} active={active} suspended={suspended}>
         <MessageComposer quickReplies={[]} onSendMessage={async () => undefined} />
       </ConversationComposerFocus>,
     ));
@@ -61,4 +61,28 @@ describe("ConversationComposerFocus", () => {
     expect(document.activeElement).toBe(container.querySelector("textarea"));
     expect(focus).toHaveBeenCalledTimes(1);
   });
+  it("desfoca o compositor ao abrir o perfil e não reabre o teclado ao fechar o perfil", () => {
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+    render("chat-a", true, false);
+    const textarea = container.querySelector("textarea")!;
+    expect(document.activeElement).toBe(textarea);
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    render("chat-a", true, true);
+    expect(document.activeElement).not.toBe(textarea);
+
+    render("chat-a", true, false);
+    expect(document.activeElement).not.toBe(textarea);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("mantém o compositor sem foco no perfil e volta a focar quando uma nova conversa é aberta", () => {
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+    render("chat-a", true, true);
+    expect(focus).not.toHaveBeenCalled();
+    render("chat-b", true, false);
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
 });

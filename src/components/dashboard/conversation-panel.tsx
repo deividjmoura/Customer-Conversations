@@ -1123,7 +1123,7 @@ export function ConversationPanel({
         style={keyboardInset > 0 ? { transform: `translateY(-${keyboardInset}px)` } : undefined}
       >
         <div className="pointer-events-auto">
-          <ConversationComposerFocus conversationId={conversation.id} active={active}>
+          <ConversationComposerFocus conversationId={conversation.id} active={active} suspended={infoOpen}>
             <MessageComposer
               quickReplies={quickReplies}
               onSendMessage={chatType === "direct" ? onSendMessage : undefined}
