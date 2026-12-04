@@ -120,5 +120,6 @@ jobs:
           node supabase/rls-audit/ingestion-contract-audit.mjs
           node supabase/rls-audit/connection-inbox-audit.mjs
           node supabase/rls-audit/connection-purge-audit.mjs
+          node supabase/rls-audit/connection-display-name-audit.mjs
           node supabase/rls-audit/organization-deletion-audit.mjs
           node supabase/rls-audit/auth-provisioning-audit.mjs
