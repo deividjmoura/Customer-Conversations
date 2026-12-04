@@ -13,6 +13,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ### Added
 - Testes locais HTTP da implementação instalada da Baileys para 404, 410, 403 expirado, 403 não expirado e 500; sem sessão WhatsApp, conta ou dados reais.
 - WAL criptografado preserva `Uint8Array` como bytes Base64 e recupera objetos numéricos legados somente no campo `mediaKey` de 32 bytes; logs distinguem `DECRYPTION_ERROR` e o formato/tamanho da chave sem expor seu conteúdo.
+- `mediaKey` em Base64/Base64url canônico de 32 bytes é normalizado para Buffer no write/read do WAL; strings inválidas não são convertidas.
 - Rate limiter unitário para logs de persistência e mídia, com janela de 60 segundos e mapa limitado a 500 chaves.
 
 - Retry de exclusão que chega enquanto a primeira purga ainda está em execução agora acompanha a mesma Promise, evitando `purge_in_progress` e execução destrutiva duplicada após timeout HTTP.

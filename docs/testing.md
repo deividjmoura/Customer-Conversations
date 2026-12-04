@@ -38,6 +38,10 @@ timestampada não corresponde à ordem alfabética dos nomes.
 | Diálogos | Voltar fecha a camada superior; confirmações especiais podem ser excluídas do histórico. |
 | Clipboard | UUID/identificador exato, Clipboard API e fallback DOM. |
 
+## mediaKey em Base64
+
+Os testes do journal verificam Base64 padrão e Base64url canônicos de 32 bytes, preservação como Buffer no WAL, recuperação de registros legados e rejeição de strings malformadas. A conversão é restrita ao campo `mediaKey`.
+
 ## Integridade de bytes no journal
 
 Os testes de `whatsapp-service/src/ingestion-journal.test.js` também cobrem `Uint8Array` em `mediaKey`: escrita criptografada, leitura após reinício e recuperação compatível de WAL legado com objeto numérico de 32 bytes. Objetos numéricos não relacionados não são convertidos.

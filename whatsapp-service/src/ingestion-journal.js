@@ -18,6 +18,27 @@ function isSerializedMediaKey(value) {
   return true;
 }
 
+export function decodeMediaKeyBase64(value) {
+  if (typeof value !== "string") return null;
+  let normalized;
+  if (/^[A-Za-z0-9+/]{43}=$/.test(value)) {
+    normalized = value;
+  } else if (/^[A-Za-z0-9_-]{43}$/.test(value)) {
+    normalized = value.replace(/-/g, "+").replace(/_/g, "/") + "=";
+  } else {
+    return null;
+  }
+  const bytes = Buffer.from(normalized, "base64");
+  if (bytes.length !== 32 || bytes.toString("base64") !== normalized) return null;
+  if (value.length === 43) {
+    const base64Url = bytes.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    if (base64Url !== value) return null;
+  } else if (normalized !== value) {
+    return null;
+  }
+  return bytes;
+}
+
 export function journalId(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
@@ -68,10 +89,14 @@ export class IngestionJournal {
         if (value?.type === "BufferBase64" && typeof value.data === "string") return Buffer.from(value.data, "base64");
         if (value?.type === "Buffer" && Array.isArray(value.data)) return Buffer.from(value.data);
         // Older WAL records may contain a Uint8Array serialized as numeric object
-        // properties. Only the 32-byte mediaKey field is eligible for recovery.
+        // properties or a base64 string. Only the mediaKey field is eligible.
         if (key === "mediaKey" && isSerializedMediaKey(value)) return Buffer.from(
           Array.from({ length: 32 }, (_, index) => value[String(index)]),
         );
+        if (key === "mediaKey" && typeof value === "string") {
+          const bytes = decodeMediaKeyBase64(value);
+          if (bytes) return bytes;
+        }
         return value;
       });
     } catch (error) {
@@ -84,12 +109,16 @@ export class IngestionJournal {
   async write(id, record) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const body = Buffer.concat([cipher.update(JSON.stringify(record, (_key, value) => {
+    const body = Buffer.concat([cipher.update(JSON.stringify(record, (key, value) => {
       if (value?.type === "Buffer" && Array.isArray(value.data)) {
         return { type: "BufferBase64", data: Buffer.from(value.data).toString("base64") };
       }
       if (value instanceof Uint8Array) {
         return { type: "BufferBase64", data: Buffer.from(value).toString("base64") };
+      }
+      if (key === "mediaKey" && typeof value === "string") {
+        const bytes = decodeMediaKeyBase64(value);
+        if (bytes) return { type: "BufferBase64", data: bytes.toString("base64") };
       }
       return value;
     })), cipher.final()]);

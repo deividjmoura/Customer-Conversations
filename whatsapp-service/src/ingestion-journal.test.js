@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { IngestionJournal, journalId } from "./ingestion-journal.js";
+import { createCipheriv, randomBytes } from "node:crypto";
+import { decodeMediaKeyBase64, IngestionJournal, journalId } from "./ingestion-journal.js";
 
 const payload = { connectionId: "connection-a", event: { content: "sensitive-message", external_message_id: "original-id" } };
 test("WAL criptografado sobrevive reinício, aplica backoff e remove somente após persistir", async () => {
@@ -234,6 +235,56 @@ test("WAL recupera mediaKey numérica de registros legados sem converter objetos
     assert(Buffer.isBuffer(recovered.raw.message.imageMessage.mediaKey));
     assert.deepEqual([...recovered.raw.message.imageMessage.mediaKey], Array.from({ length: 32 }, (_, index) => (index * 11) % 256));
     assert.deepEqual(recovered.raw.message.imageMessage.unrelated, { "0": 1, "1": 2 });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("mediaKey Base64 estrito de 32 bytes é convertido; valores inválidos não são alterados", () => {
+  const original = Buffer.from(Array.from({ length: 32 }, (_, index) => (index * 13) % 256));
+  const base64 = original.toString("base64");
+  assert.deepEqual(decodeMediaKeyBase64(base64), original);
+  const base64Url = base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  assert.deepEqual(decodeMediaKeyBase64(base64Url), original);
+  assert.equal(decodeMediaKeyBase64("A".repeat(44)), null);
+  assert.equal(decodeMediaKeyBase64("not-base64-media-key"), null);
+  assert.equal(decodeMediaKeyBase64(""), null);
+});
+
+test("WAL grava mediaKey Base64 como bytes e recupera strings legadas", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-media-key-base64-"));
+  const originalKey = Buffer.from(Array.from({ length: 32 }, (_, index) => (index * 17) % 256));
+  const encodedKey = originalKey.toString("base64");
+  const journal = new IngestionJournal({ directory, process: async () => { throw new Error("keep"); } });
+  const newId = journalId("media-key-base64-new");
+  const legacyId = journalId("media-key-base64-legacy");
+  const invalidId = journalId("media-key-base64-invalid");
+  const invalidKey = "A".repeat(44);
+  try {
+    await assert.rejects(journal.submit(newId, {
+      raw: { message: { imageMessage: { mediaKey: encodedKey } } },
+      event: { external_message_id: "new-base64-key" },
+    }), /keep/);
+    const current = await journal.read(newId);
+    assert(Buffer.isBuffer(current.payload.raw.message.imageMessage.mediaKey));
+    assert.deepEqual(current.payload.raw.message.imageMessage.mediaKey, originalKey);
+
+    await assert.rejects(journal.submit(invalidId, {
+      raw: { message: { imageMessage: { mediaKey: invalidKey } } },
+      event: { external_message_id: "invalid-base64-key" },
+    }), /keep/);
+    const invalid = await journal.read(invalidId);
+    assert.equal(invalid.payload.raw.message.imageMessage.mediaKey, invalidKey);
+
+    const legacyRecord = { raw: { message: { imageMessage: { mediaKey: encodedKey } } } };
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", journal.key, iv);
+    const body = Buffer.concat([cipher.update(JSON.stringify(legacyRecord)), cipher.final()]);
+    await writeFile(join(directory, `${legacyId}.wal`), Buffer.concat([iv, cipher.getAuthTag(), body]));
+    const recovered = await journal.read(legacyId);
+    assert(Buffer.isBuffer(recovered.raw.message.imageMessage.mediaKey));
+    assert.deepEqual(recovered.raw.message.imageMessage.mediaKey, originalKey);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
