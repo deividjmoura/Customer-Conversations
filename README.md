@@ -58,6 +58,7 @@ O projeto roda automaticamente em um dos dois modos:
   de referência `conversations`.
 - **[docs/architecture/connection-management.md](./docs/architecture/connection-management.md)** — arquitetura, ownership multi-tenant, nomes e exclusão retomável de conexões.
 - **[docs/navigation-and-auth.md](./docs/navigation-and-auth.md)** — histórico Voltar/Avançar, diálogos e encerramento de sessão.
+- **[docs/testing.md](./docs/testing.md)** — comandos de CI, cobertura de regressão e matriz de integração em staging.
 - **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
   — ordem de aplicação das migrações, deploy, verificação e rollback do
   pareamento por número.
