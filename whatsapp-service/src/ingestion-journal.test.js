@@ -245,7 +245,7 @@ test("mediaKey Base64 estrito de 32 bytes é convertido; valores inválidos não
   const original = Buffer.from(Array.from({ length: 32 }, (_, index) => (index * 13) % 256));
   const base64 = original.toString("base64");
   assert.deepEqual(decodeMediaKeyBase64(base64), original);
-  const base64Url = base64.replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const base64Url = base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   assert.deepEqual(decodeMediaKeyBase64(base64Url), original);
   assert.equal(decodeMediaKeyBase64("A".repeat(44)), null);
   assert.equal(decodeMediaKeyBase64("not-base64-media-key"), null);
