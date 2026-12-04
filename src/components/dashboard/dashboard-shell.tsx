@@ -3,6 +3,7 @@
 import { inboxUrl, resolveConnectionId } from "@/lib/inbox-scope";
 import { createPhoneEventGate, isConnectionInPhoneScope, normalizePhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import { mergeHistoryPageState } from "@/lib/whatsapp/history-page-state";
+import { useDashboardBackGuard } from "@/lib/navigation/use-dashboard-back-guard";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -213,32 +214,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   const [boardOpen, setBoardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
-  const dashboardUrlRef = useRef<string | null>(null);
-
-  // Mantém navegação interna do App Router intacta. Só intercepta o Voltar
-  // quando ele sair da tela principal do dashboard, oferecendo logout explícito.
-  useEffect(() => {
-    dashboardUrlRef.current = window.location.href;
-    const handlePopState = () => {
-      if (window.location.pathname === "/dashboard") {
-        dashboardUrlRef.current = window.location.href;
-        return;
-      }
-      const returnUrl = dashboardUrlRef.current ?? `${window.location.origin}/dashboard`;
-      const currentState =
-        window.history.state && typeof window.history.state === "object"
-          ? window.history.state
-          : {};
-      window.history.pushState(
-        { ...currentState, __ccDashboardExitGuard: true },
-        "",
-        returnUrl,
-      );
-      setExitConfirmOpen(true);
-    };
-    window.addEventListener("popstate", handlePopState, true);
-    return () => window.removeEventListener("popstate", handlePopState, true);
-  }, []);
+  useDashboardBackGuard(() => setExitConfirmOpen(true));
   const [wallpaper, setWallpaper] = useState<WallpaperChoice>("doodle");
   const [presentation, setPresentation] = useState<InboxPresentation>(EMPTY_INBOX_PRESENTATION);
   const presentationRef = useRef(presentation);
