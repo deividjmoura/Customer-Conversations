@@ -19,6 +19,9 @@
 
 begin;
 
+set local lock_timeout = '10s';
+set local statement_timeout = '90s';
+
 create table if not exists private.message_origin_backfill_audit (
   message_id uuid primary key,
   conversation_id uuid not null,
