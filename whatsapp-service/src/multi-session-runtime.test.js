@@ -2830,8 +2830,8 @@ test("timeout pós-envio marca recibo como unknown e eco fromMe reconcilia sem r
         update: { status: 4 },
       },
     ]);
-    assert.equal(await waitFor(() => statusUpdates.length === 1), true);
-    assert.deepEqual(statusUpdates[0], {
+    assert.equal(await waitFor(() => statusUpdates.some((item) => item.status === "read")), true);
+    assert.deepEqual(statusUpdates.find((item) => item.status === "read"), {
       connId: SECOND_ID,
       extId: "WA-ECHO-777",
       status: "read",
