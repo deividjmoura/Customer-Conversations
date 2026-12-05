@@ -404,6 +404,16 @@ export function createSupabaseRpc(config) {
         p_request_id: requestId,
       });
     },
+    markOutboundRequestUnknown(connectionId, requestId, requestType = "text", reason = "transport_ambiguous") {
+      if (requestType !== "text" || typeof reason !== "string" || !/^[a-z0-9_]{1,64}$/.test(reason)) {
+        throw new Error("invalid_outbound_unknown_request");
+      }
+      return rpc("mark_whatsapp_outbound_text_request_unknown", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_reason: reason,
+      });
+    },
     markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId = null) {
       return rpc("mark_baileys_message_forwarded", {
         p_connection_id: connectionId,

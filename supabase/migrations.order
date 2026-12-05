@@ -40,3 +40,4 @@ supabase/migrations/0041_organization_account_deletion.sql
 supabase/migrations/0042_organization_deletion_legal_acceptance_fk.sql
 supabase/migrations/0043_whatsapp_connection_display_name.sql
 supabase/migrations/0044_contact_name_sync_realtime.sql
+supabase/migrations/0045_outbound_text_unknown_state.sql
