@@ -266,6 +266,16 @@ async function waitFor(predicate, timeoutMs = 2_000) {
   return false;
 }
 
+async function waitForReceiptState(receipts, receiptId, expectedState, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const receipt = await receipts.read(receiptId);
+    if (receipt?.state === expectedState) return receipt;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return null;
+}
+
 async function writeCreds(authDir, { registered }) {
   await mkdir(authDir, { recursive: true });
   await writeFile(join(authDir, "creds.json"), JSON.stringify({ registered }), "utf8");
@@ -2160,9 +2170,9 @@ test("envio não espera a resposta lenta do banco depois de o WhatsApp confirmar
     assert.equal(pendingReceipt.state, "delivered");
 
     releaseIngest();
-    assert.equal(await waitFor(() => runtime.journal.pending === 0), true);
-    const persistedReceipt = await runtime.outboundReceipts.read(receiptId);
-    assert.equal(persistedReceipt.state, "persisted");
+    const persistedReceipt = await waitForReceiptState(runtime.outboundReceipts, receiptId, "persisted");
+    assert.ok(persistedReceipt, "a conclusão do WAL deve atualizar o recibo para persisted");
+    assert.equal(runtime.journal.pending, 0);
   } finally {
     releaseIngest?.();
     await runtime.shutdown();
