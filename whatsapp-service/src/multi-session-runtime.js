@@ -3405,12 +3405,22 @@ export class MultiSessionRuntime {
       const permanentStorageRejection = mediaStage === "upload"
         && error?.code === "media_upload_failed"
         && [400, 413, 415, 422].includes(error?.status);
+      const mediaDiagnostic = mediaFailureDiagnostic(error, mediaStage, message);
+      // downloadMedia already receives Baileys' updateMediaMessage callback.
+      // A history CDN 404 after that reupload attempt, or an explicit device
+      // NOT_FOUND result, is terminal: retrying the same expired media key
+      // cannot recover bytes and only pins the WAL forever.
+      const mediaUnavailable = mediaStage === "download" && (
+        mediaDiagnostic.mediaRetryResult === "NOT_FOUND"
+        || (event.source === "history" && mediaDiagnostic.mediaHttpStatus === 404)
+      );
       const skipped = tooLarge || permanentStorageRejection;
+      const terminal = skipped || mediaUnavailable;
       if (skipped) this.metrics.mediaDownloadSkipped += 1;
       else this.metrics.mediaDownloadFailed += 1;
       await markStatus(skipped ? "skipped" : "failed");
 
-      const durableError = !skipped && mediaStage === "download"
+      const durableError = !terminal && mediaStage === "download"
         ? Object.assign(new Error("media_download_failed"), {
             code: "media_download_failed",
             reason: "media_download_failed",
@@ -3419,7 +3429,7 @@ export class MultiSessionRuntime {
         : error;
       const diagnostic = {
         ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
-        ...mediaFailureDiagnostic(error, mediaStage, message),
+        ...mediaDiagnostic,
       };
       const logKey = [
         "media",
@@ -3437,9 +3447,11 @@ export class MultiSessionRuntime {
         this.logger.warn({
           ...diagnostic,
           suppressedSinceLastLog: logRate.suppressed,
-        }, skipped
-          ? "WhatsApp media skipped: unsupported or permanently rejected."
-          : "WhatsApp media download failed.");
+        }, mediaUnavailable
+          ? "WhatsApp media is unavailable after the history reupload attempt; retry stopped."
+          : skipped
+            ? "WhatsApp media skipped: unsupported or permanently rejected."
+            : "WhatsApp media download failed.");
       }
 
       // Download failures are per-message; retain this encrypted WAL item and
@@ -3447,7 +3459,7 @@ export class MultiSessionRuntime {
       // Permanent allowlisted Storage rejections are terminal for this media.
       // Transient Storage/network failures preserve their status and trip the
       // journal's circuit breaker while the event remains encrypted and durable.
-      if (!skipped) throw durableError;
+      if (!terminal) throw durableError;
     }
   }
 
