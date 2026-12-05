@@ -53,7 +53,9 @@ function mediaPayload(message) {
     const wrapped = node?.ephemeralMessage?.message
       ?? node?.viewOnceMessage?.message
       ?? node?.viewOnceMessageV2?.message
-      ?? node?.documentWithCaptionMessage?.message;
+      ?? node?.viewOnceMessageV2Extension?.message
+      ?? node?.documentWithCaptionMessage?.message
+      ?? node?.deviceSentMessage?.message;
     if (!wrapped) break;
     node = wrapped;
   }
