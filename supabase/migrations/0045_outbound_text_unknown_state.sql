@@ -5,6 +5,9 @@
 begin;
 
 alter table public.whatsapp_outbound_text_requests
+  add column if not exists unknown_reason text;
+
+alter table public.whatsapp_outbound_text_requests
   drop constraint if exists whatsapp_outbound_text_requests_status_check,
   drop constraint if exists whatsapp_outbound_text_request_message_check;
 
@@ -40,7 +43,7 @@ begin
   end if;
 
   update public.whatsapp_outbound_text_requests
-  set status = 'unknown', updated_at = now()
+  set status = 'unknown', unknown_reason = p_reason, updated_at = now()
   where connection_id = p_connection_id
     and request_id = p_request_id
     and status = 'pending';
@@ -86,7 +89,7 @@ begin
   end if;
 
   update public.whatsapp_outbound_text_requests
-  set status = 'sent', external_message_id = p_external_message_id, updated_at = now()
+  set status = 'sent', external_message_id = p_external_message_id, unknown_reason = null, updated_at = now()
   where connection_id = p_connection_id
     and request_id = p_request_id
     and status in ('pending', 'unknown');
