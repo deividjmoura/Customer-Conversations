@@ -541,3 +541,38 @@ test("recusa status inválido antes de chamar o Data API", async () => {
     stub.restore();
   }
 });
+
+
+test("marca envio de texto ambíguo como unknown via RPC escopada", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.markOutboundRequestUnknown(
+      CONFIG.connectionId,
+      "33333333-3333-4333-8333-333333333333",
+      "text",
+      "transport_ambiguous",
+    ), true);
+    assert.match(stub.calls[0].url, /mark_whatsapp_outbound_text_request_unknown$/);
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_request_id: "33333333-3333-4333-8333-333333333333",
+      p_reason: "transport_ambiguous",
+    });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("recusa tipo ou motivo inválido antes de chamar o Supabase", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "media"), /invalid_outbound_unknown_request/);
+    await assert.rejects(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "text", "bad reason"), /invalid_outbound_unknown_request/);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});
