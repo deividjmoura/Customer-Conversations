@@ -48,10 +48,8 @@ function sha256(buffer) {
  * @param {number} [options.limit]
  * @param {(progress: { files: number, bytes: number }) => void} [options.onProgress]
  */
-export async function exportStorageBucket(storage, bucket, destinationDir, {
-  limit = 100,
-  onProgress = () => {},
-} = {}) {
+export async function exportStorageBucket(storage, bucket, destinationDir, options = {}) {
+  const { limit = 100, onProgress = () => {} } = options;
   if (!storage || typeof storage.from !== "function" || typeof storage.listBuckets !== "function") {
     throw new Error("invalid_storage_client");
   }
