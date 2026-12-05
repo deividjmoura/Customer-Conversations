@@ -448,3 +448,15 @@ test("normaliza progressão de status de entrega em messages.update para mensage
     null,
   );
 });
+
+test("ignora PENDING (1) porque não é status persistível e não deve entrar no WAL", () => {
+  for (const status of [1, "PENDING"]) {
+    assert.equal(
+      normalizeBaileysMessageStatusUpdate({
+        key: { remoteJid: "5511999999999@s.whatsapp.net", id: "OUT-PENDING", fromMe: true },
+        update: { status },
+      }),
+      null,
+    );
+  }
+});
