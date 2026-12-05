@@ -26,6 +26,10 @@ describe("server inbox query + user preference", () => {
       },
     });
   });
+  it("preserves the existing PostgREST row ceiling instead of truncating the inbox at 200", async () => {
+    await getDashboardData();
+    expect(calls.limit).toHaveBeenCalledWith(1_000);
+  });
   it("starts on connected, not mixed, and queries only the inbox", async () => {
     const data = await getDashboardData();
     expect(data?.selectedConnectionId).toBe(connA);
