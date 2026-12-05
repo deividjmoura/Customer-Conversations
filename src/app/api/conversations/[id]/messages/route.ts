@@ -4,10 +4,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getConversationMessages } from "@/lib/data/conversations";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
+import { createSlidingWindowRateLimiter } from "@/lib/http/rate-limiter";
+import { logStructured, resolveRequestId } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const outboundTextRateLimiter = createSlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 120,
+});
 
 function parseBefore(value: string | null): { ok: true; value: string | null } | { ok: false } {
   if (!value) return { ok: true, value: null };
@@ -120,6 +126,27 @@ export async function POST(
     .single();
   if (profile?.role !== "admin") {
     return NextResponse.json({ error: "Somente administradores podem enviar mensagens." }, { status: 403 });
+  }
+
+  const rateCheck = outboundTextRateLimiter.consume(`outbound-text:${user.id}`);
+  if (!rateCheck.allowed) {
+    const traceId = resolveRequestId(request);
+    logStructured("warn", "outbound.text.rate_limited", {
+      requestId: traceId,
+      userId: user.id,
+      conversationId: id,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+    });
+    return NextResponse.json(
+      { error: "Muitas mensagens enviadas em sequência. Aguarde alguns segundos antes de tentar novamente." },
+      {
+        status: 429,
+        headers: {
+          "retry-after": String(rateCheck.retryAfterSeconds),
+          "x-request-id": traceId,
+        },
+      },
+    );
   }
 
   let text: string;
@@ -266,17 +293,31 @@ export async function POST(
     const result = await response.json().catch(() => ({})) as {
       accepted?: unknown;
       messageId?: unknown;
+      duplicate?: unknown;
       error?: unknown;
+      code?: unknown;
+      outcomeState?: unknown;
     };
     if (!response.ok || result.accepted !== true || typeof result.messageId !== "string") {
       const error = typeof result.error === "string"
         ? result.error
         : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
-      return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
+      return NextResponse.json(
+        {
+          error,
+          ...(typeof result.code === "string" ? { code: result.code } : {}),
+          ...(typeof result.outcomeState === "string" ? { outcomeState: result.outcomeState } : {}),
+        },
+        { status: response.ok ? 502 : response.status },
+      );
     }
 
     return NextResponse.json(
-      { accepted: true, messageId: result.messageId },
+      {
+        accepted: true,
+        messageId: result.messageId,
+        ...(result.duplicate === true ? { duplicate: true } : {}),
+      },
       { headers: { "cache-control": "no-store" } },
     );
   } catch {
