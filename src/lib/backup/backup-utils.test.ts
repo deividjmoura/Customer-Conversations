@@ -35,8 +35,8 @@ describe("production backup utilities", () => {
   it("recursively exports and paginates bucket objects with hashes and metadata", async () => {
     const destination = await mkdtemp(join(tmpdir(), "cc-backup-test-"));
     const contents = new Map([
-      ["nested/photo.jpg", Buffer.from("photo-bytes")],
-      ["root.txt", Buffer.from("root-bytes")],
+      ["nested/photo.jpg", "photo-bytes"],
+      ["root.txt", "root-bytes"],
     ]);
     const entries = {
       "": [
@@ -70,11 +70,11 @@ describe("production backup utilities", () => {
       });
       expect(result.bucket.public).toBe(false);
       expect(result.files.map((file) => file.path).sort()).toEqual(["nested/photo.jpg", "root.txt"]);
-      expect(result.totalBytes).toBe(contents.get("nested/photo.jpg")!.length + contents.get("root.txt")!.length);
+      expect(result.totalBytes).toBe(Buffer.byteLength(contents.get("nested/photo.jpg")!) + Buffer.byteLength(contents.get("root.txt")!));
       expect(result.files.find((file) => file.path === "nested/photo.jpg")?.sha256)
         .toBe(createHash("sha256").update(contents.get("nested/photo.jpg")!).digest("hex"));
-      expect(await readFile(join(destination, "nested", "photo.jpg"))).toEqual(contents.get("nested/photo.jpg"));
-      expect(await readFile(join(destination, "root.txt"))).toEqual(contents.get("root.txt"));
+      expect(await readFile(join(destination, "nested", "photo.jpg"), "utf8")).toBe(contents.get("nested/photo.jpg"));
+      expect(await readFile(join(destination, "root.txt"), "utf8")).toBe(contents.get("root.txt"));
       expect(progress).toHaveLength(2);
     } finally {
       await rm(destination, { recursive: true, force: true });
