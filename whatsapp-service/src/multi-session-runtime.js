@@ -1664,6 +1664,12 @@ export class WhatsAppSession {
     const jid = target.jid;
 
     const requestId = options?.requestId ?? null;
+    const markUnknown = async (reason) => {
+      if (requestId === null || typeof this.supabase?.markOutboundRequestUnknown !== "function") return;
+      await this.supabase
+        .markOutboundRequestUnknown(this.connectionId, requestId, "text", reason)
+        .catch(() => {});
+    };
     const isForwarded = options?.isForwarded === true;
     const forwardedFromMessageId = options?.forwardedFromMessageId ?? null;
 
@@ -1759,10 +1765,8 @@ export class WhatsAppSession {
       if (requestId !== null) {
         if (error?.notTransmitted === true && typeof this.supabase?.releaseOutboundTextRequest === "function") {
           await this.supabase.releaseOutboundTextRequest(this.connectionId, requestId).catch(() => {});
-        } else if (error?.notTransmitted !== true && typeof this.supabase?.markOutboundRequestUnknown === "function") {
-          await this.supabase
-            .markOutboundRequestUnknown(this.connectionId, requestId, "text", "transport_ambiguous")
-            .catch(() => {});
+        } else if (error?.notTransmitted !== true) {
+          await markUnknown("transport_ambiguous");
         }
       }
       this.logger.warn("WhatsApp outbound message request failed or timed out.", {
@@ -1779,6 +1783,7 @@ export class WhatsAppSession {
 
     const messageId = typeof result?.key?.id === "string" ? result.key.id : null;
     if (!messageId) {
+      await markUnknown("message_id_missing");
       throw new PairingError(
         "send_message_id_missing",
         "O WhatsApp não confirmou o identificador da mensagem enviada.",
@@ -1788,6 +1793,7 @@ export class WhatsAppSession {
 
     const event = normalizeBaileysMessage(result);
     if (!event) {
+      await markUnknown("message_normalization_failed");
       throw new PairingError(
         "send_persist_unverified",
         "A mensagem pode ter sido enviada, mas não foi possível confirmar sua persistência. Confira a conversa antes de tentar novamente.",
@@ -1798,6 +1804,7 @@ export class WhatsAppSession {
     if (onDelivered) {
       try { await onDelivered(event); } catch {
         await this.runtime.persistEvent(this, { ...event, is_forwarded: isForwarded || event.is_forwarded }, "live", null, "outbound", { textRequestId: requestId, forwardedFromMessageId }).catch(() => {});
+        await markUnknown("receipt_write_failed");
         throw new PairingError("receipt_write_failed", "A mensagem pode ter sido enviada; confirmação local pendente. Não reenvie.", 503);
       }
     }
@@ -1813,6 +1820,7 @@ export class WhatsAppSession {
         this.runtime.metrics.outboundSent += 1;
       } catch (error) {
         this.runtime.metrics.outboundPersistFailures += 1;
+        await markUnknown("persistence_failed");
         this.logger.warn(persistenceDiagnostic(this.connectionId, { ...event, source: "live" }, error, "outbound"),
           "Outbound WhatsApp message persistence failed; recovery pending.");
         throw new PairingError(
