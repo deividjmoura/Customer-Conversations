@@ -3413,7 +3413,15 @@ export class MultiSessionRuntime {
       const permanentStorageRejection = mediaStage === "upload"
         && error?.code === "media_upload_failed"
         && [400, 413, 415, 422].includes(error?.status);
-      const skipped = tooLarge || permanentStorageRejection;
+      const mediaDiagnostic = mediaFailureDiagnostic(error, mediaStage, message);
+      // A missing mediaKey cannot be re-uploaded by Baileys. Likewise, the
+      // device's explicit NOT_FOUND/DECRYPTION_ERROR response is terminal.
+      // Keep generic HTTP/network failures retryable in the encrypted WAL.
+      const permanentWhatsAppRejection = mediaStage === "download" && (
+        mediaDiagnostic.mediaKeyKind === "missing"
+        || ["NOT_FOUND", "DECRYPTION_ERROR"].includes(mediaDiagnostic.mediaRetryResult)
+      );
+      const skipped = tooLarge || permanentStorageRejection || permanentWhatsAppRejection;
       if (skipped) this.metrics.mediaDownloadSkipped += 1;
       else this.metrics.mediaDownloadFailed += 1;
       await markStatus(skipped ? "skipped" : "failed");
@@ -3427,7 +3435,7 @@ export class MultiSessionRuntime {
         : error;
       const diagnostic = {
         ...persistenceDiagnostic(session.connectionId, event, durableError, event.source ?? "history"),
-        ...mediaFailureDiagnostic(error, mediaStage, message),
+        ...mediaDiagnostic,
       };
       const logKey = [
         "media",
