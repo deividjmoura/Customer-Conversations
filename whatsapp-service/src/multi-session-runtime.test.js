@@ -3153,3 +3153,39 @@ test("440 connectionReplaced pausa sessão em conflict_paused, 3x 500 badSession
     await removeRecoveryFiles(authDir);
   }
 });
+
+
+test("encerra retry infinito de mídia histórica quando o reupload do WhatsApp retorna 404", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("media not found"), { status: 404 });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HISTORY-404", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 128,
+        fileName: "historico.jpg",
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(await waitFor(() => supabase.mediaStatuses.length === 1), true);
+    assert.equal(supabase.mediaStatuses[0].status, "failed");
+    assert.equal(runtime.journal.pending, 0, "404 histórico após reupload não deve prender o WAL");
+    assert.equal(runtime.metrics.mediaDownloadFailed, 1);
+    assert.equal(runtime.journal.healthy, true);
+  } finally {
+    await runtime.shutdown();
+  }
+});
