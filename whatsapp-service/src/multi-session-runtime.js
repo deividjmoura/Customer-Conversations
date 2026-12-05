@@ -2914,6 +2914,21 @@ export class MultiSessionRuntime {
       // Mantém o registro intacto; a purga o remove sob o lock do journal.
       throw Object.assign(new Error("connection_deleting"), { code: "connection_deleting" });
     }
+    if (payload.deliveryStatus) {
+      const { external_message_id: externalMessageId, status } = payload.deliveryStatus;
+      const updated = await this.supabase.updateMessageStatus(
+        payload.connectionId,
+        externalMessageId,
+        status,
+      );
+      if (!updated) {
+        throw Object.assign(new Error("delivery_status_message_not_persisted_yet"), {
+          code: "delivery_status_message_not_persisted_yet",
+        });
+      }
+      this.metrics.deliveryStatusUpdates += 1;
+      return { statusUpdated: true };
+    }
     const session = this.getSession(payload.connectionId);
     let event = payload.event;
     let identity;
@@ -2973,6 +2988,18 @@ export class MultiSessionRuntime {
     // attempt too. Retry keeps using the journal's ORIGINAL ownerJids, never socket.user.
     identity?.assertCurrent();
     const result = await this.supabase.ingest(payload.connectionId, event);
+    if (event.direction === "outbound" && typeof this.supabase.updateMessageStatus === "function") {
+      const statusSaved = await this.supabase.updateMessageStatus(
+        payload.connectionId,
+        event.external_message_id,
+        "sent",
+      );
+      if (!statusSaved) {
+        throw Object.assign(new Error("outbound_sent_status_not_persisted"), {
+          code: "outbound_sent_status_not_persisted",
+        });
+      }
+    }
     const media = payload.media ?? (payload.raw && ["image", "audio", "video", "document"].includes(event.message_type) ? {
       message: payload.raw,
       metadata: { mimeType: event.media_mime_type, filename: event.media_filename,
@@ -3044,8 +3071,12 @@ export class MultiSessionRuntime {
         if (Number.isFinite(createdMs) && createdMs < cutoffMs) return;
         await this.outboundReceipts.write(receiptId, {
           ...receipt,
-          state: "persisted",
+          state: "delivered",
           event,
+          completion: {
+            ...(receipt.completion ?? {}),
+            textRequestId: receipt.requestId,
+          },
           reconciledViaEcho: true,
           updatedAt: new Date().toISOString(),
         });
@@ -3067,21 +3098,28 @@ export class MultiSessionRuntime {
       .map((entry) => normalizeBaileysMessageStatusUpdate(entry))
       .filter(Boolean);
     if (normalizedEntries.length === 0) return;
-    await settleInBatches(normalizedEntries, async (item) => {
-      if (item.status && typeof this.supabase?.updateMessageStatus === "function") {
-        const updated = await this.supabase.updateMessageStatus(
-          session.connectionId,
-          item.external_message_id,
-          item.status,
-          item.chat_jid,
-        );
-        if (updated) this.metrics.deliveryStatusUpdates += 1;
+    const staged = [];
+    for (const item of normalizedEntries) {
+      if (item.status) {
+        const id = journalId(session.connectionId, "delivery-status", `${item.external_message_id}:${item.status}`);
+        await this.journal.stage(id, {
+          connectionId: session.connectionId,
+          deliveryStatus: {
+            external_message_id: item.external_message_id,
+            status: item.status,
+          },
+        });
+        staged.push(id);
       }
       if (item.mutation && typeof this.supabase?.applyMessageMutation === "function") {
         const applied = await this.supabase.applyMessageMutation(session.connectionId, item.mutation);
         if (applied) this.metrics.messageMutationsApplied += 1;
       }
-    }, 5);
+    }
+    if (staged.length > 0) {
+      this.journal.start();
+      await settleInBatches(staged, (id) => this.journal.attempt(id), 5);
+    }
   }
 
   async stageOutboundReceipt(session, receiptId, receipt, { attemptNow = true } = {}) {
