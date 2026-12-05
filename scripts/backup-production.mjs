@@ -17,16 +17,22 @@ function runCommand(command, args, { env = process.env, stdoutFile = null } = {}
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
     let output;
+    let outputDone = Promise.resolve();
     let settled = false;
     const fail = (error) => {
       if (settled) return;
       settled = true;
+      child.kill("SIGTERM");
       output?.destroy();
       rejectPromise(error);
     };
 
     if (stdoutFile) {
       output = createWriteStream(stdoutFile, { flags: "wx", mode: 0o600 });
+      outputDone = new Promise((resolveOutput, rejectOutput) => {
+        output.once("finish", resolveOutput);
+        output.once("error", rejectOutput);
+      });
       child.stdout.pipe(output);
       output.on("error", fail);
     } else {
@@ -38,10 +44,7 @@ function runCommand(command, args, { env = process.env, stdoutFile = null } = {}
       if (settled) return;
       if (output) {
         try {
-          await new Promise((resolveOutput, rejectOutput) => {
-            output.once("finish", resolveOutput);
-            output.once("error", rejectOutput);
-          });
+          await outputDone;
         } catch {
           fail(new Error(`${command}_output_failed`));
           return;
@@ -78,6 +81,7 @@ export async function createProductionBackup({
   now = new Date(),
 } = {}) {
   const databaseUrl = required(env, "SUPABASE_DB_URL");
+  const supabaseUrl = required(env, "NEXT_PUBLIC_SUPABASE_URL");
   const railwayProject = required(env, "RAILWAY_PROJECT_ID");
   const ageRecipient = required(env, "BACKUP_AGE_RECIPIENT");
   if (!/^age1[0-9a-z]+$/i.test(ageRecipient)) throw new Error("invalid_age_recipient");
@@ -90,6 +94,7 @@ export async function createProductionBackup({
   const encryptedPath = join(outputDir, `customer-conversations-${timestamp}.tar.gz.age`);
   const checksumPath = `${encryptedPath}.sha256`;
   const workDir = await mkdtemp(join(tmpdir(), "customer-conversations-backup-"));
+  let completed = false;
   const databaseDump = join(workDir, "database.dump");
   const whatsappArchive = join(workDir, "whatsapp-volume.tar.gz");
   const plainArchive = join(workDir, "backup.tar.gz");
@@ -118,12 +123,12 @@ export async function createProductionBackup({
       "--",
       remoteTar,
     ], { env, stdoutFile: whatsappArchive });
+    await run("tar", ["-tzf", whatsappArchive], { env });
 
     let storageManifest = { included: false, bucket: null, objects: 0, bytes: 0 };
     const archiveEntries = ["database.dump", "whatsapp-volume.tar.gz", "manifest.json"];
 
     if (includeStorage) {
-      const supabaseUrl = required(env, "NEXT_PUBLIC_SUPABASE_URL");
       const serviceRoleKey = required(env, "SUPABASE_SERVICE_ROLE_KEY");
       const bucket = env.SUPABASE_STORAGE_BUCKET?.trim() || "whatsapp-media";
       const client = createSupabaseClient(supabaseUrl, serviceRoleKey, {
@@ -148,7 +153,7 @@ export async function createProductionBackup({
     const manifest = {
       formatVersion: 1,
       createdAt: now.toISOString(),
-      projectRef: new URL(env.NEXT_PUBLIC_SUPABASE_URL || "https://unknown.supabase.co").hostname.split(".")[0],
+      projectRef: new URL(supabaseUrl).hostname.split(".")[0],
       database: { format: "pg_dump custom", schemas: ["public", "private"] },
       whatsappVolume: { service: railwayService, environment: railwayEnvironment, dataDir: whatsappDataDir },
       storage: storageManifest,
@@ -161,6 +166,7 @@ export async function createProductionBackup({
     await writeFile(join(workDir, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
 
     await run("tar", ["-czf", plainArchive, "-C", workDir, ...archiveEntries], { env });
+    await run("tar", ["-tzf", plainArchive], { env });
     await run("age", ["-r", ageRecipient, "-o", encryptedPath, plainArchive], { env });
 
     if (verify) {
@@ -173,6 +179,7 @@ export async function createProductionBackup({
     const checksum = await sha256File(encryptedPath);
     await writeFile(checksumPath, `${checksum}  ${encryptedPath.split("/").at(-1)}\n`, { mode: 0o600 });
 
+    completed = true;
     return {
       archivePath: encryptedPath,
       checksumPath,
@@ -183,6 +190,10 @@ export async function createProductionBackup({
     };
   } finally {
     await rm(workDir, { recursive: true, force: true });
+    if (!completed) {
+      await rm(encryptedPath, { force: true });
+      await rm(checksumPath, { force: true });
+    }
   }
 }
 
