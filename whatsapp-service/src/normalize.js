@@ -367,8 +367,6 @@ export function extractBaileysMessageMutation(message) {
 const BAILEYS_STATUS_MAP = new Map([
   [0, "failed"],
   ["ERROR", "failed"],
-  [1, "pending"],
-  ["PENDING", "pending"],
   [2, "sent"],
   ["SERVER_ACK", "sent"],
   [3, "delivered"],
