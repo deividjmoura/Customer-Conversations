@@ -480,3 +480,64 @@ test("purga: registra a principal via RPC service_role e mapeia a recusa de prin
     stub.restore();
   }
 });
+
+
+test("persiste status de entrega via REST escopado e sem regredir estados mais novos", async () => {
+  const stub = stubFetch(({ init }) => {
+    if (init.method === "PATCH") return jsonResponse([{ id: "message-1", status: "delivered" }]);
+    return jsonResponse([]);
+  });
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:1", "delivered"), true);
+    const patch = new URL(stub.calls[0].url);
+    assert.equal(patch.pathname, "/rest/v1/messages");
+    assert.equal(patch.searchParams.get("origin_connection_id"), `eq.${CONFIG.connectionId}`);
+    assert.equal(patch.searchParams.get("external_message_id"), "eq.MSG:1");
+    assert.equal(patch.searchParams.get("direction"), "eq.outbound");
+    assert.match(patch.searchParams.get("or"), /status\.is\.null/);
+    assert.match(patch.searchParams.get("or"), /status\.eq\.failed/);
+    assert.deepEqual(stub.calls[0].body, { status: "delivered" });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    assert.equal(stub.calls[0].init.headers.Prefer, "return=representation");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("reconhece status já mais avançado sem sobrescrevê-lo", async () => {
+  const stub = stubFetch(({ init }) => init.method === "PATCH"
+    ? jsonResponse([])
+    : jsonResponse([{ status: "read" }]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:2", "sent"), true);
+    assert.equal(stub.calls.length, 2);
+    const patch = new URL(stub.calls[0].url);
+    assert.doesNotMatch(patch.searchParams.get("or"), /status\.eq\.read/);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("mantém status pendente de persistência quando a mensagem ainda não existe", async () => {
+  const stub = stubFetch(() => jsonResponse([]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:3", "read"), false);
+    assert.equal(stub.calls.length, 2);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("recusa status inválido antes de chamar o Data API", async () => {
+  const stub = stubFetch(() => jsonResponse([]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(() => rpc.updateMessageStatus(CONFIG.connectionId, "MSG:4", "pending"), /invalid_message_status_update/);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});
