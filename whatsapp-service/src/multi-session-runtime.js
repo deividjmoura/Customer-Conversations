@@ -2915,11 +2915,12 @@ export class MultiSessionRuntime {
       throw Object.assign(new Error("connection_deleting"), { code: "connection_deleting" });
     }
     if (payload.deliveryStatus) {
-      const { external_message_id: externalMessageId, status } = payload.deliveryStatus;
+      const { external_message_id: externalMessageId, status, chat_jid: chatJid } = payload.deliveryStatus;
       const updated = await this.supabase.updateMessageStatus(
         payload.connectionId,
         externalMessageId,
         status,
+        chatJid,
       );
       if (!updated) {
         throw Object.assign(new Error("delivery_status_message_not_persisted_yet"), {
@@ -2993,6 +2994,7 @@ export class MultiSessionRuntime {
         payload.connectionId,
         event.external_message_id,
         "sent",
+        event.chat_jid,
       );
       if (!statusSaved) {
         throw Object.assign(new Error("outbound_sent_status_not_persisted"), {
@@ -3107,6 +3109,7 @@ export class MultiSessionRuntime {
           deliveryStatus: {
             external_message_id: item.external_message_id,
             status: item.status,
+            chat_jid: item.chat_jid ?? null,
           },
         });
         staged.push(id);
