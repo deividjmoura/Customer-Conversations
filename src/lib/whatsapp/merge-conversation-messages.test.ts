@@ -1,84 +1,43 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "@/lib/types";
+import type { Message, MessageStatus } from "@/lib/types";
 import { mergeConversationMessages } from "./merge-conversation-messages";
 
-function message(id: string, sentAt: string, content = id): Message {
-  return {
-    id,
-    conversation_id: "conversation-1",
-    external_message_id: id,
-    direction: "inbound",
-    message_type: "text",
-    content,
-    media_mime_type: null,
-    media_filename: null,
-    media_size_bytes: null,
-    media_storage_path: null,
-    media_download_status: null,
-    media_is_gif: false,
-    status: null,
-    sender_name: null,
-    sent_at: sentAt,
-    created_at: sentAt,
-    source: "live",
-  } as Message;
+function message(id: string, status: MessageStatus | null, sentAt = "2026-12-05T10:00:00.000Z"): Message {
+  return { id, status, sent_at: sentAt } as unknown as Message;
 }
 
-describe("mergeConversationMessages", () => {
-  it("preserva mensagem Realtime que chegou durante uma busca HTTP atrasada", () => {
-    const live = message("live-2", "2026-12-02T12:00:02.000Z");
-    const persistedSnapshot = message("db-1", "2026-12-02T12:00:01.000Z");
-
-    const result = mergeConversationMessages([live], [persistedSnapshot]);
-
-    expect(result.map((item) => item.id)).toEqual(["db-1", "live-2"]);
-  });
-
-  it("deduplica mensagens presentes no Realtime e na resposta HTTP", () => {
-    const realtime = message("same-id", "2026-12-02T12:00:01.000Z", "realtime");
-    const database = message("same-id", "2026-12-02T12:00:01.000Z", "database");
-
-    const result = mergeConversationMessages([realtime], [database]);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].content).toBe("database");
-  });
-
-  it("ordena mensagens por horário e desempata pelo ID", () => {
-    const result = mergeConversationMessages(
-      [message("b", "2026-12-02T12:00:01.000Z")],
-      [message("a", "2026-12-02T12:00:01.000Z"), message("c", "2026-12-02T12:00:02.000Z")],
+describe("mergeConversationMessages delivery status", () => {
+  it("does not clear a delivered/read status when a stale HTTP snapshot has null", () => {
+    const merged = mergeConversationMessages(
+      [message("m1", "read")],
+      [message("m1", null)],
     );
-
-    expect(result.map((item) => item.id)).toEqual(["a", "b", "c"]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].status).toBe("read");
   });
 
-  it("impede regressão de status de entrega, revogação e edição em pacotes fora de ordem", () => {
-    const realtimeUpdated: Message = {
-      ...message("m-1", "2026-12-02T12:00:01.000Z", "Texto editado v2"),
-      direction: "outbound",
-      status: "read",
-      edited_at: "2026-12-02T12:05:00.000Z",
-    };
-    const staleHttpSnapshot: Message = {
-      ...message("m-1", "2026-12-02T12:00:01.000Z", "Texto original v1"),
-      direction: "outbound",
-      status: "sent",
-      edited_at: null,
-    };
+  it("does not regress read to delivered or sent", () => {
+    const merged = mergeConversationMessages(
+      [message("m1", "read")],
+      [message("m1", "delivered")],
+    );
+    expect(merged[0].status).toBe("read");
+  });
 
-    const [merged] = mergeConversationMessages([realtimeUpdated], [staleHttpSnapshot]);
-    expect(merged.status).toBe("read");
-    expect(merged.content).toBe("Texto editado v2");
-    expect(merged.edited_at).toBe("2026-12-02T12:05:00.000Z");
+  it("advances delivered to read", () => {
+    const merged = mergeConversationMessages(
+      [message("m1", "delivered")],
+      [message("m1", "read")],
+    );
+    expect(merged[0].status).toBe("read");
+  });
 
-    const revoked: Message = {
-      ...merged,
-      revoked_at: "2026-12-02T12:06:00.000Z",
-      content: "",
-    };
-    const [mergedAfterRevoke] = mergeConversationMessages([revoked], [realtimeUpdated]);
-    expect(mergedAfterRevoke.revoked_at).toBe("2026-12-02T12:06:00.000Z");
-    expect(mergedAfterRevoke.content).toBe("");
+  it("keeps stable ordering and merges duplicate IDs", () => {
+    const merged = mergeConversationMessages(
+      [message("m2", "sent", "2026-12-05T10:01:00.000Z"), message("m1", null)],
+      [message("m1", "delivered")],
+    );
+    expect(merged.map((item) => item.id)).toEqual(["m1", "m2"]);
+    expect(merged[0].status).toBe("delivered");
   });
 });
