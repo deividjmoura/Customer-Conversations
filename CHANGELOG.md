@@ -7,6 +7,9 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Otimiza o carregamento inicial do dashboard: paraleliza metadados, elimina a consulta adicional de vínculos de etiquetas, limita a página inicial de conversas e reduz o trabalho de SSR da lista lateral.
+
+### Fixed
 - Nomes de contatos diretos: além de contatos e chats, o serviço aproveita o pushName/nome comercial verificado das mensagens recebidas em conversas individuais; a sincronização é executada em segundo plano para não atrasar a persistência da mensagem e ignora grupos, transmissões e mensagens enviadas pela própria conta.
 - Inicialização Baileys: quando a listagem do banco contém outras conexões, não restaura nem tenta proteger uma sessão legada cujo ID não aparece nela; evita sockets órfãos e chamadas repetidas de status para IDs removidos, preservando o fallback legado se a lista estiver vazia/indisponível.
 - Mensagens em tempo real: elimina a assinatura duplicada por conversa e atualizações completas do dashboard a cada mensagem; o canal global atualiza o histórico aberto e a prévia localmente, deixando o refresh completo para mudanças de metadados e novas conversas.
