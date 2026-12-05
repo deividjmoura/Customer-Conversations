@@ -30,8 +30,9 @@ import { resolveConversationContactName } from "@/lib/whatsapp/contact-name";
 export const DEFAULT_MESSAGE_PAGE_SIZE = 50;
 const MAX_MESSAGE_PAGE_SIZE = 200;
 
-export const DEFAULT_CONVERSATION_PAGE_SIZE = 200;
-const MAX_CONVERSATION_PAGE_SIZE = 500;
+// Preserve the existing PostgREST default maximum; only DOM rendering is progressive.
+export const DEFAULT_CONVERSATION_PAGE_SIZE = 1_000;
+const MAX_CONVERSATION_PAGE_SIZE = 1_000;
 const SSR_SERVICE_STATUS_TIMEOUT_MS = 650;
 
 type DashboardConversationRow = {
