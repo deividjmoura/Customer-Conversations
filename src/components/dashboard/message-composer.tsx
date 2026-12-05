@@ -326,15 +326,11 @@ export function MessageComposer({
           if (recordingExceededRef.current || blob.size > MAX_MEDIA_BYTES) {
             setRecordingError("A gravação excedeu o limite de 25 MB.");
           } else if (blob.size > 0) {
-            setSelectedFile(
-              new File([blob], `gravacao-${Date.now()}.${extension}`, {
-                type: recorder.mimeType,
-              }),
-            );
-            setMediaRequestId(getStableMediaRequestId(
-              new File([blob], `gravacao-${Date.now()}.${extension}`, { type: recorder.mimeType }),
-              requestScope,
-            ));
+            const recordedFile = new File([blob], `gravacao-${Date.now()}.${extension}`, {
+              type: recorder.mimeType,
+            });
+            setSelectedFile(recordedFile);
+            setMediaRequestId(getStableMediaRequestId(recordedFile, requestScope));
           }
         }
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
