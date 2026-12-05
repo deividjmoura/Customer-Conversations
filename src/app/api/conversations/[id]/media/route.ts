@@ -2,12 +2,18 @@ import { guardConversationScope } from "@/lib/whatsapp/conversation-scope-guard"
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isSameOriginRequest } from "@/lib/http/request-guards";
+import { createSlidingWindowRateLimiter } from "@/lib/http/rate-limiter";
+import { logStructured, resolveRequestId } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const outboundMediaRateLimiter = createSlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 40,
+});
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HARD_MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 const configuredMediaBytes = Number(process.env.WHATSAPP_MEDIA_MAX_BYTES);
@@ -127,6 +133,27 @@ export async function POST(
     return NextResponse.json({ error: "Somente administradores podem enviar arquivos." }, { status: 403 });
   }
 
+  const rateCheck = outboundMediaRateLimiter.consume(`outbound-media:${user.id}`);
+  if (!rateCheck.allowed) {
+    const traceId = resolveRequestId(request);
+    logStructured("warn", "outbound.media.rate_limited", {
+      requestId: traceId,
+      userId: user.id,
+      conversationId: id,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+    });
+    return NextResponse.json(
+      { error: "Muitos arquivos enviados em sequência. Aguarde alguns segundos antes de tentar novamente." },
+      {
+        status: 429,
+        headers: {
+          "retry-after": String(rateCheck.retryAfterSeconds),
+          "x-request-id": traceId,
+        },
+      },
+    );
+  }
+
   const parsedForm = await readBoundedMultipartFormData(request, MAX_MULTIPART_STREAM_BYTES);
   if (!parsedForm.ok) {
     return NextResponse.json(
@@ -174,29 +201,86 @@ export async function POST(
     );
   }
 
-  const { data: sendScope, error: sendScopeError } = await supabase.rpc("send_outbound_message", {
+  let resolvedScope: {
+    connection_id: string;
+    phone: string | null;
+    target_jid?: string;
+    chat_type?: string;
+  } | null = null;
+
+  const { data: targetScope, error: targetScopeError } = await supabase.rpc("send_outbound_target", {
     p_conversation_id: id,
   });
-  if (sendScopeError) {
-    const message = sendScopeError.message ?? "";
-    if (message.includes("conversation_not_found")) {
-      return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+
+  if (targetScopeError) {
+    const targetMsg = targetScopeError.message ?? "";
+    const isMissingTargetRpc =
+      targetScopeError.code === "PGRST202" ||
+      targetMsg.includes("Could not find the function public.send_outbound_target");
+    if (!isMissingTargetRpc) {
+      if (targetMsg.includes("conversation_not_found")) {
+        return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+      }
+      if (targetMsg.includes("customer_not_found") || targetMsg.includes("invalid_outbound_target")) {
+        return NextResponse.json(
+          { error: "O destinatário da conversa não está em um formato válido para envio." },
+          { status: 422 },
+        );
+      }
+      if (targetMsg.includes("connection_deleting")) {
+        return NextResponse.json(
+          { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
     }
-    if (message.includes("customer_not_found")) {
-      return NextResponse.json(
-        { error: "O telefone do cliente não está em um formato válido para envio." },
-        { status: 422 },
-      );
-    }
-    if (message.includes("connection_deleting")) {
-      return NextResponse.json(
-        { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
-        { status: 409 },
-      );
-    }
-    return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+  } else if (
+    targetScope &&
+    typeof targetScope.connection_id === "string" &&
+    typeof targetScope.target_jid === "string"
+  ) {
+    resolvedScope = {
+      connection_id: targetScope.connection_id,
+      phone: typeof targetScope.phone === "string" ? targetScope.phone : null,
+      target_jid: targetScope.target_jid,
+      chat_type: typeof targetScope.chat_type === "string" ? targetScope.chat_type : "direct",
+    };
   }
-  if (!sendScope || typeof sendScope.connection_id !== "string" || typeof sendScope.phone !== "string") {
+
+  if (!resolvedScope) {
+    const { data: sendScope, error: sendScopeError } = await supabase.rpc("send_outbound_message", {
+      p_conversation_id: id,
+    });
+    if (sendScopeError) {
+      const message = sendScopeError.message ?? "";
+      if (message.includes("conversation_not_found")) {
+        return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+      }
+      if (message.includes("customer_not_found")) {
+        return NextResponse.json(
+          { error: "O telefone do cliente não está em um formato válido para envio." },
+          { status: 422 },
+        );
+      }
+      if (message.includes("connection_deleting")) {
+        return NextResponse.json(
+          { error: "A conexão desta conversa está em exclusão definitiva. Novos envios estão bloqueados.", code: "connection_deleting" },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
+    }
+    if (sendScope && typeof sendScope.connection_id === "string" && typeof sendScope.phone === "string") {
+      resolvedScope = {
+        connection_id: sendScope.connection_id,
+        phone: sendScope.phone,
+        chat_type: "direct",
+      };
+    }
+  }
+
+  if (!resolvedScope) {
     return NextResponse.json({ error: "Não foi possível autorizar o envio." }, { status: 403 });
   }
 
@@ -216,14 +300,15 @@ export async function POST(
 
   try {
     const bytes = Buffer.from(await file.arrayBuffer());
-    const response = await fetch(`${serviceUrl}/connections/${sendScope.connection_id}/send-media`, {
+    const response = await fetch(`${serviceUrl}/connections/${resolvedScope.connection_id}/send-media`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${serviceToken}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        phone: sendScope.phone,
+        ...(resolvedScope.phone ? { phone: resolvedScope.phone } : {}),
+        ...(resolvedScope.target_jid ? { target: { jid: resolvedScope.target_jid } } : {}),
         base64: bytes.toString("base64"),
         mimeType,
         filename: file.name,
@@ -240,13 +325,22 @@ export async function POST(
       mediaStored?: unknown;
       duplicate?: unknown;
       error?: unknown;
+      code?: unknown;
+      outcomeState?: unknown;
     };
     if (!response.ok || result.accepted !== true || typeof result.messageId !== "string") {
       const error =
         typeof result.error === "string"
           ? result.error
           : "Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.";
-      return NextResponse.json({ error }, { status: response.ok ? 502 : response.status });
+      return NextResponse.json(
+        {
+          error,
+          ...(typeof result.code === "string" ? { code: result.code } : {}),
+          ...(typeof result.outcomeState === "string" ? { outcomeState: result.outcomeState } : {}),
+        },
+        { status: response.ok ? 502 : response.status },
+      );
     }
 
     return NextResponse.json(

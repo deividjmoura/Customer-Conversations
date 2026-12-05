@@ -5,6 +5,8 @@ import {
   resolveCloseStatus,
   buildIdentityDecision,
   reconnectDelayMs,
+  conflictDelayMs,
+  classifyDisconnectReason,
   canStartConnection,
   settleInBatches,
   MAX_RECONNECT_ATTEMPTS,
@@ -207,4 +209,23 @@ test("reconnectDelayMs respeita o teto e a faixa de jitter para qualquer tentati
       }
     }
   }
+});
+
+test("classifyDisconnectReason diferencia 401/403, 440, 515, 500, 516 e falhas transientes", () => {
+  assert.equal(classifyDisconnectReason({ statusCode: 401, registered: true }), "logged_out");
+  assert.equal(classifyDisconnectReason({ statusCode: 403, registered: true }), "logged_out");
+  assert.equal(classifyDisconnectReason({ statusCode: 440, registered: true }), "conflict_replaced");
+  assert.equal(classifyDisconnectReason({ statusCode: 515, registered: true }), "restart_required");
+  assert.equal(classifyDisconnectReason({ statusCode: 500, registered: true }), "bad_session");
+  assert.equal(classifyDisconnectReason({ statusCode: 516, registered: false }), "business_pairing_rejected");
+  assert.equal(classifyDisconnectReason({ statusCode: 408, registered: false }), "unregistered_expired");
+  assert.equal(classifyDisconnectReason({ statusCode: 408, registered: true }), "transient");
+  assert.equal(classifyDisconnectReason({ statusCode: 428, registered: true }), "transient");
+});
+
+test("shouldReconnect bloqueia sessão marcada como corrompida e conflictDelayMs aplica jitter seguro", () => {
+  assert.equal(shouldReconnect({ loggedOut: false, identityRejected: false, corrupted: true, stopping: false, attempts: 0 }), false);
+  assert.equal(conflictDelayMs(45_000, () => 0.5), 45_000);
+  assert.ok(conflictDelayMs(45_000, () => 0) >= 38_000);
+  assert.ok(conflictDelayMs(45_000, () => 1) <= 52_000);
 });

@@ -207,5 +207,54 @@ describe("POST /api/conversations/[id]/media", () => {
     expect(response.status).toBe(413);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("autoriza envio de mídia para grupo (@g.us) via send_outbound_target e propaga outcomeState=unknown", async () => {
+    supabaseMock.rpc.mockImplementation((fn: string) => {
+      if (fn === "send_outbound_target") {
+        return Promise.resolve({
+          data: {
+            connection_id: CONN_ID,
+            chat_type: "group",
+            target_jid: "120363044444444444@g.us",
+            phone: null,
+          },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const okRes = await makeMultipartRequest({
+      file: new File(["%PDF-1.7\ngrupo"], "relatorio.pdf", { type: "application/pdf" }),
+      caption: "Relatório do grupo",
+      requestId: REQ_ID,
+    });
+    expect(okRes.status).toBe(200);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const sent = JSON.parse(String(init.body));
+    expect(sent.target).toEqual({ jid: "120363044444444444@g.us" });
+    expect(sent.phone).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: "Envio pendente de confirmação.",
+          code: "send_media_failed",
+          outcomeState: "unknown",
+        }),
+        { status: 502, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const unknownRes = await makeMultipartRequest({
+      file: new File(["%PDF-1.7\ngrupo"], "relatorio.pdf", { type: "application/pdf" }),
+      requestId: REQ_ID,
+    });
+    expect(unknownRes.status).toBe(502);
+    expect(await unknownRes.json()).toEqual({
+      error: "Envio pendente de confirmação.",
+      code: "send_media_failed",
+      outcomeState: "unknown",
+    });
+  });
 });
 

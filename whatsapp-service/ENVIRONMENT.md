@@ -11,6 +11,7 @@ Cada deployment pode atender **uma ou várias** conexões WhatsApp. Cada conexã
 | `WHATSAPP_CONNECTION_ID` | Recomendada | UUID da **conexão legada**. Mantém a sessão existente na raiz do volume; sem ela, o serviço só gerencia conexões criadas via pareamento e as rotas legadas respondem 400. |
 | `WHATSAPP_MULTI_SESSION` | Não | `false` restringe o serviço a `WHATSAPP_CONNECTION_ID`. Padrão: multi-sessão habilitado. |
 | `WHATSAPP_MANAGED_CONNECTION_IDS` | Não | Lista de UUIDs separados por vírgula que **este** deployment gerencia. Use quando houver mais de um deployment para evitar dois sockets do mesmo número. |
+| `WHATSAPP_INSTANCE_ID` | Não | Identificador explícito da instância para lease distribuído (`0046`). Se omitido, usa `RAILWAY_REPLICA_ID` ou `hostname:pid` automaticamente. |
 | `WHATSAPP_AUTH_DIR` | Não | Diretório persistente; padrão `/app/data/whatsapp-auth`. |
 | `WHATSAPP_MEDIA_MAX_BYTES` | Não | Limite por arquivo de mídia em bytes; padrão e teto operacional `26214400` (25 MB). |
 | `PORT` | Sim (Railway injeta) | `8080`. O domínio público deve usar o mesmo target port. |
@@ -20,8 +21,13 @@ Cada deployment pode atender **uma ou várias** conexões WhatsApp. Cada conexã
 
 ```
 $WHATSAPP_AUTH_DIR/                      <- sessão da conexão legada (número principal), inalterada
+    creds.json                           <- credenciais ativas da sessão legada
+    creds.json.bak                       <- backup atômico validado (fsync + rename)
+    .ingestion/                          <- WAL durável criptografado (AES-256-GCM) de entrada
+    .outbound/                           <- recibos duráveis de envios com desfecho ambíguo (unknown)
 $WHATSAPP_AUTH_DIR/connections/<uuid>/   <- sessão de cada conexão adicional
     creds.json
+    creds.json.bak
     session.disabled                     <- desconexão explícita (não restaurar)
     session.logged-out                   <- sessão invalidada pelo WhatsApp
     session.identity-rejected            <- sessão autenticada com telefone diferente do cadastro (só secundárias)
@@ -42,11 +48,11 @@ $WHATSAPP_AUTH_DIR/connections/<uuid>/   <- sessão de cada conexão adicional
 
 ## Limites operacionais
 
-- Reconexão exponencial com jitter (5s → teto 5min), máximo de 8 tentativas consecutivas; depois disso o status vira `error` até ação manual.
-- Sessão conectada e com identidade verificada zera o contador de tentativas.
+- Reconexão exponencial com jitter (5s → teto 60s), máximo de 20 tentativas rápidas consecutivas; depois disso o status vira `error` mantendo retentativa contínua de recuperação em segundo plano a cada 60s.
+- Sessão conectada e com identidade verificada zera o contador de tentativas e mantém lease distribuído no PostgreSQL (`0046`) com heartbeat a cada 30s (TTL 90s).
 - Pareamento: espera de até 10s pelo handshake + 15s pelo código; reutilização do código por 45s; validade de 60s.
-- Ingestão em lotes de até 5 chamadas concorrentes; a RPC usa `ON CONFLICT DO NOTHING` por `(conversation_id, external_message_id)`.
-- `/health` não exige token e expõe somente métricas agregadas. `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect`, `/reset`, `/send` e `/connections/:id/send-media` exigem Bearer.
+- Ingestão em lotes de até 5 chamadas concorrentes; a RPC `ingest_baileys_message_v3` evita escrita espúria em reentregas idempotentes por `(conversation_id, external_message_id)`.
+- `/health` público não exige token e expõe apenas `{ ok, ready }`; `/ready` retorna `200`/`503` para readiness do orquestrador. `/diagnostics`, `/health` completo (com Bearer), `/status`, `/connections`, `/pairing`, `/reconnect`, `/disconnect`, `/reset`, `/send` e `/connections/:id/send-media` exigem Bearer (`WHATSAPP_PAIRING_TOKEN`).
 - Áudio gravado no navegador em `audio/webm` é convertido para `audio/ogg` (Opus) via `ffmpeg` antes do envio como mensagem de voz (`ptt: true`). O Dockerfile do serviço inclui `ffmpeg`.
 
 ## Diagnóstico

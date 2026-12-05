@@ -7,6 +7,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Estabilização completa de performance, integridade de mensagens, sessões WhatsApp, Realtime e segurança operacional: paralelização das consultas de entrada do painel com timeout curto na sonda Baileys (`-48%` P50 saudável / `-71,5%` degradado), paginação progressiva da lista lateral sem truncamento de dados, deduplicação sem escrita espúria em `ingest_baileys_message_v3`, progressão monotônica de entrega (`pending` → `ambiguous` → `sent` → `delivered` → `read`), tratamento de edições/revogações/reações de protocolo, reconciliação automática de envios com timeout ambíguo (`unknown`) sem duplicar mensagens, bloqueio de URL assinada para mídias revogadas (`410 Gone`), rate limit por usuário no envio de texto/mídia e validação HMAC-SHA256 em `/api/whatsapp/webhook`.
 - Nomes de contatos diretos: além de contatos e chats, o serviço aproveita o pushName/nome comercial verificado das mensagens recebidas em conversas individuais; a sincronização é executada em segundo plano para não atrasar a persistência da mensagem e ignora grupos, transmissões e mensagens enviadas pela própria conta.
 - Inicialização Baileys: quando a listagem do banco contém outras conexões, não restaura nem tenta proteger uma sessão legada cujo ID não aparece nela; evita sockets órfãos e chamadas repetidas de status para IDs removidos, preservando o fallback legado se a lista estiver vazia/indisponível.
 - Mensagens em tempo real: elimina a assinatura duplicada por conversa e atualizações completas do dashboard a cada mensagem; o canal global atualiza o histórico aberto e a prévia localmente, deixando o refresh completo para mudanças de metadados e novas conversas.
@@ -24,6 +25,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
 
 ### Added
+- Migrations aditivas `0045_message_integrity_and_delivery.sql` e `0046_whatsapp_session_leases.sql` (com `lock_timeout` de 10s, validação `NOT VALID` + `VALIDATE CONSTRAINT` e guarda de exclusão de conexão/organização), backup atômico `creds.json.bak` com auto-reparo, probes `/ready` e `/diagnostics`, redator estruturado de PII em logs e suítes de auditoria/caos/recuperação de desastre (`message-integrity-audit.mjs`, `session-lease-audit.mjs`, `chaos-resilience.test.js` e `disaster-recovery.test.js`).
 - Indicadores acessíveis e animados durante o carregamento inicial do painel e do histórico de mensagens, com texto explícito de carregamento.
 - Testes locais HTTP da implementação instalada da Baileys para 404, 410, 403 expirado, 403 não expirado e 500; sem sessão WhatsApp, conta ou dados reais.
 - WAL criptografado preserva `Uint8Array` como bytes Base64 e recupera objetos numéricos legados somente no campo `mediaKey` de 32 bytes; logs distinguem `DECRYPTION_ERROR` e o formato/tamanho da chave sem expor seu conteúdo.

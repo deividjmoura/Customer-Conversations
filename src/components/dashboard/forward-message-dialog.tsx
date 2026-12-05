@@ -71,6 +71,9 @@ export function isMessageForwardable(message: Message): {
   allowed: boolean;
   reason?: string;
 } {
+  if (message.revoked_at) {
+    return { allowed: false, reason: "Mensagem apagada não pode ser encaminhada." };
+  }
   if (message.message_type === "text") {
     if (!message.content?.trim()) {
       return { allowed: false, reason: "Mensagem vazia não pode ser encaminhada." };

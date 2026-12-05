@@ -11,7 +11,7 @@ export type WhatsAppConnectionStatus =
 export type ConversationStatus = "open" | "pending" | "resolved" | "closed";
 export type MessageDirection = "inbound" | "outbound";
 export type MessageType = "text" | "image" | "audio" | "video" | "document";
-export type MessageStatus = "sent" | "delivered" | "read" | "failed";
+export type MessageStatus = "pending" | "ambiguous" | "sent" | "delivered" | "read" | "failed";
 export type MessageSource = "live" | "history";
 export type TagColor = "slate" | "brand" | "emerald" | "amber" | "rose" | "violet";
 
@@ -82,6 +82,9 @@ export interface Message {
   media_is_gif?: boolean;
   is_forwarded?: boolean;
   forwarded_from_message_id?: string | null;
+  edited_at?: string | null;
+  revoked_at?: string | null;
+  reactions?: Record<string, string> | null;
   status: MessageStatus | null;
   sender_name: string | null;
   sender_jid?: string | null;

@@ -287,12 +287,23 @@ export function createSupabaseRpc(config) {
       const removed = await response.json().catch(() => null);
       return Array.isArray(removed) ? removed.length : 0;
     },
-    claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
-      return rpc("claim_whatsapp_outbound_media_request", {
+    async claimOutboundMediaRequest(connectionId, requestId, mediaSha256, extra = {}) {
+      const basePayload = {
         p_connection_id: connectionId,
         p_request_id: requestId,
         p_media_sha256: mediaSha256,
-      });
+      };
+      if (extra?.targetJid) {
+        try {
+          return await rpc("claim_whatsapp_outbound_media_request", {
+            ...basePayload,
+            p_target_jid: extra.targetJid,
+          });
+        } catch (error) {
+          if (error?.status !== 404) throw error;
+        }
+      }
+      return rpc("claim_whatsapp_outbound_media_request", basePayload);
     },
     completeOutboundMediaRequest(connectionId, requestId, externalMessageId, mediaStored) {
       return rpc("complete_whatsapp_outbound_media_request", {
@@ -308,12 +319,24 @@ export function createSupabaseRpc(config) {
         p_request_id: requestId,
       });
     },
-    claimOutboundTextRequest(connectionId, requestId, payloadSha256) {
-      return rpc("claim_whatsapp_outbound_text_request", {
+    async claimOutboundTextRequest(connectionId, requestId, payloadSha256, extra = {}) {
+      const basePayload = {
         p_connection_id: connectionId,
         p_request_id: requestId,
         p_payload_sha256: payloadSha256,
-      });
+      };
+      if (extra?.targetJid || extra?.contentSha256) {
+        try {
+          return await rpc("claim_whatsapp_outbound_text_request", {
+            ...basePayload,
+            p_target_jid: extra.targetJid ?? null,
+            p_content_sha256: extra.contentSha256 ?? null,
+          });
+        } catch (error) {
+          if (error?.status !== 404) throw error;
+        }
+      }
+      return rpc("claim_whatsapp_outbound_text_request", basePayload);
     },
     completeOutboundTextRequest(connectionId, requestId, externalMessageId) {
       return rpc("complete_whatsapp_outbound_text_request", {
@@ -326,6 +349,34 @@ export function createSupabaseRpc(config) {
       return rpc("release_whatsapp_outbound_text_request", {
         p_connection_id: connectionId,
         p_request_id: requestId,
+      });
+    },
+    markOutboundRequestUnknown(connectionId, requestId, kind, errorCode = null) {
+      return rpc("mark_whatsapp_outbound_request_unknown", {
+        p_connection_id: connectionId,
+        p_request_id: requestId,
+        p_kind: kind,
+        p_error_code: errorCode,
+      });
+    },
+    updateMessageStatus(connectionId, externalMessageId, status, chatJid = null) {
+      return rpc("update_baileys_message_status", {
+        p_connection_id: connectionId,
+        p_external_message_id: externalMessageId,
+        p_status: status,
+        p_chat_jid: chatJid,
+      });
+    },
+    applyMessageMutation(connectionId, mutation) {
+      return rpc("apply_baileys_message_mutation", {
+        p_connection_id: connectionId,
+        p_chat_jid: mutation.chat_jid,
+        p_target_external_message_id: mutation.target_external_message_id,
+        p_mutation_type: mutation.mutation_type,
+        p_content: mutation.content ?? null,
+        p_actor_key: mutation.actor_key ?? null,
+        p_emoji: mutation.emoji ?? null,
+        p_occurred_at: mutation.occurred_at ?? null,
       });
     },
     markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId = null) {
@@ -425,6 +476,19 @@ export function createSupabaseRpc(config) {
         p_media_size_bytes: metadata.sizeBytes ?? null,
         p_media_is_gif: metadata.isGif === true,
         p_status: status,
+      });
+    },
+    acquireSessionLease(connectionId, holderId, ttlSeconds = 90) {
+      return rpc("acquire_whatsapp_session_lease", {
+        p_connection_id: connectionId,
+        p_holder_id: holderId,
+        p_ttl_seconds: ttlSeconds,
+      });
+    },
+    releaseSessionLease(connectionId, holderId) {
+      return rpc("release_whatsapp_session_lease", {
+        p_connection_id: connectionId,
+        p_holder_id: holderId,
       });
     },
   };

@@ -40,6 +40,11 @@ describe("Content Security Policy", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("unsafe-eval");
     expect(headers).toContainEqual({ key: "X-Frame-Options", value: "DENY" });
+    expect(headers).toContainEqual({ key: "Cross-Origin-Opener-Policy", value: "same-origin" });
+    expect(headers).toContainEqual({
+      key: "Permissions-Policy",
+      value: "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    });
   });
   it("allows webpack evaluation only in development and makes Arena embedding opt-in", async () => {
     vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("ARENA_PREVIEW", "1");

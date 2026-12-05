@@ -123,4 +123,6 @@ jobs:
           node supabase/rls-audit/connection-purge-audit.mjs
           node supabase/rls-audit/connection-display-name-audit.mjs
           node supabase/rls-audit/organization-deletion-audit.mjs
+          node supabase/rls-audit/message-integrity-audit.mjs
+          node supabase/rls-audit/session-lease-audit.mjs
           node supabase/rls-audit/auth-provisioning-audit.mjs

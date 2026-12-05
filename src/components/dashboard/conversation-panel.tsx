@@ -615,10 +615,17 @@ function MessageBubble({
         outbound ? "text-bubble-out-meta" : "text-ink-3",
       )}
     >
+      {message.edited_at && !message.revoked_at && (
+        <span className="italic">editada</span>
+      )}
       <span>{formatMessageTime(message.sent_at)}</span>
       {showStatus && message.status && <DeliveryStatus status={message.status} />}
     </span>
   );
+  const reactionEntries =
+    message.reactions && typeof message.reactions === "object"
+      ? Object.values(message.reactions).filter((emoji): emoji is string => typeof emoji === "string" && emoji.length > 0)
+      : [];
 
   const forwardAction =
     onForwardMessage && forwardable ? (
@@ -677,7 +684,19 @@ function MessageBubble({
             {message.sender_name ?? "Participante"}
           </p>
         )}
-        {message.message_type === "text" ? (
+        {message.revoked_at ? (
+          <div>
+            <p
+              className={cn(
+                "italic text-bubble leading-[22px]",
+                outbound ? "text-bubble-out-meta" : "text-ink-3",
+              )}
+            >
+              Mensagem apagada
+            </p>
+            <div className="mt-1 flex justify-end">{meta}</div>
+          </div>
+        ) : message.message_type === "text" ? (
           <MessageText content={message.content ?? ""} meta={meta} />
         ) : (
           <div>
@@ -688,6 +707,22 @@ function MessageBubble({
             )}
             <AttachmentCard message={message} outbound={outbound} />
             <div className="mt-1 flex justify-end">{meta}</div>
+          </div>
+        )}
+        {reactionEntries.length > 0 && !message.revoked_at && (
+          <div className="mt-1 flex flex-wrap gap-1" aria-label="Reações da mensagem">
+            {Array.from(new Set(reactionEntries)).slice(0, 6).map((emoji) => {
+              const count = reactionEntries.filter((entry) => entry === emoji).length;
+              return (
+                <span
+                  key={emoji}
+                  className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] leading-none text-ink"
+                >
+                  <span>{emoji}</span>
+                  {count > 1 && <span className="tabular-nums text-ink-3">{count}</span>}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>

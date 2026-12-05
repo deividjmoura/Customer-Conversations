@@ -52,4 +52,33 @@ describe("mergeConversationMessages", () => {
 
     expect(result.map((item) => item.id)).toEqual(["a", "b", "c"]);
   });
+
+  it("impede regressão de status de entrega, revogação e edição em pacotes fora de ordem", () => {
+    const realtimeUpdated: Message = {
+      ...message("m-1", "2026-12-02T12:00:01.000Z", "Texto editado v2"),
+      direction: "outbound",
+      status: "read",
+      edited_at: "2026-12-02T12:05:00.000Z",
+    };
+    const staleHttpSnapshot: Message = {
+      ...message("m-1", "2026-12-02T12:00:01.000Z", "Texto original v1"),
+      direction: "outbound",
+      status: "sent",
+      edited_at: null,
+    };
+
+    const [merged] = mergeConversationMessages([realtimeUpdated], [staleHttpSnapshot]);
+    expect(merged.status).toBe("read");
+    expect(merged.content).toBe("Texto editado v2");
+    expect(merged.edited_at).toBe("2026-12-02T12:05:00.000Z");
+
+    const revoked: Message = {
+      ...merged,
+      revoked_at: "2026-12-02T12:06:00.000Z",
+      content: "",
+    };
+    const [mergedAfterRevoke] = mergeConversationMessages([revoked], [realtimeUpdated]);
+    expect(mergedAfterRevoke.revoked_at).toBe("2026-12-02T12:06:00.000Z");
+    expect(mergedAfterRevoke.content).toBe("");
+  });
 });
