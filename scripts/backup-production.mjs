@@ -4,10 +4,12 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { exportStorageBucket, parsePostgresConnectionString } from "../src/lib/backup/backup-utils.mjs";
+
+process.umask(0o077);
 
 function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -33,6 +35,7 @@ function runCommand(command, args, { env = process.env, stdoutFile = null } = {}
         output.once("finish", resolveOutput);
         output.once("error", rejectOutput);
       });
+      outputDone.catch(() => {});
       child.stdout.pipe(output);
       output.on("error", fail);
     } else {
@@ -177,7 +180,7 @@ export async function createProductionBackup({
     }
 
     const checksum = await sha256File(encryptedPath);
-    await writeFile(checksumPath, `${checksum}  ${encryptedPath.split("/").at(-1)}\n`, { mode: 0o600 });
+    await writeFile(checksumPath, `${checksum}  ${basename(encryptedPath)}\n`, { mode: 0o600 });
 
     completed = true;
     return {
