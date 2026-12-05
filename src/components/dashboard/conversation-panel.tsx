@@ -1102,6 +1102,7 @@ export function ConversationPanel({
           <ConversationComposerFocus conversationId={conversation.id} active={active} suspended={infoOpen}>
             <MessageComposer
               quickReplies={quickReplies}
+              requestScope={conversation.id}
               onSendMessage={chatType === "direct" ? onSendMessage : undefined}
               onSendMedia={chatType === "direct" ? onSendMedia : undefined}
               centered={centered}
