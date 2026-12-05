@@ -480,3 +480,99 @@ test("purga: registra a principal via RPC service_role e mapeia a recusa de prin
     stub.restore();
   }
 });
+
+
+test("persiste status de entrega via REST escopado e sem regredir estados mais novos", async () => {
+  const stub = stubFetch(({ init }) => {
+    if (init.method === "PATCH") return jsonResponse([{ id: "message-1", status: "delivered" }]);
+    return jsonResponse([]);
+  });
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:1", "delivered"), true);
+    const patch = new URL(stub.calls[0].url);
+    assert.equal(patch.pathname, "/rest/v1/messages");
+    assert.equal(patch.searchParams.get("origin_connection_id"), `eq.${CONFIG.connectionId}`);
+    assert.equal(patch.searchParams.get("external_message_id"), "eq.MSG:1");
+    assert.equal(patch.searchParams.get("direction"), "eq.outbound");
+    assert.match(patch.searchParams.get("or"), /status\.is\.null/);
+    assert.match(patch.searchParams.get("or"), /status\.eq\.failed/);
+    assert.deepEqual(stub.calls[0].body, { status: "delivered" });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+    assert.equal(stub.calls[0].init.headers.Prefer, "return=representation");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("reconhece status já mais avançado sem sobrescrevê-lo", async () => {
+  const stub = stubFetch(({ init }) => init.method === "PATCH"
+    ? jsonResponse([])
+    : jsonResponse([{ status: "read" }]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:2", "sent"), true);
+    assert.equal(stub.calls.length, 2);
+    const patch = new URL(stub.calls[0].url);
+    assert.doesNotMatch(patch.searchParams.get("or"), /status\.eq\.read/);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("mantém status pendente de persistência quando a mensagem ainda não existe", async () => {
+  const stub = stubFetch(() => jsonResponse([]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.updateMessageStatus(CONFIG.connectionId, "MSG:3", "read"), false);
+    assert.equal(stub.calls.length, 2);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("recusa status inválido antes de chamar o Data API", async () => {
+  const stub = stubFetch(() => jsonResponse([]));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    await assert.rejects(() => rpc.updateMessageStatus(CONFIG.connectionId, "MSG:4", "pending"), /invalid_message_status_update/);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});
+
+
+test("marca envio de texto ambíguo como unknown via RPC escopada", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.equal(await rpc.markOutboundRequestUnknown(
+      CONFIG.connectionId,
+      "33333333-3333-4333-8333-333333333333",
+      "text",
+      "transport_ambiguous",
+    ), true);
+    assert.match(stub.calls[0].url, /mark_whatsapp_outbound_text_request_unknown$/);
+    assert.deepEqual(stub.calls[0].body, {
+      p_connection_id: CONFIG.connectionId,
+      p_request_id: "33333333-3333-4333-8333-333333333333",
+      p_reason: "transport_ambiguous",
+    });
+    assert.equal(stub.calls[0].init.headers.Authorization, "Bearer service-role");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("recusa tipo ou motivo inválido antes de chamar o Supabase", async () => {
+  const stub = stubFetch(() => jsonResponse(true));
+  try {
+    const rpc = createSupabaseRpc(CONFIG);
+    assert.throws(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "media"), /invalid_outbound_unknown_request/);
+    assert.throws(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "text", "bad reason"), /invalid_outbound_unknown_request/);
+    assert.equal(stub.calls.length, 0);
+  } finally {
+    stub.restore();
+  }
+});

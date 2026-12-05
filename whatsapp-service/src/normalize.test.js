@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { contactRecordsFromBaileysMessages, isRecoverableMessage, normalizeBaileysContactName, normalizeBaileysMessage } from "./normalize.js";
+import {
+  contactRecordsFromBaileysMessages,
+  extractBaileysMessageMutation,
+  isIgnorableProtocolMessage,
+  isRecoverableMessage,
+  normalizeBaileysContactName,
+  normalizeBaileysMessage,
+  normalizeBaileysMessageStatusUpdate,
+} from "./normalize.js";
 
 const base = {
   key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ABCD", fromMe: false },
@@ -334,4 +342,121 @@ test("extrai nomes de pushName apenas de mensagens recebidas em conversas direta
     { id: "5511999999999@s.whatsapp.net", name: "Nome direto" },
     { id: "opaque-contact@lid", name: "Nome LID" },
   ]);
+});
+
+test("desembrulha viewOnceMessageV2Extension e deviceSentMessage sem perder áudio ou texto multi-device", () => {
+  const viewOnceAudio = normalizeBaileysMessage({
+    ...base,
+    message: {
+      viewOnceMessageV2Extension: {
+        message: {
+          audioMessage: { mimetype: "audio/ogg; codecs=opus", fileLength: 4096 },
+        },
+      },
+    },
+  });
+  assert.equal(viewOnceAudio.message_type, "audio");
+
+  const deviceSent = normalizeBaileysMessage({
+    ...base,
+    key: { ...base.key, fromMe: true },
+    message: {
+      deviceSentMessage: {
+        message: { conversation: "Enviada pelo celular vinculado" },
+      },
+    },
+  });
+  assert.equal(deviceSent.direction, "outbound");
+  assert.equal(deviceSent.content, "Enviada pelo celular vinculado");
+});
+
+test("extrai mutações de protocolo (revoke, edit, reaction) e classifica frames de sincronização ignoráveis", () => {
+  const revoke = extractBaileysMessageMutation({
+    key: { remoteJid: "5511999999999@s.whatsapp.net", id: "PROTO-1", fromMe: false },
+    messageTimestamp: 1796122900,
+    message: {
+      protocolMessage: {
+        type: 0,
+        key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ORIG-1" },
+      },
+    },
+  });
+  assert.equal(revoke.mutation_type, "revoke");
+  assert.equal(revoke.target_external_message_id, "ORIG-1");
+  assert.equal(revoke.chat_jid, "5511999999999@s.whatsapp.net");
+
+  const edit = extractBaileysMessageMutation({
+    key: { remoteJid: "5511999999999@s.whatsapp.net", id: "PROTO-2", fromMe: false },
+    messageTimestamp: 1796122950,
+    message: {
+      editedMessage: {
+        message: {
+          protocolMessage: {
+            type: 14,
+            key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ORIG-2" },
+            editedMessage: { conversation: "Texto corrigido" },
+          },
+        },
+      },
+    },
+  });
+  assert.equal(edit.mutation_type, "edit");
+  assert.equal(edit.target_external_message_id, "ORIG-2");
+  assert.equal(edit.content, "Texto corrigido");
+
+  const reaction = extractBaileysMessageMutation({
+    key: { remoteJid: "5511999999999@s.whatsapp.net", id: "REACT-1", fromMe: false },
+    messageTimestamp: 1796122960,
+    message: {
+      reactionMessage: {
+        key: { remoteJid: "5511999999999@s.whatsapp.net", id: "ORIG-2" },
+        text: "❤️",
+      },
+    },
+  });
+  assert.equal(reaction.mutation_type, "reaction");
+  assert.equal(reaction.emoji, "❤️");
+  assert.equal(reaction.actor_key, "5511999999999@s.whatsapp.net");
+
+  assert.equal(
+    isIgnorableProtocolMessage({
+      key: { remoteJid: "5511999999999@s.whatsapp.net", id: "SYNC-1" },
+      message: { protocolMessage: { type: "HISTORY_SYNC_NOTIFICATION" } },
+    }),
+    true,
+  );
+});
+
+test("normaliza progressão de status de entrega em messages.update para mensagens outbound", () => {
+  assert.deepEqual(
+    normalizeBaileysMessageStatusUpdate({
+      key: { remoteJid: "5511999999999@s.whatsapp.net", id: "OUT-99", fromMe: true },
+      update: { status: 3 },
+    }),
+    {
+      external_message_id: "OUT-99",
+      chat_jid: "5511999999999@s.whatsapp.net",
+      status: "delivered",
+      mutation: null,
+    },
+  );
+  assert.equal(
+    normalizeBaileysMessageStatusUpdate({
+      key: { remoteJid: "5511999999999@s.whatsapp.net", id: "IN-99", fromMe: false },
+      update: { status: 4 },
+    }),
+    null,
+  );
+});
+
+test("ignora PENDING (1) porque não é status persistível e não deve entrar no WAL", () => {
+  for (const status of [1, "PENDING"]) {
+    assert.equal(
+      normalizeBaileysMessageStatusUpdate({
+        key: { remoteJid: "5511999999999@s.whatsapp.net", id: "OUT-PENDING", fromMe: true },
+        update: { status },
+      }),
+      null,
+    );
+  }
 });

@@ -23,6 +23,8 @@ export const SESSION_MARKERS = {
   loggedOut: "session.logged-out",
   /** Sessão autenticada com telefone diferente do cadastrado: não insistir. */
   identityRejected: "session.identity-rejected",
+  /** Sessão corrompida (ex.: repetidos erros 500 badSession): exige intervenção. */
+  corrupted: "session.corrupted",
 };
 
 export function isConnectionId(value) {
@@ -128,11 +130,13 @@ export function decideRestore({
   disabled = false,
   loggedOut = false,
   identityRejected = false,
+  corrupted = false,
   legacy = false,
 }) {
   if (disabled) return { restore: false, reason: "explicitly_disconnected" };
   if (loggedOut) return { restore: false, reason: "logged_out_needs_pairing" };
   if (identityRejected) return { restore: false, reason: "identity_mismatch" };
+  if (corrupted) return { restore: false, reason: "corrupted_session" };
   if (autoConnect === false) return { restore: false, reason: "auto_connect_disabled" };
   if (!hasCredentials) return { restore: false, reason: "missing_credentials" };
   if (registered === true) return { restore: true, reason: "credentials_registered" };
@@ -191,6 +195,7 @@ export function resolveCloseOutcome({
   registered,
   loggedOut,
   identityRejected,
+  corrupted = false,
   attempts,
   stopping,
   maxAttempts,
@@ -201,6 +206,7 @@ export function resolveCloseOutcome({
     shouldResetPartial,
     loggedOut: Boolean(loggedOut),
     identityRejected: Boolean(identityRejected),
+    corrupted: Boolean(corrupted),
     status: "disconnected",
     reconnect: false,
   };
@@ -209,12 +215,12 @@ export function resolveCloseOutcome({
     outcome.reconnect = false;
     return outcome;
   }
-  if (loggedOut || identityRejected) {
+  if (loggedOut || identityRejected || corrupted) {
     outcome.status = "error";
     return outcome;
   }
   outcome.reconnect =
-    !stopping && !loggedOut && !identityRejected && attempts < maxAttempts;
+    !stopping && !loggedOut && !identityRejected && !corrupted && attempts < maxAttempts;
   if (!outcome.reconnect && !stopping) outcome.status = "error";
   return outcome;
 }

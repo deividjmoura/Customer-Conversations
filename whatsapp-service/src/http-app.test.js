@@ -584,3 +584,38 @@ test("exclusão integral recusa identificador de organização inválido", async
     server.close();
   }
 });
+
+test("/ready reflete prontidão (200 vs 503), /diagnostics exige token e x-request-id é propagado com segurança", async () => {
+  const runtime = createFakeRuntime();
+  let isReady = true;
+  runtime.ready = () => (isReady ? { ready: true } : { ready: false, reason: "stopping" });
+  runtime.diagnostics = () => ({ instanceId: "replica-1", ready: isReady, sessions: [] });
+
+  const server = await startServer(runtime);
+  try {
+    const { port } = server.address();
+    const readyOk = await fetch(`http://127.0.0.1:${port}/ready`, {
+      headers: { "x-request-id": "req-valid-12345" },
+    });
+    assert.equal(readyOk.status, 200);
+    assert.equal(readyOk.headers.get("x-request-id"), "req-valid-12345");
+    assert.deepEqual(await readyOk.json(), { ready: true });
+
+    isReady = false;
+    const readyDraining = await fetch(`http://127.0.0.1:${port}/ready`, {
+      headers: { "x-request-id": "unsafe header <script>alert(1)</script>" },
+    });
+    assert.equal(readyDraining.status, 503);
+    assert.notEqual(readyDraining.headers.get("x-request-id"), "unsafe header <script>alert(1)</script>");
+    assert.ok((readyDraining.headers.get("x-request-id") ?? "").length >= 8);
+
+    const diagUnauth = await call(server, "/diagnostics", { method: "GET", headers: {} });
+    assert.equal(diagUnauth.status, 401);
+
+    const diagAuth = await call(server, "/diagnostics", { method: "GET" });
+    assert.equal(diagAuth.status, 200);
+    assert.equal(diagAuth.payload.instanceId, "replica-1");
+  } finally {
+    server.close();
+  }
+});

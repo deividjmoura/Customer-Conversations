@@ -50,10 +50,22 @@ export class IngestionJournal {
     this.onFailure = onFailure;
     this.managed = managed;
     this.locks = new Map();
+    this.metaIndex = new Map();
     this.pending = 0;
     this.recovered = 0;
     this.unreadable = 0;
     this.healthy = true;
+  }
+  recordMeta(record) {
+    const type = record?.payload?.event?.message_type;
+    const isMedia = Boolean(record?.payload?.media)
+      || ["image", "audio", "video", "document"].includes(type);
+    return {
+      connectionId: record?.payload?.connectionId ?? null,
+      isMedia,
+      nextAttempt: record?.nextAttempt ?? 0,
+      unreadable: false,
+    };
   }
   async init() {
     if (!this.ready) this.ready = this.initialize().catch((error) => { this.healthy = false; throw error; });
@@ -74,7 +86,18 @@ export class IngestionJournal {
     } catch (error) { if (error.code !== "EEXIST") throw error; }
     this.key = await readFile(path);
     if (this.key.length !== 32) throw new Error("journal_key_invalid");
-    this.pending = (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file)).length;
+    const walFiles = (await readdir(this.directory)).filter((file) => /^[a-f0-9]{64}\.wal$/.test(file));
+    this.pending = walFiles.length;
+    this.metaIndex.clear();
+    for (const file of walFiles) {
+      const id = file.slice(0, -4);
+      try {
+        const record = await this.read(id, { silent: true });
+        if (record) this.metaIndex.set(id, this.recordMeta(record));
+      } catch {
+        this.metaIndex.set(id, { connectionId: null, isMedia: false, nextAttempt: 0, unreadable: true });
+      }
+    }
   }
   path(id) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("invalid_journal_id");
@@ -128,6 +151,9 @@ export class IngestionJournal {
     try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
     await rename(temporary, this.path(id));
     await this.syncDirectory();
+    if (record && typeof record === "object" && "payload" in record) {
+      this.metaIndex.set(id, this.recordMeta(record));
+    }
   }
   async syncDirectory() {
     const directory = await open(this.directory, "r");
@@ -172,6 +198,7 @@ export class IngestionJournal {
       const result = await this.process(record.payload);
       await unlink(this.path(id));
       await this.syncDirectory();
+      this.metaIndex.delete(id);
       this.pending = Math.max(0, this.pending - 1);
       if (record.attempts) this.recovered += 1;
       return result;
@@ -206,6 +233,7 @@ export class IngestionJournal {
         try {
           await unlink(this.path(id));
           await this.syncDirectory();
+          this.metaIndex.delete(id);
           removed += 1;
           this.pending = Math.max(0, this.pending - 1);
         } catch (error) {
@@ -278,21 +306,35 @@ export class IngestionJournal {
       .sort();
     const candidates = [];
 
-    // Read encrypted WAL metadata first so text/non-media records run before
-    // historical attachments. Corrupt files are still handled by the locked
-    // operational read below and are never removed by this scan.
+    // Consult in-memory metadata index first so non-ready WAL items are skipped
+    // without AES-256-GCM disk reads every 5s. Externally created or corrupt
+    // WAL files are still discovered via readdir and handled identically.
+    const nowTs = this.now();
+    const seenOnDisk = new Set();
     for (const file of files) {
       const id = file.slice(0, -4);
-      let record;
-      try { record = await this.read(id, { silent: true }); } catch {
+      seenOnDisk.add(id);
+      let meta = this.metaIndex.get(id);
+      if (!meta) {
+        try {
+          const record = await this.read(id, { silent: true });
+          if (!record) continue;
+          meta = this.recordMeta(record);
+          this.metaIndex.set(id, meta);
+        } catch {
+          meta = { connectionId: null, isMedia: false, nextAttempt: 0, unreadable: true };
+          this.metaIndex.set(id, meta);
+        }
+      }
+      if (meta.unreadable) {
         candidates.push({ id, isMedia: false, nextAttempt: 0 });
         continue;
       }
-      if (!record || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) continue;
-      const type = record.payload?.event?.message_type;
-      const isMedia = Boolean(record.payload?.media)
-        || ["image", "audio", "video", "document"].includes(type);
-      candidates.push({ id, isMedia, nextAttempt: record.nextAttempt ?? 0 });
+      if (!this.managed(meta.connectionId) || meta.nextAttempt > nowTs) continue;
+      candidates.push({ id, isMedia: meta.isMedia, nextAttempt: meta.nextAttempt });
+    }
+    for (const indexedId of [...this.metaIndex.keys()]) {
+      if (!seenOnDisk.has(indexedId)) this.metaIndex.delete(indexedId);
     }
 
     candidates.sort((a, b) =>

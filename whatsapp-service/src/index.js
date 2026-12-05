@@ -9,18 +9,30 @@ const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
 const supabase = config.enabled ? createSupabaseRpc(config) : null;
 const runtime = new MultiSessionRuntime({ config, supabase, logger });
 
+let shuttingDown = false;
+
 async function shutdown(signal) {
-  logger.info(`Received ${signal}; shutting down WhatsApp connector.`);
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal, instanceId: runtime.instanceId }, "Shutting down WhatsApp connector gracefully.");
+  const forceExitTimer = setTimeout(() => {
+    logger.warn({ signal }, "Shutdown drain deadline reached; exiting.");
+    process.exit(0);
+  }, 10_000);
+  forceExitTimer.unref?.();
+
   try {
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+    });
+    // Flush in-flight creds.update writes, release distributed session leases
+    // for immediate rolling-deploy handoff without 440 conflict storms, and
+    // stop WAL journals cleanly without clobbering healthy DB connection_status.
     await runtime.shutdown();
-    // Persist the current state for sessions that were connected, so the
-    // dashboard does not claim "connected" while the service is down.
-    for (const session of runtime.sessions.values()) {
-      if (!session.disabled) await session.setStatus("disconnected");
-    }
   } catch {
     logger.error("Shutdown cleanup failed.");
   }
+  clearTimeout(forceExitTimer);
   process.exit(0);
 }
 

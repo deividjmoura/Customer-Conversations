@@ -123,6 +123,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const mediaClaims = new Map();
   const textClaims = new Map();
   const forwardedMarks = [];
+  const unknownMarks = [];
   return {
     calls,
     mediaUploads,
@@ -130,6 +131,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     mediaClaims,
     textClaims,
     forwardedMarks,
+    unknownMarks,
     async listConnections() {
       return connections;
     },
@@ -213,6 +215,16 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     async releaseOutboundTextRequest(connectionId, requestId) {
       return textClaims.delete(`${connectionId}:${requestId}`);
     },
+    async markOutboundRequestUnknown(connectionId, requestId, requestType = "text", reason = "transport_ambiguous") {
+      const key = `${connectionId}:${requestId}`;
+      const existing = textClaims.get(key);
+      unknownMarks.push({ connectionId, requestId, requestType, reason });
+      if (!existing) return false;
+      if (existing.status === "pending") {
+        textClaims.set(key, { ...existing, status: "unknown", unknownReason: reason });
+      }
+      return ["unknown", "sent"].includes(textClaims.get(key)?.status);
+    },
     async markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId) {
       forwardedMarks.push({ connectionId, chatJid, externalMessageId, forwardedFromMessageId });
       return true;
@@ -264,6 +276,16 @@ async function waitFor(predicate, timeoutMs = 2_000) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   return false;
+}
+
+async function waitForReceiptState(receipts, receiptId, expectedState, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const receipt = await receipts.read(receiptId);
+    if (receipt?.state === expectedState) return receipt;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return null;
 }
 
 async function writeCreds(authDir, { registered }) {
@@ -2160,9 +2182,9 @@ test("envio não espera a resposta lenta do banco depois de o WhatsApp confirmar
     assert.equal(pendingReceipt.state, "delivered");
 
     releaseIngest();
-    assert.equal(await waitFor(() => runtime.journal.pending === 0), true);
-    const persistedReceipt = await runtime.outboundReceipts.read(receiptId);
-    assert.equal(persistedReceipt.state, "persisted");
+    const persistedReceipt = await waitForReceiptState(runtime.outboundReceipts, receiptId, "persisted");
+    assert.ok(persistedReceipt, "a conclusão do WAL deve atualizar o recibo para persisted");
+    assert.equal(runtime.journal.pending, 0);
   } finally {
     releaseIngest?.();
     await runtime.shutdown();
@@ -2768,4 +2790,284 @@ test("purge integral processa conexões secundárias antes da principal e valida
     ]),
     (error) => error.code === "invalid_organization_purge",
   );
+});
+
+
+test("resposta do WhatsApp sem identificador externo persiste idempotência como unknown", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  session.socket = socket;
+  let sends = 0;
+  socket.sendMessage = async () => {
+    sends += 1;
+    return {
+      key: { fromMe: true, remoteJid: "5511999999999@s.whatsapp.net" },
+      message: { conversation: "resposta sem id" },
+      messageTimestamp: Math.floor(Date.now() / 1000),
+    };
+  };
+  const options = { requestId: "a03311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  try {
+    await assert.rejects(
+      session.sendText("5511999999999", "resposta sem id", options),
+      (error) => error.code === "send_message_id_missing",
+    );
+    const claim = supabase.textClaims.get(`${SECOND_ID}:${options.requestId}`);
+    assert.equal(claim?.status, "unknown");
+    assert.equal(supabase.unknownMarks.length, 1);
+    assert.equal(supabase.unknownMarks[0].reason, "message_id_missing");
+
+    await assert.rejects(
+      session.sendText("5511999999999", "resposta sem id", options),
+      (error) => error.code === "text_request_in_progress",
+    );
+    assert.equal(sends, 1, "não deve retransmitir quando o WhatsApp não fornece o ID da mensagem");
+  } finally {
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
+});
+
+test("timeout pós-envio marca recibo como unknown e eco fromMe reconcilia sem reenvio duplicado", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  session.socket = socket;
+  session.attach(socket, { creds: {} }, async () => {});
+
+  let sends = 0;
+  socket.sendMessage = async () => {
+    sends += 1;
+    throw new Error("socket timed out after write");
+  };
+
+  const statusUpdates = [];
+  supabase.updateMessageStatus = async (connId, extId, status, chatJid) => {
+    statusUpdates.push({ connId, extId, status, chatJid });
+    return true;
+  };
+
+  const options = { requestId: "903311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  const receiptId = journalId(SECOND_ID, options.requestId);
+  try {
+    await assert.rejects(
+      runtime.send(SECOND_ID, "5511999999999", "Texto com timeout pós-disparo", options),
+      (err) => err.code === "send_failed" && err.details?.outcomeState === "unknown",
+    );
+    const unknownReceipt = await runtime.outboundReceipts.read(receiptId);
+    assert.equal(unknownReceipt.state, "unknown");
+    await assert.rejects(
+      runtime.send(SECOND_ID, "5511999999999", "Texto com timeout pós-disparo", options),
+      (err) => err.code === "send_pending" && err.details?.outcomeState === "unknown",
+    );
+
+    // Simula o WhatsApp entregando o eco fromMe da mensagem que havia dado timeout
+    await socket.emit("messages.upsert", {
+      type: "notify",
+      messages: [
+        {
+          key: { remoteJid: "5511999999999@s.whatsapp.net", id: "WA-ECHO-777", fromMe: true },
+          messageTimestamp: Math.floor(Date.now() / 1000),
+          message: { conversation: "Texto com timeout pós-disparo" },
+        },
+      ],
+    });
+    assert.equal(await waitFor(() => runtime.metrics.outboundEchoReconciled === 1), true);
+
+    const reconciledRetry = await runtime.send(SECOND_ID, "5511999999999", "Texto com timeout pós-disparo", options);
+    assert.equal(reconciledRetry.duplicate, true);
+    assert.equal(reconciledRetry.messageId, "WA-ECHO-777");
+    assert.equal(sends, 1, "jamais deve retransmitir ao WhatsApp após reconciliação por eco");
+
+    // Simula ACK de entrega/leitura em messages.update
+    await socket.emit("messages.update", [
+      {
+        key: { remoteJid: "5511999999999@s.whatsapp.net", id: "WA-ECHO-777", fromMe: true },
+        update: { status: 4 },
+      },
+    ]);
+    assert.equal(await waitFor(() => statusUpdates.some((item) => item.status === "read")), true);
+    assert.deepEqual(statusUpdates.find((item) => item.status === "read"), {
+      connId: SECOND_ID,
+      extId: "WA-ECHO-777",
+      status: "read",
+      chatJid: "5511999999999@s.whatsapp.net",
+    });
+  } finally {
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
+});
+
+test("lease distribuído impede split-brain entre réplicas e permite handoff limpo após release", async () => {
+  const authDirA = await mkdtemp(join(tmpdir(), "wa-lease-a-"));
+  const authDirB = await mkdtemp(join(tmpdir(), "wa-lease-b-"));
+  await writeCreds(authDirA, { registered: true });
+  await writeCreds(authDirB, { registered: true });
+
+  let currentHolder = null;
+  let epoch = 0;
+  function makeLeaseSupabase() {
+    const base = createFakeSupabase({
+      connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+      phones: { [LEGACY_ID]: MAIN_PHONE },
+    });
+    return {
+      ...base,
+      async acquireSessionLease(_connId, holderId) {
+        if (!currentHolder || currentHolder === holderId) {
+          if (currentHolder !== holderId) epoch += 1;
+          currentHolder = holderId;
+          return { acquired: true, holder_id: currentHolder, lease_epoch: epoch };
+        }
+        return { acquired: false, holder_id: currentHolder, lease_epoch: epoch };
+      },
+      async releaseSessionLease(_connId, holderId) {
+        if (currentHolder === holderId) {
+          currentHolder = null;
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  const socketsA = [];
+  const socketsB = [];
+  const runtimeA = new MultiSessionRuntime({
+    config: {
+      authDir: authDirA,
+      connectionId: LEGACY_ID,
+      multiSession: true,
+      enabled: true,
+      instanceId: "replica-a",
+      conflictCooldownMs: 6_000,
+    },
+    supabase: makeLeaseSupabase(),
+    resolveVersion: async () => [2, 3000, 1],
+    makeSocket: () => {
+      const s = createFakeSocket();
+      socketsA.push(s);
+      return s;
+    },
+  });
+  const runtimeB = new MultiSessionRuntime({
+    config: {
+      authDir: authDirB,
+      connectionId: LEGACY_ID,
+      multiSession: true,
+      enabled: true,
+      instanceId: "replica-b",
+      conflictCooldownMs: 6_000,
+    },
+    supabase: makeLeaseSupabase(),
+    resolveVersion: async () => [2, 3000, 1],
+    makeSocket: () => {
+      const s = createFakeSocket();
+      socketsB.push(s);
+      return s;
+    },
+  });
+
+  try {
+    await runtimeA.init();
+    assert.equal(await waitFor(() => socketsA.length === 1), true);
+    assert.equal((await runtimeA.status(LEGACY_ID)).leaseEpoch, 1);
+
+    // Replica B tenta iniciar ao mesmo tempo: bloqueada pelo lease de A!
+    await runtimeB.init();
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(socketsB.length, 0, "réplica secundária não deve abrir socket concorrente");
+    assert.equal((await runtimeB.status(LEGACY_ID)).lifecycleState, "conflict_paused");
+    assert.equal(runtimeB.metrics.leaseConflicts, 1);
+
+    // Shutdown limpo de A libera o lease; B pode assumir com epoch=2
+    await runtimeA.shutdown();
+    assert.equal(currentHolder, null);
+    await runtimeB.reconnect(LEGACY_ID);
+    assert.equal(socketsB.length, 1);
+    assert.equal((await runtimeB.status(LEGACY_ID)).leaseEpoch, 2);
+  } finally {
+    await runtimeA.shutdown();
+    await runtimeB.shutdown();
+    await removeRecoveryFiles(authDirA);
+    await removeRecoveryFiles(authDirB);
+  }
+});
+
+test("440 connectionReplaced pausa sessão em conflict_paused, 3x 500 badSession marca corrompida, backup atômico restaura creds.json truncado e watchdog recupera socket zumbi", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE, [SECOND_ID]: SECOND_PHONE },
+    connections: [],
+  });
+
+  try {
+    const secondDir = `${authDir}/connections/${SECOND_ID}`;
+    await writeCreds(secondDir, { registered: true });
+    runtime.config.zombieGraceMs = 1_000;
+    runtime.config.stableOpenWindowMs = 120;
+
+    // 1. 440 connectionReplaced -> conflict_paused sem ping-pong imediato
+    const session = runtime.getSession(SECOND_ID);
+    await session.connect();
+    assert.equal(sockets.length, 1);
+    sockets[0].user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+    await sockets[0].emit("connection.update", { connection: "open" });
+    assert.equal(session.status().lifecycleState, "connected");
+
+    // Aguarda janela estável para zerar contadores de forma determinística
+    await new Promise((r) => setTimeout(r, 150));
+
+    await sockets[0].emit("connection.update", {
+      connection: "close",
+      lastDisconnect: { error: { output: { statusCode: 440 } } },
+    });
+    assert.equal(session.status().lifecycleState, "conflict_paused");
+    assert.equal(session.status().conflictPaused, true);
+    assert.equal(runtime.metrics.sessionConflicts, 1);
+    session.clearReconnectTimer();
+
+    // 2. Backup atômico de creds.json restaura arquivo truncado a 0 bytes
+    await session.reconnect();
+    assert.equal(sockets.length, 2);
+    await sockets[1].emit("creds.update", {});
+    await session.flushCredsSave();
+    // Simula corrupção (OOM/queda de energia truncando creds.json para 0 bytes)
+    await writeFile(`${secondDir}/creds.json`, "", "utf8");
+    await session.reconnect();
+    assert.equal(runtime.metrics.credsRestoredFromBackup, 1);
+    assert.equal(session.registered, true, "creds.json deve ser auto-recuperado a partir de creds.json.bak");
+
+    // 3. Watchdog detecta e recupera socket zumbi (ws.readyState === 3 CLOSED)
+    const activeSocket = session.socket;
+    activeSocket.ws = { readyState: 3, removeAllListeners() {} };
+    let nowValue = 100_000;
+    assert.equal(await runtime.checkSessionHealth({ now: () => nowValue }), 0, "primeira detecção apenas marca timestamp");
+    nowValue += 1_500;
+    assert.equal(await runtime.checkSessionHealth({ now: () => nowValue }), 1, "após graceMs, socket zumbi é reciclado");
+    assert.equal(runtime.metrics.zombieSocketsRecovered, 1);
+    session.clearReconnectTimer();
+
+    // 4. 3x 500 badSession consecutivos marcam a sessão como corrompida e param o loop
+    for (let i = 0; i < 3; i += 1) {
+      session.clearReconnectTimer();
+      await session.connect();
+      const s = session.socket;
+      await s.emit("connection.update", {
+        connection: "close",
+        lastDisconnect: { error: { output: { statusCode: 500 } } },
+      });
+    }
+    assert.equal(session.status().corrupted, true);
+    assert.equal(session.status().lifecycleState, "corrupted");
+    assert.equal(await session.readMarker(SESSION_MARKERS.corrupted), true);
+    assert.equal(session.reconnectTimer, null, "sessão corrompida não deve continuar agendando retries infinitos");
+  } finally {
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
 });

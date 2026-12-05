@@ -1,3 +1,5 @@
+import { hostname } from "node:os";
+import { randomUUID } from "node:crypto";
 import { isConnectionId } from "./multi-session-helpers.js";
 
 function required(name) {
@@ -21,9 +23,13 @@ export function loadConfig() {
     .split(",")
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
+  const instanceId =
+    process.env.WHATSAPP_INSTANCE_ID?.trim() ||
+    process.env.RAILWAY_REPLICA_ID?.trim() ||
+    `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
   if (!enabled) {
-    return { enabled: false, multiSession, authDir, connectionId, managedConnectionIds, pairingToken: null };
+    return { enabled: false, multiSession, authDir, connectionId, managedConnectionIds, instanceId, pairingToken: null };
   }
 
   const supabaseUrl = required("SUPABASE_URL").replace(/\/$/, "");
@@ -49,5 +55,6 @@ export function loadConfig() {
     authDir,
     multiSession,
     managedConnectionIds,
+    instanceId,
   };
 }
