@@ -123,6 +123,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const mediaClaims = new Map();
   const textClaims = new Map();
   const forwardedMarks = [];
+  const unknownMarks = [];
   return {
     calls,
     mediaUploads,
@@ -130,6 +131,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     mediaClaims,
     textClaims,
     forwardedMarks,
+    unknownMarks,
     async listConnections() {
       return connections;
     },
@@ -212,6 +214,16 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     },
     async releaseOutboundTextRequest(connectionId, requestId) {
       return textClaims.delete(`${connectionId}:${requestId}`);
+    },
+    async markOutboundRequestUnknown(connectionId, requestId, requestType = "text", reason = "transport_ambiguous") {
+      const key = `${connectionId}:${requestId}`;
+      const existing = textClaims.get(key);
+      unknownMarks.push({ connectionId, requestId, requestType, reason });
+      if (!existing) return false;
+      if (existing.status === "pending") {
+        textClaims.set(key, { ...existing, status: "unknown", unknownReason: reason });
+      }
+      return ["unknown", "sent"].includes(textClaims.get(key)?.status);
     },
     async markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId) {
       forwardedMarks.push({ connectionId, chatJid, externalMessageId, forwardedFromMessageId });
@@ -2778,6 +2790,44 @@ test("purge integral processa conexões secundárias antes da principal e valida
     ]),
     (error) => error.code === "invalid_organization_purge",
   );
+});
+
+
+test("resposta do WhatsApp sem identificador externo persiste idempotência como unknown", async () => {
+  const { runtime, authDir, supabase } = await createRuntime();
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  session.socket = socket;
+  let sends = 0;
+  socket.sendMessage = async () => {
+    sends += 1;
+    return {
+      key: { fromMe: true, remoteJid: "5511999999999@s.whatsapp.net" },
+      message: { conversation: "resposta sem id" },
+      messageTimestamp: Math.floor(Date.now() / 1000),
+    };
+  };
+  const options = { requestId: "a03311c6-34d2-49d0-a2f7-b8cd9b22f632" };
+  try {
+    await assert.rejects(
+      runtime.send(SECOND_ID, "5511999999999", "resposta sem id", options),
+      (error) => error.code === "send_message_id_missing",
+    );
+    const claim = supabase.textClaims.get(`${SECOND_ID}:${options.requestId}`);
+    assert.equal(claim?.status, "unknown");
+    assert.equal(supabase.unknownMarks.length, 1);
+    assert.equal(supabase.unknownMarks[0].reason, "message_id_missing");
+
+    await assert.rejects(
+      runtime.send(SECOND_ID, "5511999999999", "resposta sem id", options),
+      (error) => error.code === "send_pending" && error.details?.outcomeState === "unknown",
+    );
+    assert.equal(sends, 1, "não deve retransmitir quando o WhatsApp não fornece o ID da mensagem");
+  } finally {
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
 });
 
 test("timeout pós-envio marca recibo como unknown e eco fromMe reconcilia sem reenvio duplicado", async () => {
