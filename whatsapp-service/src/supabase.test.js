@@ -569,8 +569,8 @@ test("recusa tipo ou motivo inválido antes de chamar o Supabase", async () => {
   const stub = stubFetch(() => jsonResponse(true));
   try {
     const rpc = createSupabaseRpc(CONFIG);
-    await assert.rejects(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "media"), /invalid_outbound_unknown_request/);
-    await assert.rejects(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "text", "bad reason"), /invalid_outbound_unknown_request/);
+    assert.throws(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "media"), /invalid_outbound_unknown_request/);
+    assert.throws(() => rpc.markOutboundRequestUnknown(CONFIG.connectionId, "33333333-3333-4333-8333-333333333333", "text", "bad reason"), /invalid_outbound_unknown_request/);
     assert.equal(stub.calls.length, 0);
   } finally {
     stub.restore();
