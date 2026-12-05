@@ -7,7 +7,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
-- Otimiza o carregamento inicial do dashboard: paraleliza metadados, elimina a consulta adicional de vínculos de etiquetas, limita a página inicial de conversas e reduz o trabalho de SSR da lista lateral.
+- Otimiza o carregamento inicial do dashboard: paraleliza metadados, elimina a consulta adicional de vínculos de etiquetas, preserva a faixa efetiva padrão de até 1.000 conversas do PostgREST e reduz o trabalho de SSR com renderização progressiva da lista lateral.
 
 ### Fixed
 - Nomes de contatos diretos: além de contatos e chats, o serviço aproveita o pushName/nome comercial verificado das mensagens recebidas em conversas individuais; a sincronização é executada em segundo plano para não atrasar a persistência da mensagem e ignora grupos, transmissões e mensagens enviadas pela própria conta.
