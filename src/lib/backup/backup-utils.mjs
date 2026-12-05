@@ -44,6 +44,9 @@ function sha256(buffer) {
  * Exporta todos os objetos de um bucket privado para um diretório local.
  * A listagem é paginada e os downloads são sequenciais para limitar memória
  * e pressão sobre o Data API. Nenhum caminho/arquivo é impresso em logs.
+ * @param {object} options
+ * @param {number} [options.limit]
+ * @param {(progress: { files: number, bytes: number }) => void} [options.onProgress]
  */
 export async function exportStorageBucket(storage, bucket, destinationDir, {
   limit = 100,
