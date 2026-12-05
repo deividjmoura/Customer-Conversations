@@ -68,6 +68,16 @@ test("message fallback prefers directPath to url when the error has no URL", () 
   assert.equal(isExpiredMediaLinkError({}, message), true);
 });
 
+test("message fallback unwraps viewOnceMessageV2Extension and deviceSentMessage", () => {
+  const expired = "/v/media?oe=" + past;
+  for (const message of [
+    { message: { viewOnceMessageV2Extension: { message: { imageMessage: { directPath: expired } } } } },
+    { message: { deviceSentMessage: { message: { imageMessage: { directPath: expired } } } } },
+  ]) {
+    assert.equal(isExpiredMediaLinkError({}, message), true);
+  }
+});
+
 test("patch is idempotent", () => {
   const first = patchSource(fixture());
   const second = patchSource(first.source);
