@@ -3,12 +3,17 @@
 // Decide entre o modo "supabase" (dados reais + RLS) e o modo "demo"
 // (dados fictícios locais). A UI nunca sabe qual modo está ativo,
 // exceto pelo rótulo de demonstração quando aplicável.
+//
+// Isolamento: nenhum dado de tenant é armazenado em cache global/em memória
+// entre requisições. Toda leitura ocorre sob o cliente Supabase da própria
+// requisição autenticada (RLS private.current_org_id()).
 // =====================================================================
 
 import { cookies } from "next/headers";
 import { inboxPreferenceKey, resolveConnectionId } from "@/lib/inbox-scope";
 import { normalizePhoneScope, isConnectionInPhoneScope, type PhoneScope } from "@/lib/phone-scope";
 import type {
+  ConnectionOverview,
   ConversationSummary,
   ConversationTag,
   DashboardData,
@@ -25,7 +30,9 @@ import { resolveConversationContactName } from "@/lib/whatsapp/contact-name";
 export const DEFAULT_MESSAGE_PAGE_SIZE = 50;
 const MAX_MESSAGE_PAGE_SIZE = 200;
 
-type TagLinkRow = { conversation_id: string; tag_id: string };
+export const DEFAULT_CONVERSATION_PAGE_SIZE = 200;
+const MAX_CONVERSATION_PAGE_SIZE = 500;
+const SSR_SERVICE_STATUS_TIMEOUT_MS = 650;
 
 type DashboardConversationRow = {
   id: string;
@@ -53,26 +60,84 @@ type DashboardConversationRow = {
     direction: ConversationSummary["last_message_direction"];
     status: ConversationSummary["last_message_status"];
   }>;
+  conversation_tag_links?: Array<{ tag_id: string }> | null;
 };
 
 const DASHBOARD_CONVERSATION_SELECT = [
-  "id", "organization_id", "status", "unread_count", "last_message_at", "created_at", "updated_at",
-  "chat_type", "chat_jid", "chat_name", "whatsapp_connection_id", "archived_at",
+  "id",
+  "organization_id",
+  "status",
+  "unread_count",
+  "last_message_at",
+  "created_at",
+  "updated_at",
+  "chat_type",
+  "chat_jid",
+  "chat_name",
+  "whatsapp_connection_id",
+  "archived_at",
   "customers(name,phone_number,avatar_url)",
   "sellers!inner(id,name,avatar_url)",
   "whatsapp_connections!inner(phone_number,account_type,connection_status)",
   "messages(content,message_type,direction,status,sent_at,id)",
+  "conversation_tag_links(tag_id)",
 ].join(",");
 
-export async function getDashboardData(options: { connectionId?: string; phoneScope?: PhoneScope; archived?: boolean } = {}): Promise<DashboardData | null> {
+const TAG_SELECT = "id, organization_id, name, color, created_at, updated_at";
+const QUICK_REPLY_SELECT = "id, organization_id, shortcut, content, created_by, created_at, updated_at";
+
+function normalizeConversationLimit(limit: number | undefined): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return DEFAULT_CONVERSATION_PAGE_SIZE;
+  return Math.min(Math.max(Math.trunc(limit), 1), MAX_CONVERSATION_PAGE_SIZE);
+}
+
+function stripLiveServiceTelemetry(connections: ConnectionOverview[]): ConnectionOverview[] {
+  return connections.map((conn) => ({
+    ...conn,
+    service_connected: null,
+    service_registered: null,
+    service_pairing_pending: null,
+    service_last_close_code: null,
+  }));
+}
+
+export async function getDashboardData(
+  options: {
+    connectionId?: string;
+    phoneScope?: PhoneScope;
+    archived?: boolean;
+    conversationLimit?: number;
+  } = {},
+): Promise<DashboardData | null> {
+  const conversationLimit = normalizeConversationLimit(options.conversationLimit);
   const requestedScope = options.phoneScope ? normalizePhoneScope(options.phoneScope) : undefined;
-  const requestedConnection = requestedScope?.mode === "single" ? requestedScope.connectionIds[0] ?? options.connectionId : options.connectionId;
+  const requestedConnection =
+    requestedScope?.mode === "single"
+      ? requestedScope.connectionIds[0] ?? options.connectionId
+      : options.connectionId;
+
   if (getDataMode() === "demo") {
     const demo = getDemoDashboardData();
     const selectedConnectionId = resolveConnectionId(demo.connections, requestedConnection);
-    const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
-    return { ...demo, phoneScope, selectedConnectionId, archived: options.archived === true,
-      conversations: demo.conversations.filter((row) => isConnectionInPhoneScope(phoneScope, row.whatsapp_connection_id, demo.connections.map((c) => c.id)) && Boolean(row.archived_at) === Boolean(options.archived)) };
+    const phoneScope = normalizePhoneScope(
+      options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] },
+    );
+    return {
+      ...demo,
+      phoneScope,
+      selectedConnectionId,
+      archived: options.archived === true,
+      conversations: demo.conversations
+        .filter(
+          (row) =>
+            isConnectionInPhoneScope(
+              phoneScope,
+              row.whatsapp_connection_id,
+              demo.connections.map((c) => c.id),
+            ) && Boolean(row.archived_at) === Boolean(options.archived),
+        )
+        .slice(0, conversationLimit),
+    };
   }
 
   const supabase = await createClient();
@@ -83,11 +148,22 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  let profileResult = await supabase
-    .from("profiles")
-    .select("role, organization_id")
-    .eq("id", user.id)
-    .single();
+  const fetchTenantMetadataWave = () =>
+    Promise.all([
+      supabase.from("profiles").select("role, organization_id").eq("id", user.id).single(),
+      getConnectionOverview({
+        withService: true,
+        serviceTimeoutMs: SSR_SERVICE_STATUS_TIMEOUT_MS,
+        supabase,
+      }),
+      supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
+      supabase.from("conversation_tags").select(TAG_SELECT).order("name", { ascending: true }),
+      supabase.from("quick_replies").select(QUICK_REPLY_SELECT).order("shortcut", { ascending: true }),
+      cookies(),
+    ]);
+
+  let [profileResult, overview, sellersResult, tagsResult, quickRepliesResult, cookieStore] =
+    await fetchTenantMetadataWave();
 
   if (!profileResult.data?.organization_id && typeof supabase.rpc === "function") {
     const { error: provisionErr } = await supabase.rpc("provision_authenticated_account", {
@@ -96,11 +172,8 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
       p_invite_token: null,
     });
     if (!provisionErr) {
-      profileResult = await supabase
-        .from("profiles")
-        .select("role, organization_id")
-        .eq("id", user.id)
-        .single();
+      [profileResult, overview, sellersResult, tagsResult, quickRepliesResult, cookieStore] =
+        await fetchTenantMetadataWave();
     }
   }
 
@@ -108,35 +181,36 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
     return null;
   }
 
-  const overview = await getConnectionOverview({ withService: profileResult.data?.role === "admin" });
+  const isAdmin = profileResult.data?.role === "admin";
+  const effectiveConnections = isAdmin
+    ? overview.connections
+    : stripLiveServiceTelemetry(overview.connections);
+  const effectiveServiceAvailable = isAdmin ? overview.serviceAvailable : false;
+
   const preferenceKey = inboxPreferenceKey(user.id);
-  const saved = (await cookies()).get(preferenceKey)?.value;
-  const selectedConnectionId = resolveConnectionId(overview.connections, requestedConnection ?? saved);
-  const phoneScope = normalizePhoneScope(options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] });
-  const authorizedIds = overview.connections.map((connection) => connection.id);
+  const saved = cookieStore.get(preferenceKey)?.value;
+  const selectedConnectionId = resolveConnectionId(effectiveConnections, requestedConnection ?? saved);
+  const phoneScope = normalizePhoneScope(
+    options.phoneScope ?? { mode: "single", connectionIds: selectedConnectionId ? [selectedConnectionId] : [] },
+  );
+  const authorizedIds = effectiveConnections.map((connection) => connection.id);
   const scopedIds = authorizedIds.filter((id) => isConnectionInPhoneScope(phoneScope, id, authorizedIds));
-  // One latest message per conversation; avoid the summary view's repeated correlated scans.
-  // The total message count is fetched only when a contact profile opens.
+
+  // Uma única query paginada de conversas com a última mensagem e vínculos de
+  // etiquetas embutidos via PostgREST: elimina N+1, elimina round-trip extra e
+  // evita query string gigante (.in com centenas de UUIDs).
   let query = supabase.from("conversations").select(DASHBOARD_CONVERSATION_SELECT);
   if (scopedIds.length === 1) query = query.eq("whatsapp_connection_id", scopedIds[0]);
   else if (scopedIds.length > 1) query = query.in("whatsapp_connection_id", scopedIds);
   else query = query.eq("whatsapp_connection_id", "00000000-0000-0000-0000-000000000000");
   query = options.archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
-  const [conversationsResult, sellersResult, tagsResult, quickRepliesResult] = await Promise.all([
-    query
-      .order("last_message_at", { ascending: false })
-      .order("sent_at", { ascending: false, referencedTable: "messages" })
-      .order("id", { ascending: false, referencedTable: "messages" })
-      .limit(1, { referencedTable: "messages" }),
-    supabase.from("sellers").select("id, name, avatar_url").order("name", { ascending: true }),
-    supabase.from("conversation_tags").select("*").order("name", { ascending: true }),
-    supabase.from("quick_replies").select("*").order("shortcut", { ascending: true }),
-  ]);
-  const conversationRows = (conversationsResult.data ?? []) as unknown as DashboardConversationRow[];
-  const ids = conversationRows.map((row) => row.id);
-  const linksResult = ids.length
-    ? await supabase.from("conversation_tag_links").select("conversation_id, tag_id").in("conversation_id", ids)
-    : { data: [], error: null };
+
+  const conversationsResult = await query
+    .order("last_message_at", { ascending: false })
+    .order("sent_at", { ascending: false, referencedTable: "messages" })
+    .order("id", { ascending: false, referencedTable: "messages" })
+    .limit(1, { referencedTable: "messages" })
+    .limit(conversationLimit);
 
   if (conversationsResult.error) {
     throw new Error(`Falha ao carregar conversas: ${conversationsResult.error.message}`);
@@ -149,19 +223,18 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
   // exemplo, migração ainda não aplicada) não deve derrubar o dashboard.
   if (tagsResult.error) console.warn("Conversation tags query failed.");
   if (quickRepliesResult.error) console.warn("Quick replies query failed.");
-  if (linksResult.error) console.warn("Conversation tag links query failed.");
 
-  const tagsByConversation = new Map<string, string[]>();
-  for (const link of (linksResult.data ?? []) as TagLinkRow[]) {
-    const current = tagsByConversation.get(link.conversation_id) ?? [];
-    current.push(link.tag_id);
-    tagsByConversation.set(link.conversation_id, current);
-  }
+  const conversationRows = (conversationsResult.data ?? []) as unknown as DashboardConversationRow[];
 
   const conversations = conversationRows
     .filter((item) => item.sellers !== null && item.whatsapp_connections !== null)
     .map((item): ConversationSummary => {
-      const latestMessage = item.messages[0];
+      const latestMessage = item.messages?.[0];
+      const tagIds = Array.isArray(item.conversation_tag_links)
+        ? item.conversation_tag_links
+            .map((link) => link?.tag_id)
+            .filter((tagId): tagId is string => typeof tagId === "string" && tagId.length > 0)
+        : [];
       return {
         id: item.id,
         organization_id: item.organization_id,
@@ -188,13 +261,16 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
         last_message_type: latestMessage?.message_type ?? null,
         last_message_direction: latestMessage?.direction,
         last_message_status: latestMessage?.status ?? null,
-        tag_ids: tagsByConversation.get(item.id) ?? [],
+        tag_ids: tagIds,
       };
     });
 
   return {
     mode: "supabase",
-    phoneScope, selectedConnectionId, preferenceKey, archived: options.archived === true,
+    phoneScope,
+    selectedConnectionId,
+    preferenceKey,
+    archived: options.archived === true,
     conversations,
     sellers: (sellersResult.data ?? []).map((s) => ({
       id: s.id,
@@ -203,10 +279,10 @@ export async function getDashboardData(options: { connectionId?: string; phoneSc
     })),
     tags: (tagsResult.data ?? []) as ConversationTag[],
     quickReplies: (quickRepliesResult.data ?? []) as QuickReply[],
-    connections: overview.connections,
-    serviceAvailable: overview.serviceAvailable,
+    connections: effectiveConnections,
+    serviceAvailable: effectiveServiceAvailable,
     organizationId: profileResult.data?.organization_id ?? null,
-    isAdmin: profileResult.data?.role === "admin",
+    isAdmin,
     userEmail: user.email ?? null,
   };
 }
