@@ -124,3 +124,4 @@ jobs:
           node supabase/rls-audit/connection-display-name-audit.mjs
           node supabase/rls-audit/organization-deletion-audit.mjs
           node supabase/rls-audit/auth-provisioning-audit.mjs
+          node supabase/rls-audit/outbound-text-idempotency-audit.mjs
