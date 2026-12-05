@@ -2,6 +2,7 @@
 // mudança de comportamento para permitir testes de integração reais
 // (servidor HTTP autêntico + runtime substituível). index.js permanece o
 // processo: configuração por ambiente, runtime real, shutdown e init().
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { matchesBearerToken } from "./http-helpers.js";
 import {
@@ -12,8 +13,25 @@ import {
   parseConnectionPath,
 } from "./multi-session-helpers.js";
 
-function sendJson(response, status, payload) {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+
+function resolveRequestId(request) {
+  const header = request?.headers?.["x-request-id"];
+  const candidate = Array.isArray(header) ? header[0] : header;
+  if (typeof candidate === "string" && SAFE_REQUEST_ID.test(candidate.trim())) {
+    return candidate.trim();
+  }
+  return randomUUID();
+}
+
+function sendJson(response, status, payload, requestId = null) {
+  const headers = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  };
+  const effectiveRequestId = requestId ?? response?.req?._requestId ?? null;
+  if (effectiveRequestId) headers["x-request-id"] = effectiveRequestId;
+  response.writeHead(status, headers);
   response.end(JSON.stringify(payload));
 }
 
@@ -286,14 +304,33 @@ export function createWhatsAppApp({ config, runtime, logger }) {
   }
 
   return async function handle(request, response) {
+    request._requestId = resolveRequestId(request);
     const path = new URL(request.url || "/", "http://localhost").pathname;
 
-    // Liveness probe without secrets: aggregate counters only.
+    // Liveness probe without secrets: minimal boolean status unless authenticated.
     if (request.method === "GET" && path === "/health") {
-      return sendJson(response, 200, runtime.health());
+      const payload = authorized(request) || typeof runtime.publicHealth !== "function"
+        ? runtime.health()
+        : runtime.publicHealth();
+      return sendJson(response, 200, payload, request._requestId);
     }
 
-    if (!authorized(request)) return sendJson(response, 401, { error: "unauthorized", code: "unauthorized" });
+    // Readiness probe for orchestrators / rolling deploys (503 while draining or WAL degraded).
+    if (request.method === "GET" && path === "/ready") {
+      const readiness = typeof runtime.ready === "function"
+        ? runtime.ready()
+        : { ready: Boolean(runtime.health?.()?.ok !== false) };
+      return sendJson(response, readiness.ready ? 200 : 503, readiness, request._requestId);
+    }
+
+    if (!authorized(request)) {
+      return sendJson(response, 401, { error: "unauthorized", code: "unauthorized" }, request._requestId);
+    }
+
+    if (request.method === "GET" && path === "/diagnostics") {
+      const payload = typeof runtime.diagnostics === "function" ? runtime.diagnostics() : runtime.health();
+      return sendJson(response, 200, payload, request._requestId);
+    }
 
     const organizationPurge = /^\/organizations\/([^/]+)\/purge\/?$/.exec(path);
     if (organizationPurge && (request.method === "GET" || request.method === "POST")) {

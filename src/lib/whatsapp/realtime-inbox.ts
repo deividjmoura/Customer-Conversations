@@ -15,7 +15,7 @@ export function mergeRealtimeMessageSummary(conversation: ConversationSummary, m
     last_message_content: message.content,
     last_message_type: message.message_type,
     last_message_direction: message.direction,
-    last_message_status: message.status ?? null,
+    last_message_status: message.status ?? conversation.last_message_status ?? null,
   };
 }
 

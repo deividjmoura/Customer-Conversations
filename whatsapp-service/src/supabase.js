@@ -287,6 +287,82 @@ export function createSupabaseRpc(config) {
       const removed = await response.json().catch(() => null);
       return Array.isArray(removed) ? removed.length : 0;
     },
+    async updateMessageStatus(connectionId, externalMessageId, status) {
+      const allowed = {
+        sent: ["null", "failed", "sent"],
+        delivered: ["null", "failed", "sent", "delivered"],
+        read: ["null", "failed", "sent", "delivered", "read"],
+        failed: ["null", "failed"],
+      };
+      const rank = { failed: 0, sent: 3, delivered: 4, read: 5 };
+      if (typeof connectionId !== "string" || !UUID_SEGMENT.test(connectionId)
+        || typeof externalMessageId !== "string" || externalMessageId.trim().length < 1
+        || externalMessageId.length > 200 || !Object.hasOwn(allowed, status)) {
+        throw new Error("invalid_message_status_update");
+      }
+
+      const makeParams = (includeStatusFilter) => {
+        const params = new URLSearchParams({
+          origin_connection_id: `eq.${connectionId}`,
+          external_message_id: `eq.${externalMessageId}`,
+          direction: "eq.outbound",
+          select: "id,status",
+        });
+        if (includeStatusFilter) {
+          const filters = allowed[status].map((value) => value === "null" ? "status.is.null" : `status.eq.${value}`);
+          params.set("or", `(${filters.join(",")})`);
+        } else {
+          params.set("limit", "1");
+        }
+        return params;
+      };
+      const headers = {
+        apikey: config.serviceRoleKey,
+        Authorization: `Bearer ${config.serviceRoleKey}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      };
+      const request = async (method, params, body = undefined) => {
+        let lastError;
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+          try {
+            const response = await fetch(`${config.supabaseUrl}/rest/v1/messages?${params.toString()}`, {
+              method,
+              headers,
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok) {
+              const error = new Error(`Supabase message status update failed (${response.status})`);
+              error.status = response.status;
+              if (isTransient(error) && attempt < MAX_ATTEMPTS) {
+                await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+                continue;
+              }
+              throw error;
+            }
+            return response.status === 204 ? [] : response.json();
+          } catch (error) {
+            lastError = error;
+            if (!isTransient(error) || attempt >= MAX_ATTEMPTS) throw error;
+            await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+          }
+        }
+        throw lastError ?? new Error("message_status_update_failed");
+      };
+
+      const updated = await request("PATCH", makeParams(true), { status });
+      if (Array.isArray(updated) && updated.length > 0) return true;
+
+      // Zero rows can mean either "message not persisted yet" or "a newer
+      // status already won the race". Distinguish both so the caller can retry
+      // the former without ever regressing the latter.
+      const existing = await request("GET", makeParams(false));
+      if (!Array.isArray(existing) || existing.length === 0) return false;
+      const currentStatus = existing[0]?.status ?? null;
+      if (currentStatus === null) return false;
+      return (rank[currentStatus] ?? -1) >= rank[status];
+    },
     claimOutboundMediaRequest(connectionId, requestId, mediaSha256) {
       return rpc("claim_whatsapp_outbound_media_request", {
         p_connection_id: connectionId,

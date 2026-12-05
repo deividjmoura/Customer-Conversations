@@ -40,6 +40,7 @@ interface MessageComposerProps {
     onProgress: (progress: number) => void,
   ) => Promise<string | null>;
   centered?: boolean;
+  requestScope?: string;
 }
 
 const MAX_TEXTAREA_HEIGHT = 132; // ~6 linhas de 22px
@@ -70,6 +71,29 @@ const ALLOWED_CLIENT_MIMES = new Set([
 
 const ACCEPT_ATTR = Array.from(ALLOWED_CLIENT_MIMES).join(",");
 
+function mediaRequestStorageKey(file: File, scope: string): string {
+  return `wa-media-request:${scope}:${encodeURIComponent(file.name)}:${file.size}:${file.lastModified}:${file.type}`;
+}
+
+function getStableMediaRequestId(file: File, scope: string): string {
+  const key = mediaRequestStorageKey(file, scope);
+  try {
+    const retained = sessionStorage.getItem(key);
+    if (retained && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(retained)) {
+      return retained;
+    }
+    const created = crypto.randomUUID();
+    sessionStorage.setItem(key, created);
+    return created;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+function clearStableMediaRequestId(file: File, scope: string): void {
+  try { sessionStorage.removeItem(mediaRequestStorageKey(file, scope)); } catch { /* Optional browser storage. */ }
+}
+
 function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
@@ -86,6 +110,7 @@ export function MessageComposer({
   onSendMessage,
   onSendMedia,
   centered = false,
+  requestScope = "default",
 }: MessageComposerProps) {
   const [text, setText] = useState("");
   const [trigger, setTrigger] = useState<QuickReplyTrigger | null>(null);
@@ -227,8 +252,9 @@ export function MessageComposer({
     setSending(true);
     setSendError(null);
     setUploadProgress(0);
-    const stableId = mediaRequestId ?? crypto.randomUUID();
+    const stableId = mediaRequestId ?? getStableMediaRequestId(selectedFile, requestScope);
     if (!mediaRequestId) setMediaRequestId(stableId);
+    try { sessionStorage.setItem(mediaRequestStorageKey(selectedFile, requestScope), stableId); } catch { /* In-memory retry remains available. */ }
     try {
       const warning = await onSendMedia(
         selectedFile,
@@ -240,6 +266,7 @@ export function MessageComposer({
       if (warning) {
         setSendError(warning);
       } else {
+        clearStableMediaRequestId(selectedFile, requestScope);
         setSelectedFile(null);
         setMediaRequestId(null);
         setText("");
@@ -299,12 +326,11 @@ export function MessageComposer({
           if (recordingExceededRef.current || blob.size > MAX_MEDIA_BYTES) {
             setRecordingError("A gravação excedeu o limite de 25 MB.");
           } else if (blob.size > 0) {
-            setSelectedFile(
-              new File([blob], `gravacao-${Date.now()}.${extension}`, {
-                type: recorder.mimeType,
-              }),
-            );
-            setMediaRequestId(crypto.randomUUID());
+            const recordedFile = new File([blob], `gravacao-${Date.now()}.${extension}`, {
+              type: recorder.mimeType,
+            });
+            setSelectedFile(recordedFile);
+            setMediaRequestId(getStableMediaRequestId(recordedFile, requestScope));
           }
         }
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -557,7 +583,7 @@ export function MessageComposer({
                       setRecordingError("Este formato de arquivo não é suportado.");
                     } else {
                       setSelectedFile(file);
-                      setMediaRequestId(crypto.randomUUID());
+                      setMediaRequestId(getStableMediaRequestId(file, requestScope));
                       setRecordingError(null);
                       setSendError(null);
                     }
