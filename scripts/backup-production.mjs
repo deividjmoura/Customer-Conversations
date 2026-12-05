@@ -18,6 +18,7 @@ function shellQuote(value) {
 function runCommand(command, args, { env = process.env, stdoutFile = null } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    child.stderr.resume();
     let output;
     let outputDone = Promise.resolve();
     let settled = false;
