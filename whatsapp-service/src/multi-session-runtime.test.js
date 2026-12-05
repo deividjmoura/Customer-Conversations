@@ -3048,3 +3048,38 @@ test("encerra retry infinito de mídia histórica quando o reupload do WhatsApp 
     await runtime.shutdown();
   }
 });
+
+
+test("mantém falha transitória de rede no WAL para nova tentativa de mídia", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("temporary media gateway failure"), { status: 503 });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HISTORY-503", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 128,
+        fileName: "temporario.jpg",
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(await waitFor(() => supabase.mediaStatuses.length > 0), true);
+    assert.equal(supabase.mediaStatuses[0].status, "failed");
+    assert.equal(runtime.journal.pending, 1, "503 deve permanecer recuperável no WAL");
+    assert.equal(runtime.metrics.mediaDownloadFailed, 1);
+  } finally {
+    await runtime.shutdown();
+  }
+});
