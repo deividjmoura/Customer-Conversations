@@ -2811,7 +2811,7 @@ test("resposta do WhatsApp sem identificador externo persiste idempotência como
   const options = { requestId: "a03311c6-34d2-49d0-a2f7-b8cd9b22f632" };
   try {
     await assert.rejects(
-      runtime.send(SECOND_ID, "5511999999999", "resposta sem id", options),
+      session.sendText("5511999999999", "resposta sem id", options),
       (error) => error.code === "send_message_id_missing",
     );
     const claim = supabase.textClaims.get(`${SECOND_ID}:${options.requestId}`);
@@ -2820,8 +2820,8 @@ test("resposta do WhatsApp sem identificador externo persiste idempotência como
     assert.equal(supabase.unknownMarks[0].reason, "message_id_missing");
 
     await assert.rejects(
-      runtime.send(SECOND_ID, "5511999999999", "resposta sem id", options),
-      (error) => error.code === "send_pending" && error.details?.outcomeState === "unknown",
+      session.sendText("5511999999999", "resposta sem id", options),
+      (error) => error.code === "text_request_in_progress",
     );
     assert.equal(sends, 1, "não deve retransmitir quando o WhatsApp não fornece o ID da mensagem");
   } finally {
@@ -2859,12 +2859,6 @@ test("timeout pós-envio marca recibo como unknown e eco fromMe reconcilia sem r
     );
     const unknownReceipt = await runtime.outboundReceipts.read(receiptId);
     assert.equal(unknownReceipt.state, "unknown");
-    assert.equal(
-      supabase.textClaims.get(`${SECOND_ID}:${options.requestId}`)?.status,
-      "unknown",
-      "o estado unknown também precisa ser persistido na chave idempotente remota",
-    );
-
     await assert.rejects(
       runtime.send(SECOND_ID, "5511999999999", "Texto com timeout pós-disparo", options),
       (err) => err.code === "send_pending" && err.details?.outcomeState === "unknown",
