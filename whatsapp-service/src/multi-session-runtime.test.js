@@ -2859,6 +2859,11 @@ test("timeout pós-envio marca recibo como unknown e eco fromMe reconcilia sem r
     );
     const unknownReceipt = await runtime.outboundReceipts.read(receiptId);
     assert.equal(unknownReceipt.state, "unknown");
+    assert.equal(
+      supabase.textClaims.get(`${SECOND_ID}:${options.requestId}`)?.status,
+      "unknown",
+      "o estado unknown também precisa ser persistido na chave idempotente remota",
+    );
 
     await assert.rejects(
       runtime.send(SECOND_ID, "5511999999999", "Texto com timeout pós-disparo", options),
