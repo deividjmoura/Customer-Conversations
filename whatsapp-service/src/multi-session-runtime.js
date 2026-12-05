@@ -3414,19 +3414,23 @@ export class MultiSessionRuntime {
         && error?.code === "media_upload_failed"
         && [400, 413, 415, 422].includes(error?.status);
       const mediaDiagnostic = mediaFailureDiagnostic(error, mediaStage, message);
-      // A missing mediaKey cannot be re-uploaded by Baileys. Likewise, the
-      // device's explicit NOT_FOUND/DECRYPTION_ERROR response is terminal.
-      // downloadMedia already receives Baileys' updateMediaMessage callback;
-      // a history CDN 404 after that reupload attempt is terminal too: retrying
-      // the same expired media key cannot recover bytes and only pins the WAL.
+      // downloadMedia already receives Baileys' updateMediaMessage callback.
+      // The device's explicit NOT_FOUND/DECRYPTION_ERROR response is terminal,
+      // and a missing mediaKey cannot be re-uploaded by Baileys. A history CDN
+      // 404 after the reupload attempt is terminal too: retrying the same
+      // expired media key cannot recover bytes and only pins the WAL forever.
       // Keep generic HTTP/network failures retryable in the encrypted WAL.
-      const permanentWhatsAppRejection = mediaStage === "download" && (
-        mediaDiagnostic.mediaKeyKind === "missing"
-        || ["NOT_FOUND", "DECRYPTION_ERROR"].includes(mediaDiagnostic.mediaRetryResult)
-      );
+      const explicitDeviceRejection = [
+        "NOT_FOUND",
+        "DECRYPTION_ERROR",
+      ].includes(mediaDiagnostic.mediaRetryResult);
       const historyMediaUnavailable = mediaStage === "download"
         && event.source === "history"
         && mediaDiagnostic.mediaHttpStatus === 404;
+      const permanentWhatsAppRejection = mediaStage === "download" && (
+        explicitDeviceRejection
+        || (mediaDiagnostic.mediaKeyKind === "missing" && !historyMediaUnavailable)
+      );
       const skipped = tooLarge || permanentStorageRejection || permanentWhatsAppRejection;
       const terminal = skipped || historyMediaUnavailable;
       if (skipped) this.metrics.mediaDownloadSkipped += 1;
