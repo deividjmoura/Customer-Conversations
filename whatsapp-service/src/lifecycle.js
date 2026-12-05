@@ -18,9 +18,29 @@ import { ownerIdentityMatchesPhone } from "./identity.js";
  */
 export const MAX_RECONNECT_ATTEMPTS = 8;
 export const MAX_RECONNECT_DELAY_MS = 5 * 60 * 1000;
+export const CONFLICT_COOLDOWN_MS = 45_000;
+export const MAX_BAD_SESSION_CLOSES = 3;
+export const STABLE_OPEN_WINDOW_MS = 60_000;
 
-export function shouldReconnect({ loggedOut, identityRejected, stopping, attempts = 0 }) {
-  return !loggedOut && !identityRejected && !stopping && attempts < MAX_RECONNECT_ATTEMPTS;
+export const SESSION_STATES = Object.freeze({
+  DISCONNECTED: "disconnected",
+  CONNECTING: "connecting",
+  QR_PENDING: "qr_pending",
+  CONNECTED: "connected",
+  RECONNECTING: "reconnecting",
+  LOGGED_OUT: "logged_out",
+  CORRUPTED: "corrupted",
+  CONFLICT_PAUSED: "conflict_paused",
+});
+
+export function shouldReconnect({
+  loggedOut,
+  identityRejected,
+  corrupted = false,
+  stopping,
+  attempts = 0,
+}) {
+  return !loggedOut && !identityRejected && !corrupted && !stopping && attempts < MAX_RECONNECT_ATTEMPTS;
 }
 
 export function reconnectDelayMs(attempt, random = Math.random) {
@@ -28,6 +48,43 @@ export function reconnectDelayMs(attempt, random = Math.random) {
   const base = Math.min(5_000 * (2 ** exponent), MAX_RECONNECT_DELAY_MS);
   const jitter = 0.8 + Math.max(0, Math.min(1, random())) * 0.4;
   return Math.min(MAX_RECONNECT_DELAY_MS, Math.round(base * jitter));
+}
+
+export function conflictDelayMs(baseMs = CONFLICT_COOLDOWN_MS, random = Math.random) {
+  const jitter = 0.85 + Math.max(0, Math.min(1, random())) * 0.3;
+  return Math.max(5_000, Math.round(baseMs * jitter));
+}
+
+/**
+ * Classifies Baileys WebSocket close status codes into deterministic recovery actions.
+ * - 401 / 403 (registered): permanent logout/revocation -> never auto-reconnect
+ * - 440 (connectionReplaced): another client/instance took the session -> pause & re-check lease
+ * - 515 (restartRequired): pairing/stream restart requested by WhatsApp -> immediate reconnect
+ * - 500 (badSession): Signal/auth state error -> bounded retries before marking corrupted
+ * - 516 (unregistered): Business pairing handshake rejection -> preserve auth & halt
+ * - 401 / 408 (unregistered): expired incomplete pairing -> wipe partial auth & restart
+ * - 408 / 428 / transient: network timeout or stream close -> exponential backoff + jitter
+ */
+export function classifyDisconnectReason({ statusCode, registered }) {
+  if (statusCode === 516 && registered !== true) {
+    return "business_pairing_rejected";
+  }
+  if (registered !== true && (statusCode === 401 || statusCode === 408)) {
+    return "unregistered_expired";
+  }
+  if (statusCode === 401 || statusCode === 403) {
+    return "logged_out";
+  }
+  if (statusCode === 440) {
+    return "conflict_replaced";
+  }
+  if (statusCode === 515) {
+    return "restart_required";
+  }
+  if (statusCode === 500) {
+    return "bad_session";
+  }
+  return "transient";
 }
 
 export function canStartConnection({ connecting, stopping }) {
