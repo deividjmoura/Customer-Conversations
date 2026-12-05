@@ -63,7 +63,7 @@ describe("middleware", () => {
     expect(privacyRes.headers.get("location")).toBeNull();
   });
 
-  it("não redireciona rotas /api/* para HTML de /login quando não autenticado", async () => {
+  it("não redireciona rotas /api/* para HTML de /login nem dispara updateSession em /api/* ou páginas jurídicas", async () => {
     const passthrough = NextResponse.next();
     updateSessionMock.mockResolvedValue({
       response: passthrough,
@@ -75,6 +75,12 @@ describe("middleware", () => {
       new NextRequest("https://app.example.com/api/conversations/123/messages"),
     );
     expect(apiRes.headers.get("location")).toBeNull();
+
+    const legalRes = await middleware(
+      new NextRequest("https://app.example.com/privacidade"),
+    );
+    expect(legalRes.headers.get("location")).toBeNull();
+    expect(updateSessionMock).not.toHaveBeenCalled();
   });
 
   it("redireciona rotas protegidas não autenticadas para /login sem segunda chamada getUser()", async () => {
