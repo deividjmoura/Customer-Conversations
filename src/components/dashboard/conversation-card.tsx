@@ -1,7 +1,7 @@
 "use client";
 
 import type { ConversationSummary, ConversationTag, MessageType } from "@/lib/types";
-import { Archive, ArchiveRestore, Pin, BellOff } from "lucide-react";
+import { Archive, ArchiveRestore, Pin, BellOff, Check } from "lucide-react";
 import { DropdownMenu } from "@/components/ui/menu";
 import { DeliveryStatus } from "./DeliveryStatus";
 import { TooltipHint } from "@/components/ui/tooltip";
@@ -25,6 +25,13 @@ interface ConversationCardProps {
   muted?: boolean;
   onTogglePin?: () => void;
   onToggleMute?: () => void;
+  /** Modo de seleção múltipla (marcar como lidas em lote). */
+  selectionMode?: boolean;
+  onToggleSelect?: () => void;
+  onPointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerUp?: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerLeave?: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerCancel?: (event: React.PointerEvent<HTMLElement>) => void;
 }
 
 function TypeGlyph({ type }: { type: MessageType | null }) {
@@ -44,6 +51,7 @@ export function ConversationCard({
   onSelect,
   onOpenInfo,
   onArchive, onMarkUnread, pinned, muted, onTogglePin, onToggleMute,
+  selectionMode, onToggleSelect, onPointerDown, onPointerUp, onPointerLeave, onPointerCancel,
 }: ConversationCardProps) {
   const unread = conversation.unread_count > 0;
   const preview = previewTextOf(conversation);
@@ -53,12 +61,29 @@ export function ConversationCard({
   return (
     <article
       aria-label={"Conversa com " + displayName}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerLeave}
+      onPointerCancel={onPointerCancel}
       className={cn(
         "group flex min-h-[76px] w-full min-w-0 items-center gap-2.5 border-b border-line px-2.5 py-2",
         "transition-colors duration-150 ease-emphasized",
         selected ? "bg-[var(--wa-current-active,var(--primary-tint))]" : "bg-surface hover:bg-[var(--wa-current-hover,var(--surface-2))]",
+        selectionMode && onToggleSelect ? "cursor-pointer" : "",
       )}
     >
+      {selectionMode && onToggleSelect && (
+        <button
+          type="button"
+          onClick={onToggleSelect}
+          aria-pressed={selected}
+          aria-label={selected ? "Desmarcar " + displayName : "Marcar " + displayName}
+          className="shrink-0 rounded-full border-2 text-primary focus-visible:outline-offset-2"
+          style={{ width: "20px", height: "20px" }}
+        >
+          {selected && <Check className="h-4 w-4" />}
+        </button>
+      )}
       <button
         type="button"
         onClick={onOpenInfo}
@@ -74,8 +99,9 @@ export function ConversationCard({
 
       <button
         type="button"
-        onClick={onSelect}
+        onClick={selectionMode && onToggleSelect ? onToggleSelect : onSelect}
         aria-current={selected ? "true" : undefined}
+        aria-pressed={selectionMode && onToggleSelect ? selected : undefined}
         className="flex min-h-[58px] min-w-0 flex-1 items-center gap-2 text-left"
       >
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
@@ -129,7 +155,7 @@ export function ConversationCard({
           )}
         </span>
       </button>
-      {onMarkUnread && <DropdownMenu side="auto" label={`Mais opções de ${displayName}`}
+      {onMarkUnread && !selectionMode && <DropdownMenu side="auto" label={`Mais opções de ${displayName}`}
         className="shrink-0 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
         items={[
           ...(onTogglePin ? [{ label: pinned ? "Desafixar" : "Fixar", description: "Neste navegador", onSelect: onTogglePin }] : []),
@@ -137,7 +163,7 @@ export function ConversationCard({
           ...(onToggleMute ? [{ label: muted ? "Ativar notificações" : "Silenciar", description: "Neste navegador", onSelect: onToggleMute }] : []),
           { label: "Marcar como não lida", onSelect: onMarkUnread },
         ]} />}
-      {onArchive && !onMarkUnread && <TooltipHint label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}>
+      {onArchive && !onMarkUnread && !selectionMode && <TooltipHint label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}>
         <button type="button" onClick={onArchive}
           aria-label={conversation.archived_at ? "Restaurar conversa" : "Arquivar conversa"}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink focus-visible:outline-offset-2">
