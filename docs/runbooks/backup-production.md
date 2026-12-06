@@ -60,6 +60,6 @@ O arquivo contém:
 - Arquivo do volume existente `/app/data` do serviço `whatsapp-baileys`, incluindo credenciais, WAL e chave local quando presentes.
 - Opcionalmente, objetos do bucket `whatsapp-media` e manifesto com hashes SHA-256.
 
-Não inclui os schemas gerenciados de Supabase Auth, sessões de usuários, nem políticas/configuração do bucket. O manifesto registra essas limitações. O backup ainda não foi restaurado em um projeto substituto; portanto, RPO/RTO e recuperação completa continuam não comprovados.
+Não inclui os schemas gerenciados de Supabase Auth, sessões de usuários, nem políticas/configuração do bucket. O manifesto registra essas limitações. A restauração do arquivo criptografado já é comprovada por um teste automático local descartável (`src/lib/backup/backup-restore.test.ts`): o teste executa o fluxo completo de backup, descriptografa, extrai o tar e valida o dump, o volume e o manifesto. A restauração em um projeto substituto de produção (RPO/RTO real) ainda não foi executada e permanece não comprovada.
 
 Execute em horário de baixo movimento. A cópia do volume é feita enquanto o serviço está ativo e não interrompe sessões, mas não é um snapshot transacional da plataforma. Guarde o arquivo criptografado e a chave privada em locais separados.
