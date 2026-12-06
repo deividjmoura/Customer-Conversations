@@ -49,11 +49,13 @@ const SAFE_MEDIA_ERROR_CODES = new Set([
  */
 function mediaPayload(message) {
   let node = message?.message;
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 6; index += 1) {
     const wrapped = node?.ephemeralMessage?.message
       ?? node?.viewOnceMessage?.message
       ?? node?.viewOnceMessageV2?.message
-      ?? node?.documentWithCaptionMessage?.message;
+      ?? node?.viewOnceMessageV2Extension?.message
+      ?? node?.documentWithCaptionMessage?.message
+      ?? node?.deviceSentMessage?.message;
     if (!wrapped) break;
     node = wrapped;
   }

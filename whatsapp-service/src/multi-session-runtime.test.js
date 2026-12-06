@@ -2709,6 +2709,88 @@ test("marca rejeição permanente do Storage como skipped e mantém o journal sa
   }
 });
 
+test("mídia sem mediaKey é marcada skipped e removida do WAL sem retry impossível", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("synthetic missing media key"), { output: { statusCode: 500 } });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-NO-KEY", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: { imageMessage: { mimetype: "image/jpeg", fileLength: 18 } },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+    assert.equal(runtime.journal.pending, 0);
+    assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+    assert.equal(runtime.metrics.mediaDownloadFailed, 0);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("resposta terminal do WhatsApp encerra retry; falha HTTP genérica permanece recuperável", async () => {
+  for (const result of ["NOT_FOUND", "DECRYPTION_ERROR"]) {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: LEGACY_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+      downloadMedia: async () => {
+        throw Object.assign(new Error(`Media re-upload failed by device (${result})`), {
+          output: { statusCode: result === "NOT_FOUND" ? 404 : 412 },
+        });
+      },
+    });
+    const session = runtime.getSession(SECOND_ID);
+    session.socket = createFakeSocket();
+    session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+    const message = {
+      key: { remoteJid: "5547991234567@s.whatsapp.net", id: `MEDIA-${result}`, fromMe: false },
+      messageTimestamp: 1796122800,
+      message: { imageMessage: { mimetype: "image/jpeg", fileLength: 18, mediaKey: Buffer.alloc(32) } },
+    };
+    try {
+      await runtime.ingest(session, [message], "history");
+      assert.equal(supabase.mediaStatuses.at(-1).status, "skipped");
+      assert.equal(runtime.journal.pending, 0);
+      assert.equal(runtime.metrics.mediaDownloadSkipped, 1);
+    } finally {
+      await runtime.shutdown();
+    }
+  }
+
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("temporary media server failure"), { output: { statusCode: 500 } });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-TRANSIENT-500", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: { imageMessage: { mimetype: "image/jpeg", fileLength: 18, mediaKey: Buffer.alloc(32) } },
+  };
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(supabase.mediaStatuses.at(-1).status, "failed");
+    assert.equal(runtime.journal.pending, 1, "falha transitória deve permanecer no WAL para recuperação");
+    assert.equal(runtime.metrics.mediaDownloadFailed, 1);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 test("boot registra a conexão principal como protegida contra exclusão definitiva", async () => {
   const { runtime, supabase } = await createRuntime({
     connectionId: LEGACY_ID,
@@ -3069,5 +3151,77 @@ test("440 connectionReplaced pausa sessão em conflict_paused, 3x 500 badSession
   } finally {
     await runtime.shutdown();
     await removeRecoveryFiles(authDir);
+  }
+});
+
+
+test("encerra retry infinito de mídia histórica quando o reupload do WhatsApp retorna 404", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("media not found"), { status: 404 });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HISTORY-404", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 128,
+        fileName: "historico.jpg",
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(await waitFor(() => supabase.mediaStatuses.length === 1), true);
+    assert.equal(supabase.mediaStatuses[0].status, "failed");
+    assert.equal(runtime.journal.pending, 0, "404 histórico após reupload não deve prender o WAL");
+    assert.equal(runtime.metrics.mediaDownloadFailed, 1);
+    assert.equal(runtime.journal.healthy, true);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+
+test("mantém falha transitória de rede no WAL para nova tentativa de mídia", async () => {
+  const { runtime, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [SECOND_ID]: SECOND_PHONE },
+    downloadMedia: async () => {
+      throw Object.assign(new Error("temporary media gateway failure"), { status: 503 });
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  session.socket = createFakeSocket();
+  session.socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  const message = {
+    key: { remoteJid: "5547991234567@s.whatsapp.net", id: "MEDIA-HISTORY-503", fromMe: false },
+    messageTimestamp: 1796122800,
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        fileLength: 128,
+        fileName: "temporario.jpg",
+        mediaKey: Buffer.alloc(32),
+      },
+    },
+  };
+
+  try {
+    await runtime.ingest(session, [message], "history");
+    assert.equal(await waitFor(() => supabase.mediaStatuses.length > 0), true);
+    assert.equal(supabase.mediaStatuses[0].status, "failed");
+    assert.equal(runtime.journal.pending, 1, "503 deve permanecer recuperável no WAL");
+    assert.equal(runtime.metrics.mediaDownloadFailed, 1);
+  } finally {
+    await runtime.shutdown();
   }
 });
