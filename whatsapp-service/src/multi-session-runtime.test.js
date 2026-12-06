@@ -3236,6 +3236,7 @@ test("mantém falha transitória de rede no WAL para nova tentativa de mídia", 
   } finally {
     await runtime.shutdown();
   }
+});
 
 describe("readMessages (recibos de leitura, #130)", () => {
   function makeConnectedSocket(overrides = {}) {
