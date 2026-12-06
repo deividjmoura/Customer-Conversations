@@ -110,7 +110,7 @@ test("diagnóstico reconhece mediaKey Uint8Array e objeto numérico legado sem e
 test("diagnóstico encontra mediaKey em wrappers V2Extension e deviceSentMessage", () => {
   for (const wrapper of ["viewOnceMessageV2Extension", "deviceSentMessage"]) {
     const result = mediaFailureDiagnostic(new Error("failure"), "download", {
-      message: { [wrapper]: { message: { imageMessage: { mediaKey: Buffer.alloc(32) } } },
+      message: { [wrapper]: { message: { imageMessage: { mediaKey: Buffer.alloc(32) } } } },
     });
     assert.equal(result.mediaKeyKind, "buffer");
     assert.equal(result.mediaKeyLength, 32);
