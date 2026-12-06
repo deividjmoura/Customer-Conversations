@@ -78,6 +78,24 @@ test("message fallback unwraps viewOnceMessageV2Extension and deviceSentMessage"
   }
 });
 
+test("message fallback unwraps deeply nested Baileys containers", () => {
+  const expired = "/v/media?oe=" + past;
+  const message = {
+    message: {
+      ephemeralMessage: { message: {
+        viewOnceMessage: { message: {
+          viewOnceMessageV2: { message: {
+            viewOnceMessageV2Extension: { message: {
+              deviceSentMessage: { message: { imageMessage: { directPath: expired } } },
+            } },
+          } },
+        } },
+      } },
+    },
+  };
+  assert.equal(isExpiredMediaLinkError({}, message), true);
+});
+
 test("patch is idempotent", () => {
   const first = patchSource(fixture());
   const second = patchSource(first.source);
