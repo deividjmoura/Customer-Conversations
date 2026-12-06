@@ -57,6 +57,53 @@ describe("Dialog browser history", () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeTruthy();
   });
   
+  it("mantém o diálogo de pareamento aberto ao trocar a partir de Gerenciar conexões", async () => {
+    function PairingTransitionHarness() {
+      const [connectionsOpen, setConnectionsOpen] = useState(true);
+      const [pairingOpen, setPairingOpen] = useState(false);
+      const skipHistoryBackOnCloseRef = useRef(false);
+      return (
+        <>
+          <Dialog
+            open={connectionsOpen}
+            onClose={() => setConnectionsOpen(false)}
+            skipHistoryBackOnCloseRef={skipHistoryBackOnCloseRef}
+            title="Conexões WhatsApp"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                skipHistoryBackOnCloseRef.current = true;
+                setConnectionsOpen(false);
+                setPairingOpen(true);
+              }}
+            >
+              Nova conexão
+            </button>
+          </Dialog>
+          <Dialog
+            open={pairingOpen}
+            onClose={() => setPairingOpen(false)}
+            title="Conectar WhatsApp"
+          >
+            Código de pareamento
+          </Dialog>
+        </>
+      );
+    }
+
+    await act(async () => root.render(<PairingTransitionHarness />));
+    const trigger = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.includes("Nova conexão"));
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain("Conectar WhatsApp");
+    expect(document.body.textContent).toContain("Código de pareamento");
+    expect(window.history.state.__ccDialogHistoryId).toBeTruthy();
+  });
+
   it("mantém o diálogo de conexões aberto e limpa a entrada do modal pai na transição", async () => {
     function TransitionHarness() {
       const [settingsOpen, setSettingsOpen] = useState(true);
