@@ -1132,8 +1132,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       setPairingTtl(Math.max(1, expires));
       setPairingExpiresAt(Date.now() + Math.max(1, expires) * 1000);
       if (result.connectionId) setPairedConnectionId(result.connectionId);
+      // Atualiza a lista sem revalidar a página: router.refresh() pode alterar
+      // a key do DashboardShell após o cadastro e desmontar o diálogo, apagando
+      // o código recém-exibido antes de o usuário conseguir copiá-lo.
       void refreshConnectionsLive();
-      router.refresh();
     } catch (err) {
       setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
     } finally {
