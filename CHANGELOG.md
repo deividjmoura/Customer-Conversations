@@ -30,6 +30,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
 
 ### Added
+- Seleção múltipla de conversas na lista lateral (pressione e segure ou o atalho "Selecionar") e ação "Marcar como lidas" em lote, atualizando os indicadores sem recarregar a página; o Quadro (Kanban) ganha um retorno visível à caixa de conversas em desktop e mobile.
+- Confirmações de leitura (read receipts) opcionais por conexão, desligadas por padrão: uma tomada na lista de conexões ativa o envio da confirmação de leitura ao WhatsApp quando uma conversa é aberta no painel. A leitura interna funciona independentemente; enquanto a opção está desligada, nada é enviado.
 - Indicadores acessíveis e animados durante o carregamento inicial do painel e do histórico de mensagens, com texto explícito de carregamento.
 - Testes locais HTTP da implementação instalada da Baileys para 404, 410, 403 expirado, 403 não expirado e 500; sem sessão WhatsApp, conta ou dados reais.
 - WAL criptografado preserva `Uint8Array` como bytes Base64 e recupera objetos numéricos legados somente no campo `mediaKey` de 32 bytes; logs distinguem `DECRYPTION_ERROR` e o formato/tamanho da chave sem expor seu conteúdo.

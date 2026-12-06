@@ -16,7 +16,7 @@ const TOKEN = "secret-pairing-token";
 const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 
 function createFakeRuntime() {
-  const calls = { pairing: [], send: [], sendMedia: [], status: [], organizationPurges: [] };
+  const calls = { pairing: [], send: [], sendMedia: [], status: [], readMessages: [], organizationPurges: [] };
   let pairingBehavior = async (connectionId, phone) => ({
     code: `CODE-${phone.slice(-4)}`,
     expiresInSeconds: 60,
@@ -69,6 +69,10 @@ function createFakeRuntime() {
     async sendMedia(connectionId, phone, payload) {
       calls.sendMedia.push({ connectionId, phone, payload });
       return { messageId: `MEDIA-${calls.sendMedia.length}`, mediaStored: true };
+    },
+    async readMessages(connectionId, messages) {
+      calls.readMessages.push({ connectionId, messages });
+      return { sent: messages.length, skipped: null };
     },
     async purgeOrganizationConnections(organizationId, connections) {
       calls.organizationPurges.push({ organizationId, connections });
@@ -615,6 +619,53 @@ test("/ready reflete prontidão (200 vs 503), /diagnostics exige token e x-reque
     const diagAuth = await call(server, "/diagnostics", { method: "GET" });
     assert.equal(diagAuth.status, 200);
     assert.equal(diagAuth.payload.instanceId, "replica-1");
+  } finally {
+    server.close();
+  }
+});
+
+test("roteia POST /connections/:id/read-messages e repassa chaves ao runtime", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload: body } = await call(server, `/connections/${SECOND_ID}/read-messages`, {
+      body: {
+        messages: [
+          { remoteJid: "5511999999999@s.whatsapp.net", id: "m1" },
+          { remoteJid: "5511888888888@s.whatsapp.net", id: "m2", participant: "5511777777777@s.whatsapp.net" },
+        ],
+      },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.accepted, true);
+    assert.equal(body.sent, 2);
+    assert.equal(runtime.calls.readMessages.length, 1);
+    assert.equal(runtime.calls.readMessages[0].connectionId, SECOND_ID);
+    assert.equal(runtime.calls.readMessages[0].messages.length, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("/connections/:id/read-messages aceita corpo vazio sem chamar o runtime", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status, payload: body } = await call(server, `/connections/${SECOND_ID}/read-messages`, { body: {} });
+    assert.equal(status, 200);
+    assert.equal(body.skipped, "empty");
+    assert.equal(runtime.calls.readMessages.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("/connections/:id/read-messages rejeita método incorreto", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const { status } = await call(server, `/connections/${SECOND_ID}/read-messages`, { method: "GET" });
+    assert.equal(status, 405);
   } finally {
     server.close();
   }

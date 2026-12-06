@@ -47,7 +47,7 @@ export async function getConnectionOverview(
   const { data, error } = await supabase
     .from("whatsapp_connections")
     .select(
-      "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, disconnected_at, deletion_requested_at, sellers ( name )",
+      "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, send_read_receipts, disconnected_at, deletion_requested_at, sellers ( name )",
     )
     .order("created_at", { ascending: true });
 

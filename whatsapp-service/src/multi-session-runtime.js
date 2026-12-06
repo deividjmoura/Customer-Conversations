@@ -3957,6 +3957,72 @@ export class MultiSessionRuntime {
     return session.status();
   }
 
+  /**
+   * Envia confirmações de leitura (receipt nodes) para as chaves informadas.
+   *
+   * Só opera quando a conexão ativa a opção `send_read_receipts`. É melhor
+   * esforço e nunca bloqueia a fila: uma falha é relatada, não propagada como
+   * erro de envio, e chaves inválidas são ignoradas individualmente.
+   */
+  async readMessages(connectionId, messages) {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return { sent: 0, skipped: "empty" };
+    }
+    const session = this.getSession(connectionId);
+    const socket = session.socket;
+    if (!socket?.user) {
+      return { sent: 0, skipped: "not_connected", reason: "session_not_connected" };
+    }
+
+    const valid = [];
+    for (const item of messages) {
+      if (
+        !item ||
+        typeof item.remoteJid !== "string" ||
+        !item.remoteJid ||
+        typeof item.id !== "string" ||
+        !item.id
+      ) {
+        continue;
+      }
+      const key = { remoteJid: item.remoteJid, id: item.id };
+      if (item.participant && typeof item.participant === "string" && item.participant) {
+        key.participant = item.participant;
+      }
+      valid.push(key);
+    }
+    if (valid.length === 0) {
+      return { sent: 0, skipped: "invalid_keys" };
+    }
+
+    // A opção deve estar ativa para a conexão; o default é off.
+    let enabled = false;
+    try {
+      enabled = (await this.supabase.getReadReceiptsEnabled(connectionId)) === true;
+    } catch {
+      // Falha de leitura da configuração: não enviar, não bloquear.
+      enabled = false;
+    }
+    if (!enabled) {
+      return { sent: 0, skipped: "disabled" };
+    }
+
+    try {
+      if (typeof socket.readMessages === "function") {
+        socket.readMessages(valid);
+      } else {
+        return { sent: 0, skipped: "not_supported" };
+      }
+      return { sent: valid.length, skipped: null };
+    } catch (error) {
+      this.logger.warn(
+        `Failed to send read receipts for connection ${connectionId}: ${String(error?.message ?? error)}`,
+        "Read receipt send failed.",
+      );
+      return { sent: 0, skipped: "error", reason: String(error?.message ?? error) };
+    }
+  }
+
   async disconnect(connectionId) {
     return this.getSession(connectionId).disconnect();
   }
