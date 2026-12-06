@@ -30,6 +30,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Diagnósticos repetidos de falha de mídia/persistência são limitados por conexão e categoria, com contagem de eventos suprimidos, evitando que uma sincronização histórica esgote o limite de logs do Railway.
 
 ### Added
+- Cobertura de UI para grupos e listas de transmissão no inbox: classificação (`@g.us`/`@broadcast`), rótulos "Grupo"/"Transmissão", filtro da aba Grupos e garantia de que nenhum telefone E.164 é inventado para chats coletivos.
 - Seleção múltipla de conversas na lista lateral (pressione e segure ou o atalho "Selecionar") e ação "Marcar como lidas" em lote, atualizando os indicadores sem recarregar a página; o Quadro (Kanban) ganha um retorno visível à caixa de conversas em desktop e mobile.
 - Confirmações de leitura (read receipts) opcionais por conexão, desligadas por padrão: uma tomada na lista de conexões ativa o envio da confirmação de leitura ao WhatsApp quando uma conversa é aberta no painel. A leitura interna funciona independentemente; enquanto a opção está desligada, nada é enviado.
 - Indicadores acessíveis e animados durante o carregamento inicial do painel e do histórico de mensagens, com texto explícito de carregamento.
