@@ -383,7 +383,24 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         ),
       );
       try {
-        const unreadCount = await markConversationRead(id, fetch, conversationConnection(id));
+        // Chaves Baileys das mensagens de entrada já carregadas: somente
+        // estas recebem confirmação de leitura externa, para não reenviar
+        // recibos de mensagens lidas anteriormente.
+        const conversation = conversationsRef.current.find((item) => item.id === id);
+        const inboundMessages = (messagesRef.current[id] ?? [])
+          .filter((message) => message.direction === "inbound" && typeof message.external_message_id === "string")
+          .map((message) => ({
+            remoteJid: conversation?.chat_jid ?? "",
+            id: message.external_message_id as string,
+            participant: message.sender_jid ?? null,
+          }))
+          .filter((key) => key.remoteJid !== "" && key.id !== "");
+        const unreadCount = await markConversationRead(
+          id,
+          fetch,
+          conversationConnection(id),
+          ...(inboundMessages.length > 0 ? [inboundMessages] : []),
+        );
         setConversations((previous) =>
           previous.map((conversation) =>
             conversation.id === id
@@ -394,6 +411,61 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       } catch {
         router.refresh();
       }
+    },
+    [data.mode, router, canAct, conversationConnection],
+  );
+
+  const markReadMany = useCallback(
+    async (ids: string[]) => {
+      if (data.mode !== "supabase") return { succeeded: [], failed: ids };
+      const valid = ids.filter((id) => canAct(id));
+      if (valid.length === 0) return { succeeded: [], failed: ids };
+      // Guarda os contadores anteriores para reversão em falha parcial:
+      // conversas que falharem não podem permanecer mostradas como lidas.
+      const previous = new Map<string, number>();
+      for (const id of valid) {
+        const conv = conversationsRef.current.find((c) => c.id === id);
+        previous.set(id, conv?.unread_count ?? 0);
+      }
+      // Otimista: zera os contadores das selecionadas imediatamente.
+      setConversations((previousConversations) =>
+        previousConversations.map((conversation) =>
+          valid.includes(conversation.id) && conversation.unread_count !== 0
+            ? { ...conversation, unread_count: 0 }
+            : conversation,
+        ),
+      );
+      // Marca cada conversa como lida; o envio de recibos externos só ocorre
+      // ao abrir a conversa (mensagens já carregadas). Em lote, apenas zera o
+      // contador interno. Falhas são isoladas por conversa para que uma falha
+      // parcial não deixe conversas como lidas sem terem sido atualizadas.
+      const succeeded: string[] = [];
+      const failed: string[] = [];
+      await Promise.all(
+        valid.map(async (id) => {
+          try {
+            await markConversationRead(id, fetch, conversationConnection(id));
+            succeeded.push(id);
+          } catch {
+            failed.push(id);
+          }
+        }),
+      );
+      if (failed.length > 0) {
+        // Reverte o contador das que falharam e refresca o estado persistido.
+        setConversations((previousConversations) =>
+          previousConversations.map((conversation) =>
+            failed.includes(conversation.id)
+              ? {
+                  ...conversation,
+                  unread_count: previous.get(conversation.id) ?? conversation.unread_count,
+                }
+              : conversation,
+          ),
+        );
+        router.refresh();
+      }
+      return { succeeded, failed };
     },
     [data.mode, router, canAct, conversationConnection],
   );
@@ -1427,6 +1499,28 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                   <span className="text-xs font-medium">Sair</span>
                 </button>
               </div>
+              <div
+                data-testid="desktop-board-toolbar"
+                className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-4 hidden md:flex"
+              >
+                <button
+                  type="button"
+                  aria-label="Voltar para a caixa de conversas"
+                  onClick={() => {
+                    setBoardOpen(false);
+                    setSelectedId(null);
+                    setInfoOpen(false);
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-md text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                  <span className="text-sm font-medium">Conversas</span>
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-ink">
+                  <Columns3 className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="truncate text-sm font-semibold">Quadro de atendimento</span>
+                </div>
+              </div>
               <div className="min-h-0 min-w-0 flex-1">
               <ConversationBoard
                 groups={groups}
@@ -1455,7 +1549,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
             <>
             <SidebarConversations key={presentationKey} conversations={filteredConversations} tags={tags} archived={Boolean(data.archived)} onOpenArchived={() => navigatePhoneScope(phoneScope, !Boolean(data.archived))} selectedId={selectedId}
               search={filters.search} onSearchChange={handleInboxSearch}
-              onSelect={handleSelect} onOpenInfo={openContactInfo} onArchive={(id) => void handleArchive(id)} onMarkUnread={(id) => void handleMarkUnread(id)}
+              onSelect={handleSelect} onOpenInfo={openContactInfo} onArchive={(id) => void handleArchive(id)} onMarkUnread={(id) => void handleMarkUnread(id)} onMarkReadMany={(ids) => markReadMany(ids)}
               presentation={presentation} onTogglePreference={togglePreference} hiddenOnMobile={selectedId !== null}
               onOpenBoard={() => { setBoardOpen(true); setSelectedId(null); setInfoOpen(false); }} />
             {selectedId === null ? <ChatHistory empty /> : <div

@@ -154,6 +154,12 @@ export function createSupabaseRpc(config) {
         p_connection_id: connectionId,
       });
     },
+    getReadReceiptsEnabled(connectionId = config.connectionId) {
+      // Opção de envio de confirmações de leitura da conexão (padrão: off).
+      return rpc("get_whatsapp_connection_read_receipts", {
+        p_connection_id: connectionId,
+      });
+    },
     async ingest(connectionId, event) {
       const payload = {
         p_connection_id: connectionId,

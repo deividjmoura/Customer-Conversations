@@ -253,7 +253,15 @@ export type ServiceActionOptions = {
  */
 export async function callConnectionService(
   connectionId: string,
-  action: "pairing" | "status" | "reconnect" | "disconnect" | "reset" | "delete-registration" | "purge",
+  action:
+    | "pairing"
+    | "status"
+    | "reconnect"
+    | "disconnect"
+    | "reset"
+    | "delete-registration"
+    | "purge"
+    | "read-messages",
   { body, timeoutMs = 30_000, allowLegacyFallback = false }: ServiceActionOptions = {},
 ): Promise<ServiceActionResult> {
   const { url, token, defaultConnectionId } = getServiceConfig();
@@ -320,6 +328,39 @@ export async function callConnectionService(
     logSanitizedNetworkFailure(action, connectionId, classification);
     return unreachableResult(classification);
   }
+}
+
+/**
+ * Envia confirmações de leitura ao WhatsApp para as mensagens informadas.
+ * Melhor esforço: uma falha do serviço nunca impede a leitura interna do
+ * painel (o contador de não lidas é atualizado independentemente).
+ *
+ * Cada item é uma chave Baileys: `{ remoteJid, id, participant? }`.
+ * Apenas as chaves explicitamente informadas recebem recibo, para não
+ * reenviar recibos de mensagens já lidas.
+ */
+export async function sendConnectionReadReceipts(
+  connectionId: string,
+  messages: Array<{ remoteJid: string; id: string; participant?: string | null }>,
+): Promise<ServiceActionResult> {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return { ok: true, status: 200, data: { sent: 0, skipped: true } };
+  }
+  const valid = messages.filter(
+    (item) =>
+      item &&
+      typeof item.remoteJid === "string" &&
+      item.remoteJid.trim() !== "" &&
+      typeof item.id === "string" &&
+      item.id.trim() !== "",
+  );
+  if (valid.length === 0) {
+    return { ok: true, status: 200, data: { sent: 0, skipped: true } };
+  }
+  return callConnectionService(connectionId, "read-messages", {
+    body: { messages: valid },
+    timeoutMs: 10_000,
+  });
 }
 
 /** Consulta agregada usada pelo painel de conexões. */

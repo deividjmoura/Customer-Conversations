@@ -15,6 +15,7 @@ import { PhoneIcon, PlugIcon, PlusIcon } from "@/components/ui/icons";
 import { ConnectionDeleteControl } from "./connection-delete-control";
 import { ConnectionResetControl } from "./connection-reset-control";
 import { ConnectionRenameControl } from "./connection-rename-control";
+import { ConnectionReadReceiptsControl } from "./connection-read-receipts-control";
 
 interface ConnectionsPanelProps {
   open: boolean;
@@ -311,6 +312,8 @@ export function ConnectionsContent({
                       </Button>
                     </>
                   )}
+
+                  <ConnectionReadReceiptsControl connection={connection} onChanged={onChanged} />
 
                   <ConnectionRenameControl connection={connection} onRenamed={onChanged} />
 

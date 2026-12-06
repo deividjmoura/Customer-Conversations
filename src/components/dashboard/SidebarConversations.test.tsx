@@ -15,6 +15,7 @@ function renderSidebar(archived = false) {
       onOpenInfo={vi.fn()}
       onArchive={vi.fn()}
       onMarkUnread={vi.fn()}
+      onMarkReadMany={vi.fn()}
       presentation={EMPTY_INBOX_PRESENTATION}
       onTogglePreference={vi.fn()}
       onOpenBoard={vi.fn()}
