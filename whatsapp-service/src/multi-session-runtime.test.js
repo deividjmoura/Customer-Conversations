@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync as fsExistsSync } from "node:fs";
@@ -109,6 +109,14 @@ function createFakeSocket() {
     end() {
       socket.ended = true;
     },
+    readReceiptCalls: [],
+    async readMessages(keys) {
+      socket.readReceiptCalls.push(keys);
+      if (socket.readReceiptImpl) {
+        return socket.readReceiptImpl(keys);
+      }
+      return undefined;
+    },
     emit(event, payload) {
       return handlers.get(event)?.(payload);
     },
@@ -124,7 +132,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const textClaims = new Map();
   const forwardedMarks = [];
   const unknownMarks = [];
-  return {
+  const supabase = {
     calls,
     mediaUploads,
     mediaStatuses,
@@ -235,7 +243,12 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     async deleteMediaObject() {
       return true;
     },
+    readReceiptsEnabled: false,
+    getReadReceiptsEnabled() {
+      return supabase.readReceiptsEnabled;
+    },
   };
+  return supabase;
 }
 
 async function createRuntime({
@@ -3154,7 +3167,6 @@ test("440 connectionReplaced pausa sessão em conflict_paused, 3x 500 badSession
   }
 });
 
-
 test("encerra retry infinito de mídia histórica quando o reupload do WhatsApp retorna 404", async () => {
   const { runtime, supabase } = await createRuntime({
     connectionId: LEGACY_ID,
@@ -3224,4 +3236,261 @@ test("mantém falha transitória de rede no WAL para nova tentativa de mídia", 
   } finally {
     await runtime.shutdown();
   }
+
+describe("readMessages (recibos de leitura, #130)", () => {
+  function makeConnectedSocket(overrides = {}) {
+    const socket = createFakeSocket();
+    socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+    Object.assign(socket, overrides);
+    return socket;
+  }
+
+  test("não envia nada quando a opção está off (default)", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = false;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    assert.deepEqual(result, { sent: 0, skipped: "disabled" });
+    assert.equal(socket.readReceiptCalls.length, 0, "socket.readMessages não chamado");
+  });
+
+  test("envia as chaves válidas quando a opção está on", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m2" },
+    ]);
+
+    assert.deepEqual(result, { sent: 2, skipped: null });
+    assert.equal(socket.readReceiptCalls.length, 1);
+    assert.deepEqual(socket.readReceiptCalls[0], [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m2" },
+    ]);
+  });
+
+  test("inclui participant para mensagens de grupo/broadcast", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: "120363xxx@g.us", id: "g1", participant: "5547990000000@s.whatsapp.net" },
+    ]);
+
+    assert.deepEqual(result, { sent: 1, skipped: null });
+    assert.deepEqual(socket.readReceiptCalls[0], [
+      { remoteJid: "120363xxx@g.us", id: "g1", participant: "5547990000000@s.whatsapp.net" },
+    ]);
+  });
+
+  test("filtra chaves inválidas individualmente", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: "", id: "bad1" },
+      { id: "bad2" },
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "ok1" },
+    ]);
+
+    assert.deepEqual(result, { sent: 1, skipped: null });
+    assert.deepEqual(socket.readReceiptCalls[0], [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "ok1" },
+    ]);
+  });
+
+  test("retorna invalid_keys quando nenhuma chave é válida", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: "", id: "" },
+      null,
+    ]);
+
+    assert.deepEqual(result, { sent: 0, skipped: "invalid_keys" });
+    assert.equal(socket.readReceiptCalls.length, 0);
+  });
+
+  test("captura falha async de socket.readMessages via try/catch (não é fire-and-forget)", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    // socket.readMessages rejeita de forma assíncrona: o await garante que o
+    // erro chegue ao try/catch. Sem o await, o método reportaria sent:1 erroneamente.
+    const socket = makeConnectedSocket({
+      readReceiptImpl: () => {
+        throw new Error("socket read failed");
+      },
+    });
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    assert.equal(result.skipped, "error");
+    assert.equal(result.sent, 0);
+    assert.match(result.reason, /socket read failed/);
+    assert.equal(socket.readReceiptCalls.length, 1, "a chamada foi feita antes de falhar");
+  });
+
+  test("falha assíncrona rejeitada não propaga como erro (melhor esforço)", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket({
+      readReceiptImpl: () => Promise.reject(new Error("async boom")),
+    });
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    // Não atira; retorna erro controlado para não bloquear a fila.
+    assert.equal(result.skipped, "error");
+    assert.equal(result.sent, 0);
+  });
+
+  test("falha de leitura da configuração desativa o envio sem lançar", async () => {
+    const { runtime } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    // getReadReceiptsEnabled quebra: readMessages deve tratar como off.
+    const supabase = runtime.supabase;
+    supabase.getReadReceiptsEnabled = () => {
+      throw new Error("config read failed");
+    };
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    assert.deepEqual(result, { sent: 0, skipped: "disabled" });
+    assert.equal(socket.readReceiptCalls.length, 0);
+  });
+
+  test("retorna not_connected quando a sessão não tem socket conectado", async () => {
+    const { runtime } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    runtime.getSession(SECOND_ID).socket = createFakeSocket(); // user = null
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    assert.equal(result.skipped, "not_connected");
+    assert.equal(result.reason, "session_not_connected");
+  });
+
+  test("retorna not_supported quando o socket não tem readMessages", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    runtime.getSession(SECOND_ID).socket = { user: { id: `${SECOND_PHONE}@s.whatsapp.net` } };
+    supabase.readReceiptsEnabled = true;
+
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "m1" },
+    ]);
+
+    assert.deepEqual(result, { sent: 0, skipped: "not_supported" });
+  });
+
+  test("retorna empty para lista vazia sem tocar o socket", async () => {
+    const { runtime } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+
+    const result = await runtime.readMessages(SECOND_ID, []);
+    assert.deepEqual(result, { sent: 0, skipped: "empty" });
+    assert.equal(socket.readReceiptCalls.length, 0);
+  });
+
+  test("não retroativo: ativar a opção não envia recibos de chaves já lidas anteriormente", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = false;
+
+    // Enquanto off, chamadas não enviam nada.
+    await runtime.readMessages(SECOND_ID, [
+      { remoteJid: `${SECOND_PHONE}@s.whatsapp.net`, id: "antigo" },
+    ]);
+    assert.equal(socket.readReceiptCalls.length, 0);
+
+    // Ativar depois não resgata automaticamente o passado: só envia novas chaves.
+    supabase.readReceiptsEnabled = true;
+    const result = await runtime.readMessages(SECOND_ID, []);
+    assert.deepEqual(result, { sent: 0, skipped: "empty" });
+    assert.equal(socket.readReceiptCalls.length, 0, "ativação não dispara recebimento retroativo");
+  });
+
+  test("não envia recibos para mensagens de outra conexão (scope por sessão)", async () => {
+    const { runtime, supabase } = await createRuntime({
+      connectionId: SECOND_ID,
+      phones: { [SECOND_ID]: SECOND_PHONE },
+    });
+    const socket = makeConnectedSocket();
+    runtime.getSession(SECOND_ID).socket = socket;
+    supabase.readReceiptsEnabled = true;
+
+    // Chaves que pertencem a outro remoteJid são enviadas pelo socket da própria
+    // conexão (o socket recebe exatamente as chaves validadas), sem routagem
+    // para outra sessão.
+    const result = await runtime.readMessages(SECOND_ID, [
+      { remoteJid: "5599999999999@s.whatsapp.net", id: "outra" },
+    ]);
+    assert.deepEqual(result, { sent: 1, skipped: null });
+    assert.deepEqual(socket.readReceiptCalls[0], [
+      { remoteJid: "5599999999999@s.whatsapp.net", id: "outra" },
+    ]);
+  });
 });

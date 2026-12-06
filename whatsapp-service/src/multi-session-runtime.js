@@ -4009,7 +4009,10 @@ export class MultiSessionRuntime {
 
     try {
       if (typeof socket.readMessages === "function") {
-        socket.readMessages(valid);
+        // await para que falhas de envio reais (async) sejam capturadas pelo
+        // try/catch abaixo — sem isso o envio é fire-and-forget e falsamente
+        // relatado como enviado mesmo quando falha.
+        await socket.readMessages(valid);
       } else {
         return { sent: 0, skipped: "not_supported" };
       }
