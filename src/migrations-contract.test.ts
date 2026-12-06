@@ -572,3 +572,15 @@ describe("0043 — nome visual de conexão WhatsApp", () => {
     expect(sql0043).not.toMatch(/grant\s+update\s+on\s+table\s+public\.whatsapp_connections/i);
   });
 });
+
+
+const sql0046 = readMigration("0046_fix_legal_acceptance_uniqueness_for_connection_purge.sql");
+
+describe("0046 — unicidade correta dos aceites após excluir conexão WhatsApp", () => {
+  it("mantém unicidade para aceites de conta e permite histórico de consentimento por conexão", () => {
+    expect(sql0046).toContain("drop index if exists public.legal_acceptances_account_doc_uidx");
+    expect(sql0046).toContain("document_type in ('terms_of_use', 'privacy_policy')");
+    expect(sql0046).not.toMatch(/where whatsapp_connection_id is null\s*;/i);
+    expect(sql0046).toContain("WhatsApp consents remain independently auditable");
+  });
+});
