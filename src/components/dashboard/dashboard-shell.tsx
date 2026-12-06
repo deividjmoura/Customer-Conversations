@@ -386,7 +386,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         // Chaves Baileys das mensagens de entrada já carregadas: somente
         // estas recebem confirmação de leitura externa, para não reenviar
         // recibos de mensagens lidas anteriormente.
-        const conversation = conversations.find((item) => item.id === id);
+        const conversation = conversationsRef.current.find((item) => item.id === id);
         const inboundMessages = (messagesRef.current[id] ?? [])
           .filter((message) => message.direction === "inbound" && typeof message.external_message_id === "string")
           .map((message) => ({
@@ -399,7 +399,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           id,
           fetch,
           conversationConnection(id),
-          inboundMessages.length > 0 ? inboundMessages : undefined,
+          ...(inboundMessages.length > 0 ? [inboundMessages] : []),
         );
         setConversations((previous) =>
           previous.map((conversation) =>
@@ -412,7 +412,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         router.refresh();
       }
     },
-    [data.mode, router, canAct, conversationConnection, conversations],
+    [data.mode, router, canAct, conversationConnection],
   );
 
   const markReadMany = useCallback(
