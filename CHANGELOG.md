@@ -11,6 +11,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.
 - Encerra retries de mídia histórica definitivamente indisponível após 404/reupload NOT_FOUND, mantendo falhas transitórias no WAL para recuperação.
 - Recuperação de mídia WhatsApp: desembrulha completamente os payloads aninhados do Baileys (viewOnceMessageV2Extension, deviceSentMessage) e encerra o retry de mídia comprovadamente indisponível (chave ausente, NOT_FOUND, DECRYPTION_ERROR ou 404 histórico após reupload), sem prender a fila com itens irrecuperáveis.
+- Evita renovar/verificar o mesmo refresh token duas vezes em chamadas de API: o middleware deixa a autenticação para o Route Handler, que já valida sessão e CSRF.
 
 ### Fixed
 - Nomes de contatos diretos: além de contatos e chats, o serviço aproveita o pushName/nome comercial verificado das mensagens recebidas em conversas individuais; a sincronização é executada em segundo plano para não atrasar a persistência da mensagem e ignora grupos, transmissões e mensagens enviadas pela própria conta.
