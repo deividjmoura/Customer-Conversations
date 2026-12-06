@@ -28,7 +28,7 @@ export function mediaLinkExpiry(link) {
 
 function findMediaLink(value) {
   let node = value;
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 6; index += 1) {
     const wrapped = node?.ephemeralMessage?.message
       ?? node?.viewOnceMessage?.message
       ?? node?.viewOnceMessageV2?.message
