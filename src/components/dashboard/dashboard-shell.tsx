@@ -1132,8 +1132,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       setPairingTtl(Math.max(1, expires));
       setPairingExpiresAt(Date.now() + Math.max(1, expires) * 1000);
       if (result.connectionId) setPairedConnectionId(result.connectionId);
+      // Atualiza somente a lista em memória. router.refresh() pode revalidar os
+      // dados do dashboard, remontar o shell e apagar o código recém-gerado antes
+      // de o usuário conseguir copiá-lo e inseri-lo no WhatsApp.
       void refreshConnectionsLive();
-      router.refresh();
     } catch (err) {
       setPairingError(err instanceof Error ? err.message : "Erro ao solicitar o código.");
     } finally {
