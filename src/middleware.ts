@@ -3,18 +3,21 @@ import { updateSession } from "@/lib/supabase/middleware";
 import { isPublicLegalPath } from "@/lib/legal/supplier";
 
 export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // Cada Route Handler valida sua própria sessão/CSRF. Não execute getUser()
+  // novamente no middleware: duas renovações concorrentes com o mesmo cookie
+  // podem disputar a rotação do refresh token.
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return NextResponse.next({ request });
+  }
+
   const { response, supabase, user } = await updateSession(request);
 
   // Modo demo: nenhuma proteção (dados fictícios).
   if (!supabase) return response;
 
-  const { pathname, search } = request.nextUrl;
-
-  // Rotas de API validam autenticação/CSRF por conta própria e retornam JSON (401/403/503),
-  // nunca redirecionamentos HTML para /login.
-  if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return response;
-  }
+  const { search } = request.nextUrl;
 
   const isAuthScreen =
     pathname === "/login" ||
