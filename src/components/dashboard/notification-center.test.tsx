@@ -40,6 +40,14 @@ describe("NotificationCenter", () => {
     expect(masterSwitch).toBeTruthy();
     expect(masterSwitch.getAttribute("aria-checked")).toBe("true");
 
+    const notificationPanel = document.body.querySelector('[role="dialog"]') as HTMLElement;
+    expect(notificationPanel.className).toContain("max-md:fixed");
+    expect(notificationPanel.className).toContain("max-md:right-2");
+    expect(notificationPanel.className).toContain("max-md:top-[3.5rem]");
+    expect(notificationPanel.className).toContain("max-md:w-[min(21.5rem,calc(100vw-1rem))]");
+    expect(notificationPanel.className).toContain("max-md:max-h-[calc(100dvh-4rem)]");
+    expect(notificationPanel.className).toContain("max-md:overflow-y-auto");
+
     // Desativa notificações
     await act(async () => {
       masterSwitch.click();
