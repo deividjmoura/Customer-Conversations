@@ -19,7 +19,7 @@ export interface SidebarConversationsProps {
   onOpenInfo: (id: string) => void;
   onArchive: (id: string) => void;
   onMarkUnread: (id: string) => void;
-  onMarkReadMany: (ids: string[]) => void;
+  onMarkReadMany: (ids: string[]) => Promise<{ succeeded: string[]; failed: string[] }>;
   presentation: InboxPresentation;
   onTogglePreference: (kind: "pinned" | "muted", id: string) => void;
   onOpenBoard: () => void;
@@ -63,14 +63,23 @@ export function SidebarConversations(props: SidebarConversationsProps) {
       return next;
     });
   };
-  const confirmMarkRead = () => {
+  const confirmMarkRead = async () => {
     const ids = [...selectedIds];
     if (ids.length === 0) {
       exitSelection();
       return;
     }
-    props.onMarkReadMany(ids);
-    exitSelection();
+    const result = await props.onMarkReadMany(ids);
+    // Falha parcial: mantém o modo de seleção com apenas as conversas que
+    // falharam, para que o usuário possa retificar sem perder a capacidade
+    // de corrigir. Só sai do modo quando todas foram marcadas (ou a ação
+    // não reporta falhas, e.g. mocks/ações não-supabase).
+    if (result?.failed?.length) {
+      const failedSet = new Set(result.failed);
+      setSelectedIds(new Set([...selectedIds].filter((id) => failedSet.has(id))));
+    } else {
+      exitSelection();
+    }
   };
 
   // Pressão prolongada (touch) inicia o modo de seleção sem abrir a conversa.

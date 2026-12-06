@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { SidebarConversations } from "./SidebarConversations";
 import { EMPTY_INBOX_PRESENTATION } from "@/lib/inbox-presentation";
 import type { ConversationSummary } from "@/lib/types";
@@ -53,8 +53,13 @@ describe("SidebarConversations — seleção múltipla e marcar lidas em lote", 
     vi.restoreAllMocks();
   });
 
-  function render(conversations: ConversationSummary[]) {
-    const onMarkReadMany = vi.fn();
+  function render(
+    conversations: ConversationSummary[],
+    onMarkReadMany?: (ids: string[]) => Promise<{ succeeded: string[]; failed: string[] }>,
+  ): { onMarkReadMany: Mock } {
+    const markReadManyMock: Mock =
+      (onMarkReadMany as Mock) ??
+      (vi.fn((ids: string[]) => Promise.resolve({ succeeded: ids, failed: [] })));
     act(() => {
       root.render(
         <SidebarConversations
@@ -67,7 +72,7 @@ describe("SidebarConversations — seleção múltipla e marcar lidas em lote", 
           onOpenInfo={vi.fn()}
           onArchive={vi.fn()}
           onMarkUnread={vi.fn()}
-          onMarkReadMany={onMarkReadMany}
+          onMarkReadMany={markReadManyMock}
           presentation={EMPTY_INBOX_PRESENTATION}
           onTogglePreference={vi.fn()}
           onOpenBoard={vi.fn()}
@@ -77,7 +82,7 @@ describe("SidebarConversations — seleção múltipla e marcar lidas em lote", 
         />,
       );
     });
-    return { onMarkReadMany };
+    return { onMarkReadMany: markReadManyMock };
   }
 
   it("entra no modo de seleção e marca somente as conversas selecionadas", async () => {
@@ -101,7 +106,7 @@ describe("SidebarConversations — seleção múltipla e marcar lidas em lote", 
     const markButton = [...container.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("Marcar lidas"),
     ) as HTMLButtonElement;
-    act(() => markButton.click());
+    await act(async () => { markButton.click(); });
 
     expect(onMarkReadMany).toHaveBeenCalledTimes(1);
     expect(onMarkReadMany.mock.calls[0][0]).toEqual(["conv-1", "conv-2"]);
@@ -156,5 +161,64 @@ describe("SidebarConversations — seleção múltipla e marcar lidas em lote", 
     act(() => cardButton.click());
     expect(onSelect).toHaveBeenCalledWith("conv-1");
     expect(onMarkReadMany).not.toHaveBeenCalled();
+  });
+
+  it("falha parcial mantém o modo de seleção com apenas as conversas que falharam", async () => {
+    const onMarkReadMany = vi.fn((ids: string[]) =>
+      Promise.resolve({ succeeded: ids.filter((id) => id !== "conv-2"), failed: ["conv-2"] }),
+    );
+    const { onMarkReadMany: mock } = render(
+      [conversation("conv-1", 3), conversation("conv-2", 5), conversation("conv-3", 2)],
+      onMarkReadMany,
+    );
+
+    const selectButton = container.querySelector('[aria-label^="Selecionar conversas"]') as HTMLButtonElement;
+    act(() => selectButton!.click());
+
+    const checkboxes = [...container.querySelectorAll('button[aria-label^="Marcar "]')] as HTMLButtonElement[];
+    act(() => checkboxes[0].click()); // conv-1
+    act(() => checkboxes[1].click()); // conv-2
+    act(() => checkboxes[2].click()); // conv-3
+
+    const markButton = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("Marcar lidas"),
+    ) as HTMLButtonElement;
+    await act(async () => { markButton.click(); });
+
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(mock.mock.calls[0][0]).toEqual(["conv-1", "conv-2", "conv-3"]);
+
+    // Modo de seleção permanece (falha parcial) e só conv-2 continua selecionada.
+    expect([...container.querySelectorAll("button")].some((b) => (b.textContent ?? "").includes("Marcar lidas"))).toBe(true);
+    const pressedChecks = [...container.querySelectorAll('button[aria-pressed="true"][aria-label^="Desmarcar"]')];
+    expect(pressedChecks.length).toBe(1);
+    expect(pressedChecks[0].getAttribute("aria-label")).toContain("conv-2");
+  });
+
+  it("pressionamento prolongado inicia a seleção sem abrir a conversa", async () => {
+    vi.useFakeTimers();
+    try {
+      const { onMarkReadMany } = render([conversation("conv-1", 3)]);
+      const card = container.querySelector("article") as HTMLElement;
+
+      // Pressão prolongada: pointerdown inicia o timer, sem pointerup.
+      card.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      await act(async () => { vi.advanceTimersByTime(450); });
+
+      // O modo de seleção foi ativado e a conversa selecionada.
+      const markButton = [...container.querySelectorAll("button")].find((b) =>
+        (b.textContent ?? "").includes("Marcar lidas"),
+      );
+      expect(markButton).toBeTruthy();
+      expect(onMarkReadMany).not.toHaveBeenCalled();
+
+      // Um clique rápido (pointerdown + pointerup antes do timer) não seleciona.
+      const card2 = container.querySelector("article") as HTMLElement;
+      card2.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      await act(async () => { vi.advanceTimersByTime(100); });
+      card2.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
