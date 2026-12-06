@@ -125,3 +125,52 @@ jobs:
           node supabase/rls-audit/organization-deletion-audit.mjs
           node supabase/rls-audit/auth-provisioning-audit.mjs
           node supabase/rls-audit/outbound-text-idempotency-audit.mjs
+
+  docker-build:
+    name: Docker build (whatsapp-baileys)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build whatsapp-baileys image from production Dockerfile
+        uses: docker/build-push-action@v6
+        with:
+          context: ./whatsapp-service
+          file: ./whatsapp-service/Dockerfile
+          load: true
+          tags: whatsapp-baileys:lockfile-fix
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify npm ci ran from lockfile (libsignal pinned to 6.0.0)
+        run: |
+          version=$(docker run --rm whatsapp-baileys:lockfile-fix \
+            node -e 'console.log(require("./node_modules/libsignal/package.json").version)')
+          echo "libsignal installed version: $version"
+          test "$version" = "6.0.0" || { echo "FAIL: libsignal is '$version', expected 6.0.0"; exit 1; }
+
+      - name: Verify libsignal security patch applied to all protected files
+        run: |
+          docker run --rm whatsapp-baileys:lockfile-fix sh -c '
+            marker="CUSTOMER_CONVERSATIONS: redact libsignal console diagnostics"
+            for f in curve.js queue_job.js session_builder.js session_cipher.js session_record.js; do
+              if ! grep -q "$marker" "node_modules/libsignal/src/$f"; then
+                echo "FAIL: $f missing security patch marker"; exit 1;
+              fi
+            done
+            echo "OK: all 5 libsignal protected files carry the diagnostics-redaction patch"
+          '
+
+      - name: Verify service starts without error
+        run: |
+          timeout 25 docker run --rm -e LOG_LEVEL=info whatsapp-baileys:lockfile-fix > /tmp/svc.log 2>&1 || true
+          if grep -q "WhatsApp control API listening on port 8080" /tmp/svc.log; then
+            echo "OK: service started and listened on 8080 without error"
+          else
+            echo "FAIL: service did not start listening on 8080"
+            cat /tmp/svc.log
+            exit 1
+          fi
