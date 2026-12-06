@@ -12,6 +12,48 @@ create unique index legal_acceptances_account_doc_uidx
   where whatsapp_connection_id is null
     and document_type <> 'whatsapp_connection_consent';
 
+create or replace function private.insert_validated_signup_consents(
+  p_user_id uuid,
+  p_organization_id uuid,
+  p_terms_version text,
+  p_privacy_version text,
+  p_accepted_at timestamptz
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  insert into public.legal_acceptances (
+    user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
+  ) values (
+    p_user_id, p_organization_id, 'terms_of_use', p_terms_version, 'account_signup',
+    pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
+    p_accepted_at
+  )
+  on conflict (user_id, organization_id, document_type, document_version)
+    where whatsapp_connection_id is null
+      and document_type <> 'whatsapp_connection_consent'
+  do nothing;
+
+  insert into public.legal_acceptances (
+    user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
+  ) values (
+    p_user_id, p_organization_id, 'privacy_policy', p_privacy_version, 'account_signup',
+    pg_catalog.jsonb_build_object('source', 'email_signup_confirmation'),
+    p_accepted_at
+  )
+  on conflict (user_id, organization_id, document_type, document_version)
+    where whatsapp_connection_id is null
+      and document_type <> 'whatsapp_connection_consent'
+  do nothing;
+end;
+$;
+
+revoke all on function private.insert_validated_signup_consents(uuid, uuid, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
+
 create or replace function public.record_legal_acceptance(
   p_document_type text,
   p_document_version text,
