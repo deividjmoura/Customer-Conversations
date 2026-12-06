@@ -582,5 +582,9 @@ describe("0046 — unicidade correta dos aceites após excluir conexão WhatsApp
     expect(sql0046).toContain("document_type in ('terms_of_use', 'privacy_policy')");
     expect(sql0046).not.toMatch(/where whatsapp_connection_id is null\s*;/i);
     expect(sql0046).toContain("WhatsApp consents remain independently auditable");
+    expect(sql0046).toContain("create or replace function public.record_legal_acceptance(");
+    expect(sql0046).toContain("and document_type in ('terms_of_use', 'privacy_policy')");
+    expect(sql0046).not.toContain("where whatsapp_connection_id is null
+    do nothing");
   });
 });
