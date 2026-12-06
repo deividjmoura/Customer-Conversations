@@ -56,10 +56,18 @@ node scripts/backup-production.mjs --include-storage --verify
 
 O arquivo contém:
 
-- Dump PostgreSQL custom format dos schemas `public` e `private`.
+- Dump PostgreSQL custom format dos schemas próprios do projeto (`public` e `private`), feito **por exclusão** dos schemas gerenciados pelo Supabase (`auth`, `storage`, `realtime`, `graphql`, `net`, `pgbouncer`). O dump por exclusão evita nomear `public` explicitamente, o que faria o `pg_dump` emitir `CREATE SCHEMA public` e o `pg_restore` sair com código 1 (erro não fatal, mas que quebra uma restauração estrita) ao restaurar em um banco novo, que já possui `public` por padrão.
 - Arquivo do volume existente `/app/data` do serviço `whatsapp-baileys`, incluindo credenciais, WAL e chave local quando presentes.
 - Opcionalmente, objetos do bucket `whatsapp-media` e manifesto com hashes SHA-256.
 
-Não inclui os schemas gerenciados de Supabase Auth, sessões de usuários, nem políticas/configuração do bucket. O manifesto registra essas limitações. A restauração do arquivo criptografado já é comprovada por um teste automático local descartável (`src/lib/backup/backup-restore.test.ts`): o teste executa o fluxo completo de backup, descriptografa, extrai o tar e valida o dump, o volume e o manifesto. A restauração em um projeto substituto de produção (RPO/RTO real) ainda não foi executada e permanece não comprovada.
+Não inclui os schemas gerenciados de Supabase Auth, sessões de usuários, nem políticas/configuração do bucket. O manifesto registra essas limitações. A restauração do arquivo criptografado é comprovada por: (1) um teste automático local descartável (`src/lib/backup/backup-restore.test.ts`), que executa o fluxo completo de backup, descriptografa, extrai o tar e valida o dump, o volume e o manifesto; e (2) um **teste real de restore** em PostgreSQL local descartável, com `pg_dump` usando as flags do script (`--format=custom --no-owner --no-acl` + exclusão dos schemas gerenciados), validado com `pg_restore --list` e restaurado em um banco novo com `pg_restore` **exit 0**, com integridade dos dados verificada (tabelas `public` e `private` restauradas com contagem e conteúdo corretos). A restauração em um projeto substituto de produção (RPO/RTO real) ainda não foi executada e permanece não comprovada; o teste local valida o fluxo de restore e a compatibilidade do dump, não o cutover.
+
+## Restauração (procedure de teste/descartável)
+
+1. Descriptografe o arquivo: `age -d -i <identidade> -o backup.tar.gz <arquivo>.age`.
+2. Extraia: `tar -xzf backup.tar.gz -C <diretório>`.
+3. Crie o banco de destino vazio e restaure o dump: `pg_restore --no-owner --no-acl -d <novo_banco> database.dump`. O dump por exclusão restaura com **exit 0** (sem o erro `CREATE SCHEMA public`).
+4. Restaure o volume WhatsApp (`whatsapp-volume.tar.gz`) no serviço `whatsapp-baileys` após parar a sessão, conforme o runbook de recuperação.
+5. Verifique a integridade: compare contagens e conteúdo das tabelas restauradas contra o original. Use apenas bancos descartáveis para teste; nunca restore em produção sem autorização.
 
 Execute em horário de baixo movimento. A cópia do volume é feita enquanto o serviço está ativo e não interrompe sessões, mas não é um snapshot transacional da plataforma. Guarde o arquivo criptografado e a chave privada em locais separados.

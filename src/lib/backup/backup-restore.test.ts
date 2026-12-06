@@ -51,9 +51,11 @@ describe("production backup restore (disposable local)", () => {
 
     let databaseDumpPath = "";
     let whatsappArchivePath = "";
+    let pgDumpArgs: string[] = [];
     const run: RunFn = async (command, args, options = {}) => {
       switch (command) {
         case "pg_dump": {
+          pgDumpArgs = args;
           const fileIndex = args.indexOf("--file");
           databaseDumpPath = args[fileIndex + 1];
           await writeFile(databaseDumpPath, "FAKE-PG-DUMP-CUSTOM-FORMAT\n");
@@ -122,12 +124,24 @@ describe("production backup restore (disposable local)", () => {
       expect(await readFile(join(restoreDir, "database.dump"), "utf8")).toBe("FAKE-PG-DUMP-CUSTOM-FORMAT\n");
       const manifest = JSON.parse(await readFile(join(restoreDir, "manifest.json"), "utf8")) as {
         formatVersion: number;
-        database: { schemas: string[] };
+        database: { include: string[]; exclude: string[] };
         storage: { included: boolean };
       };
       expect(manifest.formatVersion).toBe(1);
-      expect(manifest.database.schemas).toEqual(["public", "private"]);
+      expect(manifest.database.include).toEqual(["public", "private"]);
+      expect(manifest.database.exclude).toContain("auth");
+      expect(manifest.database.exclude).toContain("storage");
       expect(manifest.storage.included).toBe(false);
+
+      // O dump é feito por exclusão dos schemas gerenciados pelo Supabase,
+      // evitando nomear `public` explicitamente (que faria o pg_dump emitir
+      // `CREATE SCHEMA public` e o pg_restore sair com código 1 em restore).
+      expect(pgDumpArgs).not.toContain("--schema=public");
+      expect(pgDumpArgs).not.toContain("--schema=private");
+      for (const schema of ["auth", "storage", "realtime", "graphql", "net", "pgbouncer"]) {
+        expect(pgDumpArgs).toContain("--exclude-schema");
+        expect(pgDumpArgs).toContain(schema);
+      }
 
       // O volume restaurado contém os arquivos do diretório fictício.
       realTar(["-tzf", join(restoreDir, "whatsapp-volume.tar.gz")]);

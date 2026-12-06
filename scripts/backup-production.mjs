@@ -11,6 +11,22 @@ import { exportStorageBucket, parsePostgresConnectionString } from "../src/lib/b
 
 process.umask(0o077);
 
+// Schemas gerenciados pelo Supabase que NÃO fazem parte do backup do
+// produto. O dump é feito por exclusão: evita nomear o schema `public`
+// explicitamente (o que faria o pg_dump emitir `CREATE SCHEMA public`,
+// falhando -- de forma não fatal -- ao restaurar em um banco novo que
+// já possui o schema public por padrão, fazendo o pg_restore sair com
+// código 1). Mantém `public` e `private` (e quaisquer schemas próprios
+// do projeto) sem a emissão redundante do schema public.
+const SUPABASE_MANAGED_SCHEMAS = [
+  "auth",
+  "storage",
+  "realtime",
+  "graphql",
+  "net",
+  "pgbouncer",
+];
+
 function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
@@ -111,8 +127,7 @@ export async function createProductionBackup({
       "--format=custom",
       "--no-owner",
       "--no-acl",
-      "--schema=public",
-      "--schema=private",
+      ...SUPABASE_MANAGED_SCHEMAS.flatMap((schema) => ["--exclude-schema", schema]),
       "--file",
       databaseDump,
     ], { env: pgEnv });
@@ -158,7 +173,11 @@ export async function createProductionBackup({
       formatVersion: 1,
       createdAt: now.toISOString(),
       projectRef: new URL(supabaseUrl).hostname.split(".")[0],
-      database: { format: "pg_dump custom", schemas: ["public", "private"] },
+      database: {
+        format: "pg_dump custom",
+        include: ["public", "private"],
+        exclude: SUPABASE_MANAGED_SCHEMAS,
+      },
       whatsappVolume: { service: railwayService, environment: railwayEnvironment, dataDir: whatsappDataDir },
       storage: storageManifest,
       restoreLimitations: [
