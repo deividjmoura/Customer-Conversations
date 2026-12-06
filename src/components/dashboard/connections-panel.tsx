@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ConnectionOverview } from "@/lib/types";
 import { ACCOUNT_TYPE_LABELS, CONNECTION_STATUS_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -36,17 +36,29 @@ export function ConnectionsPanel({
   onNewConnection,
   onChanged,
 }: ConnectionsPanelProps) {
+  const skipHistoryBackOnCloseRef = useRef(false);
+  const handleNewConnection = () => {
+    // Ao trocar este diálogo pelo pareamento, não deixe o history.back()
+    // assíncrono do modal atual fechar também o próximo diálogo.
+    skipHistoryBackOnCloseRef.current = true;
+    onNewConnection();
+  };
+  const handlePair = (connection: ConnectionOverview) => {
+    skipHistoryBackOnCloseRef.current = true;
+    onPair(connection);
+  };
   return (
     <Dialog
       className="wa-workspace"
       open={open}
       onClose={onClose}
+      skipHistoryBackOnCloseRef={skipHistoryBackOnCloseRef}
       title="Conexões WhatsApp"
       description="Cada número é uma conexão independente com sessão própria."
       icon={<PlugIcon />}
       size="connections"
       headerActions={
-        <Button size="sm" variant="primary" onClick={onNewConnection}>
+        <Button size="sm" variant="primary" onClick={handleNewConnection}>
           <PlusIcon className="h-4 w-4" />
           Nova conexão
         </Button>
@@ -65,8 +77,8 @@ export function ConnectionsPanel({
       <ConnectionsContent
         connections={connections}
         serviceAvailable={serviceAvailable}
-        onPair={onPair}
-        onNewConnection={onNewConnection}
+        onPair={handlePair}
+        onNewConnection={handleNewConnection}
         onChanged={onChanged}
       />
     </Dialog>
