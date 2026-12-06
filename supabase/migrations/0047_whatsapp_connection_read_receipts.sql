@@ -64,6 +64,7 @@ declare
   v_org uuid;
   v_role text;
   v_deletion_requested_at timestamptz;
+  v_enabled boolean;
 begin
   if auth.uid() is null then
     raise exception 'not_authenticated' using errcode = '42501';
@@ -82,13 +83,18 @@ begin
     raise exception 'connection_not_found' using errcode = 'P0002';
   end if;
 
+  -- A existência e o ownership são validados por FOUND (a select retorna a
+  -- linha quando a conexão existe e pertence à organização). deletion_requested_at
+  -- ser nulo é o caso normal de conexão ativa, então nunca é usado como
+  -- indicador de inexistência.
   select wc.deletion_requested_at
     into v_deletion_requested_at
   from public.whatsapp_connections wc
   where wc.id = p_connection_id
-    and wc.organization_id = v_org;
+    and wc.organization_id = v_org
+  for update;
 
-  if v_deletion_requested_at is null then
+  if not found then
     raise exception 'connection_not_found' using errcode = 'P0002';
   end if;
 
@@ -101,9 +107,9 @@ begin
       updated_at = now()
   where wc.id = p_connection_id
     and wc.organization_id = v_org
-  returning wc.send_read_receipts;
+  returning wc.send_read_receipts into v_enabled;
 
-  return coalesce(found, false);
+  return coalesce(v_enabled, false);
 end;
 $$;
 
