@@ -7,6 +7,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Exclusão individual de conexão: preserva todos os aceites imutáveis de pareamento ao desvincular a conexão, sem colisão com a unicidade dos aceites de conta.
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.
 
 ### Fixed

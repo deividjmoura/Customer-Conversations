@@ -65,6 +65,12 @@ try {
   }
   const sha = "a".repeat(64);
   await c.query("insert into whatsapp_outbound_text_requests (connection_id,request_id,organization_id,payload_sha256) values ($1,gen_random_uuid(),$2,$3),($4,gen_random_uuid(),$2,$3)", [target, F.orgA, sha, other]);
+  // Dois aceites de pareamento: um legado sem vínculo e outro desta conexão.
+  // A FK deve desvincular o segundo sem apagar nem colidir com o primeiro.
+  await c.query(
+    "insert into legal_acceptances (user_id,organization_id,document_type,document_version,acceptance_scope,whatsapp_connection_id,metadata) values ($1,$2,'whatsapp_connection_consent','0.2-draft','whatsapp_pairing',null,'{}'::jsonb),($1,$2,'whatsapp_connection_consent','0.2-draft','whatsapp_pairing',$3,'{}'::jsonb)",
+    [F.uidA, F.orgA, target],
+  );
 
   // ---- Preflight (leitura): admin da mesma org; cross-org e não-admin recusados
   await as("authenticated", F.uidA);
@@ -234,6 +240,7 @@ try {
   check("nenhuma mensagem da alvo", await count("select count(*) n from messages where origin_connection_id=$1", [target]), 0);
   check("nenhum pedido de envio da alvo", await count("select count(*) n from whatsapp_outbound_text_requests where connection_id=$1", [target]), 0);
   check("conexão removida", await count("select count(*) n from whatsapp_connections where id=$1", [target]), 0);
+  check("aceites legais preservados após SET NULL", await count("select count(*) n from legal_acceptances where user_id=$1 and organization_id=$2 and document_type='whatsapp_connection_consent' and whatsapp_connection_id is null", [F.uidA, F.orgA]), 2);
   check("clientes preservados (compartilhado e exclusivo)", await count("select count(*) n from customers where id = any($1::uuid[])", [[shared, solo]]), 2);
   check("outra conexão intacta", await count("select count(*) n from whatsapp_connections where id=$1 and deletion_requested_at is null and auto_connect", [other]), 1);
   check("histórico da outra conexão intacto", await count("select count(*) n from messages where conversation_id=$1", [convOS]), 3);
