@@ -40,7 +40,7 @@ describe("NotificationCenter", () => {
     expect(masterSwitch).toBeTruthy();
     expect(masterSwitch.getAttribute("aria-checked")).toBe("true");
 
-    const notificationPanel = container.querySelector('[role="dialog"]') as HTMLElement;
+    const notificationPanel = document.body.querySelector('[role="dialog"]') as HTMLElement;
     expect(notificationPanel.className).toContain("max-md:fixed");
     expect(notificationPanel.className).toContain("max-md:right-2");
     expect(notificationPanel.className).toContain("max-md:top-[3.5rem]");
