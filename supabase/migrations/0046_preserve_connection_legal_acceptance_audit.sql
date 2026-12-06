@@ -23,7 +23,7 @@ returns void
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $function$
 begin
   insert into public.legal_acceptances (
     user_id, organization_id, document_type, document_version, acceptance_scope, metadata, accepted_at
@@ -49,7 +49,7 @@ begin
       and document_type <> 'whatsapp_connection_consent'
   do nothing;
 end;
-$;
+$function$;
 
 revoke all on function private.insert_validated_signup_consents(uuid, uuid, text, text, timestamptz)
   from public, anon, authenticated, service_role;
