@@ -11,6 +11,7 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.
 - Encerra retries de mídia histórica definitivamente indisponível após 404/reupload NOT_FOUND, mantendo falhas transitórias no WAL para recuperação.
 - Recuperação de mídia WhatsApp: desembrulha completamente os payloads aninhados do Baileys (viewOnceMessageV2Extension, deviceSentMessage) e encerra o retry de mídia comprovadamente indisponível (chave ausente, NOT_FOUND, DECRYPTION_ERROR ou 404 histórico após reupload), sem prender a fila com itens irrecuperáveis.
+- Adiciona exportação manual criptografada do PostgreSQL e do volume WhatsApp existente, com Storage opcional, hashes SHA-256 e verificação local; não cria infraestrutura nem executa backup automaticamente.
 - Otimiza o carregamento inicial do dashboard: paraleliza metadados, elimina a consulta adicional de vínculos de etiquetas, preserva a faixa efetiva padrão de até 1.000 conversas do PostgREST e reduz o trabalho de SSR com renderização progressiva da lista lateral.
 - Evita renovar/verificar o mesmo refresh token duas vezes em chamadas de API: o middleware deixa a autenticação para o Route Handler, que já valida sessão e CSRF.
 
