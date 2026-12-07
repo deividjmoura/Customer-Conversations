@@ -13,9 +13,11 @@ import { cn } from "@/lib/utils";
 import {
   AudioIcon,
   FileIcon,
+  ReplyIcon,
   SendIcon,
   StopIcon,
   TrashIcon,
+  XIcon,
 } from "@/components/ui/icons";
 import { Plus } from "lucide-react";
 import { DropdownMenu } from "@/components/ui/menu";
@@ -41,6 +43,11 @@ interface MessageComposerProps {
   ) => Promise<string | null>;
   centered?: boolean;
   requestScope?: string;
+  /** Mensagem citada na resposta (quote visual). Quando presente, o compositor
+   * mostra o referência (autor + trecho) e o envio cita a mensagem. */
+  repliedTo?: { id: string; senderName: string | null; snippet: string } | null;
+  /** Cancela a resposta em curso (remove a quote do compositor). */
+  onCancelReply?: () => void;
 }
 
 const MAX_TEXTAREA_HEIGHT = 132; // ~6 linhas de 22px
@@ -111,6 +118,8 @@ export function MessageComposer({
   onSendMedia,
   centered = false,
   requestScope = "default",
+  repliedTo,
+  onCancelReply,
 }: MessageComposerProps) {
   const [text, setText] = useState("");
   const [trigger, setTrigger] = useState<QuickReplyTrigger | null>(null);
@@ -551,6 +560,31 @@ export function MessageComposer({
               className="h-full bg-primary transition-[width]"
               style={{ width: `${uploadProgress}%` }}
             />
+          </div>
+        )}
+
+        {repliedTo && (
+          <div
+            data-testid="reply-quote-bar"
+            className="mb-1.5 flex items-start gap-1.5 rounded-xl border border-primary-border bg-primary-tint px-2.5 py-1.5"
+          >
+            <ReplyIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+            <p className="min-w-0 flex-1 text-xs leading-snug">
+              <span className="font-semibold text-primary">
+                {repliedTo.senderName ?? "Participante"}
+              </span>
+              <span className="text-ink-3">: </span>
+              <span className="truncate text-ink-2">{repliedTo.snippet || "(mensagem sem conteúdo visível)"}</span>
+            </p>
+            <button
+              type="button"
+              onClick={onCancelReply}
+              aria-label="Cancelar resposta"
+              title="Cancelar resposta"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-surface hover:text-ink"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 

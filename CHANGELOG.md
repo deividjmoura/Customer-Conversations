@@ -60,6 +60,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Cliente administrativo Supabase exclusivo do servidor (`src/lib/supabase/admin.ts`), usado estritamente pela rota de exclusão definitiva de conexão e pelo consumo server-side de `consume_auth_rate_limit`.
 - Documentação `docs/whatsapp-connection-purge.md` e auditoria PostgreSQL `connection-purge-audit.mjs` no CI e em `npm run test:db`.
 
+- **Responder mensagens com quote visual (#144):** o painel ganha o botão **Responder** ao hover/foco de cada mensagem (desktop) e visível por toque (mobile), com rótulo acessível; o compositor mostra a referência citada (autor + trecho) com cancelamento, e o envio cita a mensagem original via `quotedMessage` do Baileys (`sendMessage` com `options.quoted`). A citação é validada server-side (RPC `authorize_message_reply_reference` sob a organização/conversa) e o vínculo é persistido em `replied_to_message_id` via migration `0048_message_reply.sql` e RPC `mark_baileys_message_replied`. Não regressão do encaminhar existente; mensagens sem metadados de citação enviam sem quote (não inventa referências). Branch `arena/20f255aa-customer-conversations`.
+
 ### Changed
 - O fallback de atualização integral do painel foi reduzido de 20 para 60 segundos e só roda com a aba visível; eventos Realtime continuam atualizando a interface imediatamente.
 - Diálogos participam do histórico nativo do navegador; seletores e menus usam portal e posicionamento fixo para não serem cortados por contêineres com overflow ou pela viewport mobile.

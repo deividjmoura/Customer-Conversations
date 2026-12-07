@@ -936,6 +936,37 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   );
 
   const pendingTextRequests = useRef(new Map<string, { text: string; requestId: string }>());
+
+  // Estado de resposta (reply) por conversa: guarda a mensagem citada para a
+  // quote visual no compositor. O envio cita a mensagem validada pelo backend.
+  const [replyTo, setReplyTo] = useState<Record<string, { id: string; senderName: string | null; snippet: string }>>({});
+
+  const replySnippet = (message: Message): string => {
+    const text = message.content ?? "";
+    const trimmed = text.trim();
+    if (!trimmed) return "";
+    return trimmed.length > 120 ? `${trimmed.slice(0, 120)}…` : trimmed;
+  };
+
+  const startReply = useCallback((conversationId: string, message: Message) => {
+    setReplyTo((prev) => ({
+      ...prev,
+      [conversationId]: {
+        id: message.id,
+        senderName: message.sender_name,
+        snippet: replySnippet(message),
+      },
+    }));
+  }, []);
+
+  const cancelReply = useCallback((conversationId: string) => {
+    setReplyTo((prev) => {
+      if (!prev[conversationId]) return prev;
+      const next = { ...prev };
+      delete next[conversationId];
+      return next;
+    });
+  }, []);
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
       if (!canAct(conversationId)) throw new Error("Conversa fora da conexão selecionada.");
@@ -956,7 +987,11 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(conversationId) },
-        body: JSON.stringify({ text, requestId: pending.requestId }),
+        body: JSON.stringify({
+          text,
+          requestId: pending.requestId,
+          ...(replyTo[conversationId] ? { repliedToMessageId: replyTo[conversationId].id } : {}),
+        }),
         cache: "no-store",
       });
       const result = (await response.json().catch(() => ({}))) as {
@@ -969,13 +1004,14 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
       pendingTextRequests.current.delete(conversationId);
       try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
+      cancelReply(conversationId);
       // O realtime já insere a mensagem no cache assim que o banco confirma.
       // A leitura imediata é best-effort e não deve manter o compositor em
       // estado "enviando" depois do aceite durável do serviço WhatsApp.
       void fetchMessages(conversationId, { force: true });
       scheduleRefresh();
     },
-    [fetchMessages, scheduleRefresh, canAct, conversationConnection],
+    [fetchMessages, scheduleRefresh, canAct, conversationConnection, replyTo, cancelReply],
   );
 
   const handleSendMedia = useCallback(
@@ -1690,6 +1726,21 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                         onForwardMessage={
                           data.mode === "supabase" && data.isAdmin
                             ? (message) => setForwardingState({ conversationId: chatId, message })
+                            : undefined
+                        }
+                        onReplyMessage={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (message) => startReply(chatId, message)
+                            : undefined
+                        }
+                        repliedTo={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (replyTo[chatId] ?? null)
+                            : null
+                        }
+                        onCancelReply={
+                          data.mode === "supabase" && data.isAdmin
+                            ? () => cancelReply(chatId)
                             : undefined
                         }
                       />

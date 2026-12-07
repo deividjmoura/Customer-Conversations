@@ -47,9 +47,9 @@ function createFakeSocket() {
     async groupMetadata(jid) {
       return { id: jid, subject: "Grupo de teste" };
     },
-    async sendMessage(jid, payload) {
+    async sendMessage(jid, payload, options) {
       socket.sentMessages = socket.sentMessages ?? [];
-      socket.sentMessages.push({ jid, payload });
+      socket.sentMessages.push({ jid, payload, options });
       let message;
       if (payload.document) {
         message = {
@@ -131,6 +131,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
   const mediaClaims = new Map();
   const textClaims = new Map();
   const forwardedMarks = [];
+  const repliedMarks = [];
   const unknownMarks = [];
   const supabase = {
     calls,
@@ -139,6 +140,7 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     mediaClaims,
     textClaims,
     forwardedMarks,
+    repliedMarks,
     unknownMarks,
     async listConnections() {
       return connections;
@@ -235,6 +237,10 @@ function createFakeSupabase({ connections = [], phones = {} } = {}) {
     },
     async markMessageForwarded(connectionId, chatJid, externalMessageId, forwardedFromMessageId) {
       forwardedMarks.push({ connectionId, chatJid, externalMessageId, forwardedFromMessageId });
+      return true;
+    },
+    async markMessageReplied(connectionId, chatJid, externalMessageId, repliedToMessageId) {
+      repliedMarks.push({ connectionId, chatJid, externalMessageId, repliedToMessageId });
       return true;
     },
     async listOrphanedMedia() {
@@ -2437,6 +2443,81 @@ test("encaminha texto e mídia com contextInfo, marca is_forwarded e respeita id
   await runtime.shutdown();
 });
 
+
+test("responde (reply) com quote via options.quoted e persiste replied_to_message_id (#144)", async () => {
+  const { runtime, authDir, sockets, supabase } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  const repliedToId = "77777777-7777-7777-8777-777777777777";
+  const replyReqId = "88888888-8888-4888-8888-888888888888";
+  const sent = await runtime.send(LEGACY_ID, "5547993334444", "Minha resposta", {
+    requestId: replyReqId,
+    repliedToMessageId: repliedToId,
+    quotedMessage: { conversation: "Mensagem original", senderName: "Maria", senderJid: "5547993334444@s.whatsapp.net" },
+  });
+  assert.equal(sent.messageId, "outbound-1");
+
+  // Baileys recebe options.quoted com a mensagem citada reconstruída.
+  const sentCall = socket.sentMessages[0];
+  assert.ok(sentCall.options, "options deve ser passado ao sendMessage");
+  assert.equal(sentCall.options.quoted.key.id, repliedToId);
+  assert.equal(sentCall.options.quoted.key.remoteJid, "5547993334444@s.whatsapp.net");
+  assert.equal(sentCall.options.quoted.message.conversation, "Mensagem original");
+
+  // O reply é persistido via markMessageReplied.
+  assert.equal(await waitFor(() => supabase.repliedMarks.length === 1), true);
+  assert.deepEqual(supabase.repliedMarks[0], {
+    connectionId: LEGACY_ID,
+    chatJid: "5547993334444@s.whatsapp.net",
+    externalMessageId: "outbound-1",
+    repliedToMessageId: repliedToId,
+  });
+
+  // Retry idempotente do mesmo reply não duplica o envio.
+  const retry = await runtime.send(LEGACY_ID, "5547993334444", "Minha resposta", {
+    requestId: replyReqId,
+    repliedToMessageId: repliedToId,
+    quotedMessage: { conversation: "Mensagem original", senderName: "Maria", senderJid: "5547993334444@s.whatsapp.net" },
+  });
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.messageId, "outbound-1");
+  assert.equal(socket.sentMessages.length, 1);
+
+  await runtime.shutdown();
+});
+
+test("responde sem quote visual (mensagem citada sem conteúdo) não envia quoted", async () => {
+  const { runtime, authDir, sockets } = await createRuntime({
+    connectionId: LEGACY_ID,
+    phones: { [LEGACY_ID]: MAIN_PHONE },
+    connections: [{ connection_id: LEGACY_ID, auto_connect: true }],
+  });
+  await writeCreds(authDir, { registered: true });
+  await runtime.init();
+  assert.equal(await waitFor(() => sockets.length === 1), true);
+  const socket = sockets[0];
+  socket.user = { id: `${MAIN_PHONE}@s.whatsapp.net` };
+  await socket.emit("connection.update", { connection: "open" });
+
+  // repliedToMessageId sem quotedMessage: envia sem quote (não inventa referência).
+  const sent = await runtime.send(LEGACY_ID, "5547993334444", "Sem quote", {
+    requestId: "99999999-9999-4999-8999-999999999999",
+    repliedToMessageId: "aaaaaaa1-1111-1111-1111-111111111111",
+  });
+  assert.equal(sent.messageId, "outbound-1");
+  assert.equal(socket.sentMessages[0].options, undefined);
+
+  await runtime.shutdown();
+});
 
 test("texto web com UUID funciona sobre 0031 mesmo se RPCs de 0033 não existem", async () => {
   const { runtime, authDir, supabase } = await createRuntime();

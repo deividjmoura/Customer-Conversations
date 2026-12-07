@@ -19,6 +19,7 @@ import {
   FileIcon,
   ForwardIcon,
   ImageIcon,
+  ReplyIcon,
   MessageSquareIcon,
   PauseIcon,
   PlayIcon,
@@ -70,6 +71,12 @@ interface ConversationPanelProps {
     onProgress: (progress: number) => void,
   ) => Promise<string | null>;
   onForwardMessage?: (message: Message) => void;
+  /** Inicia uma resposta à mensagem citada (quote visual no compositor). */
+  onReplyMessage?: (message: Message) => void;
+  /** Mensagem citada na resposta (quote visual no compositor). */
+  repliedTo?: { id: string; senderName: string | null; snippet: string } | null;
+  /** Cancela a resposta em curso. */
+  onCancelReply?: () => void;
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
@@ -593,20 +600,43 @@ export function AttachmentCard({ message, outbound }: { message: Message; outbou
   );
 }
 
+function QuoteReference({
+  message,
+  outbound,
+}: {
+  message: Message;
+  outbound: boolean;
+}) {
+  return (
+    <p
+      className={cn(
+        "mb-1 inline-flex items-center gap-1 text-[11px] italic leading-none",
+        outbound ? "text-bubble-out-meta" : "text-ink-3",
+      )}
+    >
+      <ReplyIcon className="h-3 w-3 shrink-0" />
+      <span>Respondendo</span>
+    </p>
+  );
+}
+
 function MessageBubble({
   message,
   isFirstInGroup,
   showSender,
   onForwardMessage,
+  onReplyMessage,
 }: {
   message: Message;
   isFirstInGroup: boolean;
   showSender: boolean;
   onForwardMessage?: (message: Message) => void;
+  onReplyMessage?: (message: Message) => void;
 }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
   const forwardable = onForwardMessage ? isMessageForwardable(message) : null;
+  const replyable = onReplyMessage !== undefined;
 
   const meta = (
     <span
@@ -642,6 +672,23 @@ function MessageBubble({
       </button>
     ) : null;
 
+  const replyAction =
+    replyable ? (
+      <button
+        type="button"
+        onClick={() => onReplyMessage?.(message)}
+        aria-label="Responder mensagem"
+        title="Responder mensagem"
+        className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-transparent text-ink-3 transition-[opacity,background-color,color] duration-150",
+          "md:opacity-0 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100 focus-visible:opacity-100",
+          "hover:border-line hover:bg-surface hover:text-ink",
+        )}
+      >
+        <ReplyIcon className="h-3.5 w-3.5" />
+      </button>
+    ) : null;
+
   return (
     <div
       className={cn(
@@ -649,6 +696,7 @@ function MessageBubble({
         outbound ? "justify-end" : "justify-start",
       )}
     >
+      {outbound && replyAction}
       {outbound && forwardAction}
       <div
         className={cn(
@@ -672,6 +720,9 @@ function MessageBubble({
             <span>Encaminhada</span>
           </p>
         )}
+        {message.replied_to_message_id && (
+          <QuoteReference message={message} outbound={outbound} />
+        )}
         {showSender && !outbound && (
           <p className="mb-1 text-[11px] font-semibold text-primary">
             {message.sender_name ?? "Participante"}
@@ -692,6 +743,7 @@ function MessageBubble({
         )}
       </div>
       {!outbound && forwardAction}
+      {!outbound && replyAction}
     </div>
   );
 }
@@ -701,11 +753,13 @@ function MessageList({
   centered,
   chatType,
   onForwardMessage,
+  onReplyMessage,
 }: {
   messages: Message[];
   centered: boolean;
   chatType: "direct" | "group" | "broadcast";
   onForwardMessage?: (message: Message) => void;
+  onReplyMessage?: (message: Message) => void;
 }) {
   return (
     <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
@@ -744,6 +798,7 @@ function MessageList({
               isFirstInGroup={isFirstInGroup}
               showSender={chatType !== "direct"}
               onForwardMessage={onForwardMessage}
+              onReplyMessage={onReplyMessage}
             />
           </div>
         );
@@ -797,6 +852,9 @@ export function ConversationPanel({
   onSendMessage,
   onSendMedia,
   onForwardMessage,
+  onReplyMessage,
+  repliedTo,
+  onCancelReply,
 }: ConversationPanelProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
@@ -1075,6 +1133,7 @@ export function ConversationPanel({
                 centered={centered}
                 chatType={chatType}
                 onForwardMessage={onForwardMessage}
+                onReplyMessage={onReplyMessage}
               />
             </div>
           )}
@@ -1105,6 +1164,8 @@ export function ConversationPanel({
               requestScope={conversation.id}
               onSendMessage={chatType === "direct" ? onSendMessage : undefined}
               onSendMedia={chatType === "direct" ? onSendMedia : undefined}
+              repliedTo={chatType === "direct" ? repliedTo ?? null : null}
+              onCancelReply={chatType === "direct" ? onCancelReply : undefined}
               centered={centered}
               disabledReason={chatType === "direct"
                 ? "O envio fica disponível quando uma conta WhatsApp estiver conectada"
