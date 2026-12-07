@@ -27,7 +27,7 @@ dashboard, complementando o encaminhar (forwarding, migration `0033`).
 
 4. **Serviço Baileys (`POST /send` → `runtime.send` → `sendText`):** o
    `handleSend` threada `repliedToMessageId` e `quotedMessage`; o `sendText`
-   reconstrói um `WAMessage` mínimo e chama
+   reconstrói um `WAMessage` mínimo usando `external_message_id` do WhatsApp (nunca o UUID interno do banco), define `fromMe` a partir da direção e `participant` para mensagens de grupo, e chama
    `socket.sendMessage(jid, payload, { quoted })`. O Baileys **7.0.0 suporta**
    quoted messages via `MiscMessageGenerationOptions.quoted`.
 
@@ -71,3 +71,14 @@ dashboard, complementando o encaminhar (forwarding, migration `0033`).
   `authorize_message_reply_reference` e `mark_baileys_message_replied`.
   Idempotente e não destrutiva. **Não aplicada à produção sem autorização
   explícita.**
+
+
+## Chave canônica de citação
+
+A referência do banco (`messages.id`) é um UUID interno e **não** é o
+identificador de mensagem esperado pelo WhatsApp. A RPC também devolve
+`messages.external_message_id`, `direction`, `sender_jid` e metadados de
+mídia. O serviço usa o identificador externo em `quoted.key.id`, deriva
+`quoted.key.fromMe` da direção e usa `sender_jid` como `participant` em
+grupos. Se esses metadados essenciais não existem, mantém-se a referência
+interna no painel e a mensagem é enviada sem citação WhatsApp.
