@@ -146,6 +146,10 @@ describe("ForwardMessageDialog & helpers", () => {
 
     const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialog).toBeTruthy();
+    expect(dialog.className).toContain("sm:max-w-[760px]");
+    expect(dialog.querySelector("footer")?.textContent).toContain("Encaminhar");
+    expect(dialog.querySelector("footer > div")?.className).toContain("flex-col-reverse");
+    expect(dialog.querySelector('[role="listbox"]')?.className).toContain("overscroll-contain");
     expect(dialog.textContent).toContain("Orçamento aprovado pelo cliente");
     expect(dialog.textContent).toContain("Conexão desconectada");
     expect(dialog.textContent).toContain("Grupo — sem envio pelo painel");
