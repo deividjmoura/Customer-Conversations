@@ -744,7 +744,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           item.id === row.id ? mergeRealtimeConversationRow(item, row as RealtimeConversationRow) : item,
         ));
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "source=eq.live" }, (payload) => {
         if (!isCurrent()) return;
         const incoming = (payload.eventType === "DELETE" ? payload.old : payload.new) as Message;
         if (!incoming?.conversation_id) return;
