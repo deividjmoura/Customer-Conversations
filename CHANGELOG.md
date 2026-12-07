@@ -6,7 +6,12 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ## [Unreleased]
 
+### Added
+- Resposta direta a mensagens com citação visual no compositor e no histórico, ações contextuais de responder/encaminhar por hover e foco no desktop e alternativa acessível por toque no mobile.
+- Exclusão local de mensagens no painel com confirmação, autorização administrativa e trilha de auditoria; a mensagem permanece no WhatsApp e as mídias são preservadas.
+
 ### Fixed
+- Citações de resposta usam o identificador externo real do WhatsApp, a direção da mensagem original e o remetente/participante quando necessário; UUID interno do banco não é usado como stanza ID.
 - Modal de conexões WhatsApp: reorganiza os dados e as ações em blocos flexíveis, com quebra de linha adequada em desktop e mobile; o controle de confirmações de leitura passa a ficar alinhado ao grupo de ações.
 - Seleção múltipla (marcar lidas em lote): falhas parciais não deixam conversas como lidas sem terem sido atualizadas — os contadores das que falharam são revertidos e o modo de seleção permanece com elas para retificação, sem perder a capacidade de corrigir.
 - Exclusão individual de conexão: preserva todos os aceites imutáveis de pareamento ao desvincular a conexão, sem colisão com a unicidade dos aceites de conta.
