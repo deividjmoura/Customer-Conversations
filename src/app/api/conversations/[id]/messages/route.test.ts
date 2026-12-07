@@ -223,9 +223,14 @@ describe("POST /api/conversations/[id]/messages", () => {
           data: {
             allowed: true,
             message_id: "cited-id",
+            external_message_id: "3EB0C4F2A1B2C3D4E5F6",
+            direction: "inbound",
+            sender_jid: "5547996162733@s.whatsapp.net",
             message_type: "text",
             content: "Mensagem original do cliente",
             sender_name: "Cliente Teste",
+            media_filename: null,
+            media_mime_type: null,
           },
         });
       }
@@ -371,9 +376,13 @@ describe("POST /api/conversations/[id]/messages", () => {
     const serviceBody = JSON.parse((serviceCall?.[1] as RequestInit).body as string);
     expect(serviceBody.repliedToMessageId).toBe("22222222-2222-4222-8222-222222222222");
     expect(serviceBody.quotedMessage).toEqual({
-      conversation: "Mensagem original do cliente",
-      senderName: "Cliente Teste",
-      senderJid: null,
+      externalMessageId: "3EB0C4F2A1B2C3D4E5F6",
+      fromMe: false,
+      messageType: "text",
+      content: "Mensagem original do cliente",
+      senderJid: "5547996162733@s.whatsapp.net",
+      mediaFilename: null,
+      mediaMimeType: null,
     });
     fetchMock.mockRestore();
   });
