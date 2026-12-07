@@ -13,6 +13,7 @@
     "supabase:types": "supabase gen types typescript --linked > src/lib/supabase/database.types.ts",
     "lint": "eslint src whatsapp-service/src whatsapp-service/scripts scripts/backup-production.mjs next.config.mjs",
     "check:changelog": "node scripts/check-changelog.mjs",
+    "bench:dashboard": "node scripts/benchmark-dashboard.mjs",
     "audit": "npm audit --audit-level=low && npm audit --prefix whatsapp-service --audit-level=low",
     "test:db": "node scripts/test-db.mjs",
     "test:e2e": "playwright test",

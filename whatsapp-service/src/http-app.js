@@ -73,7 +73,15 @@ export function createWhatsAppApp({ config, runtime, logger }) {
 
   function failed(response, error, context) {
     const { status, payload } = pairingErrorPayload(error);
-    if (status >= 500) logger.warn("WhatsApp operation failed.", { ...context, code: payload.code });
+    if (status >= 500) {
+      // Pino recebe primeiro o objeto estruturado e depois a mensagem; a ordem
+      // inversa descartava o contexto (connectionId/action/code) e escondia a
+      // camada real das falhas de purga, prejudicando a rastreabilidade.
+      logger.warn(
+        { ...context, code: payload.code, failedLayer: payload.failedLayer ?? null },
+        "WhatsApp operation failed.",
+      );
+    }
     return sendJson(response, status, payload);
   }
 
