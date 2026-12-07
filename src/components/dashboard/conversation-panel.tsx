@@ -605,26 +605,51 @@ export function AttachmentCard({ message, outbound }: { message: Message; outbou
 
 function QuoteReference({
   message,
+  sourceMessage,
   outbound,
 }: {
   message: Message;
+  sourceMessage: Message | null;
   outbound: boolean;
 }) {
+  const sourceAuthor = sourceMessage
+    ? sourceMessage.direction === "outbound"
+      ? "Você"
+      : sourceMessage.sender_name ?? "Participante"
+    : "Mensagem original";
+  const sourceText = sourceMessage
+    ? sourceMessage.content?.trim() || MESSAGE_TYPE_LABELS[sourceMessage.message_type]
+    : "Mensagem original não carregada";
+
   return (
-    <p
+    <div
       className={cn(
-        "mb-1 inline-flex items-center gap-1 text-[11px] italic leading-none",
-        outbound ? "text-bubble-out-meta" : "text-ink-3",
+        "mb-1 max-w-full rounded-md border-l-2 px-2 py-1",
+        outbound
+          ? "border-bubble-out-meta bg-black/5 text-bubble-out-ink"
+          : "border-primary/60 bg-surface-2 text-ink",
       )}
+      aria-label={`Resposta a ${sourceAuthor}`}
     >
-      <ReplyIcon className="h-3 w-3 shrink-0" />
-      <span>Respondendo</span>
-    </p>
+      <p
+        className={cn(
+          "inline-flex items-center gap-1 text-[11px] font-semibold leading-none",
+          outbound ? "text-bubble-out-meta" : "text-ink-2",
+        )}
+      >
+        <ReplyIcon className="h-3 w-3 shrink-0" />
+        <span>{sourceAuthor}</span>
+      </p>
+      <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 opacity-85">
+        {sourceText}
+      </p>
+    </div>
   );
 }
 
 function MessageBubble({
   message,
+  sourceMessage,
   isFirstInGroup,
   showSender,
   onForwardMessage,
@@ -632,6 +657,7 @@ function MessageBubble({
   onDeleteMessage,
 }: {
   message: Message;
+  sourceMessage: Message | null;
   isFirstInGroup: boolean;
   showSender: boolean;
   onForwardMessage?: (message: Message) => void;
@@ -745,7 +771,11 @@ function MessageBubble({
           </p>
         )}
         {message.replied_to_message_id && (
-          <QuoteReference message={message} outbound={outbound} />
+          <QuoteReference
+            message={message}
+            sourceMessage={sourceMessage}
+            outbound={outbound}
+          />
         )}
         {showSender && !outbound && (
           <p className="mb-1 text-[11px] font-semibold text-primary">
@@ -788,6 +818,8 @@ function MessageList({
   onReplyMessage?: (message: Message) => void;
   onDeleteMessage?: (message: Message) => void;
 }) {
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+
   return (
     <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
       {messages.map((message, index) => {
@@ -822,6 +854,11 @@ function MessageList({
             )}
             <MessageBubble
               message={message}
+              sourceMessage={
+                message.replied_to_message_id
+                  ? messagesById.get(message.replied_to_message_id) ?? null
+                  : null
+              }
               isFirstInGroup={isFirstInGroup}
               showSender={chatType !== "direct"}
               onForwardMessage={onForwardMessage}
