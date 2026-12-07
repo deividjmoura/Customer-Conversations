@@ -2462,15 +2462,25 @@ test("responde (reply) com quote via options.quoted e persiste replied_to_messag
   const sent = await runtime.send(LEGACY_ID, "5547993334444", "Minha resposta", {
     requestId: replyReqId,
     repliedToMessageId: repliedToId,
-    quotedMessage: { conversation: "Mensagem original", senderName: "Maria", senderJid: "5547993334444@s.whatsapp.net" },
+    quotedMessage: {
+      externalMessageId: "3EB0C4F2A1B2C3D4E5F6",
+      fromMe: false,
+      messageType: "text",
+      content: "Mensagem original",
+      senderJid: "5547993334444@s.whatsapp.net",
+    },
   });
   assert.equal(sent.messageId, "outbound-1");
 
   // Baileys recebe options.quoted com a mensagem citada reconstruída.
   const sentCall = socket.sentMessages[0];
   assert.ok(sentCall.options, "options deve ser passado ao sendMessage");
-  assert.equal(sentCall.options.quoted.key.id, repliedToId);
+  // WhatsApp receives its own external stanza ID, not the local DB UUID.
+  assert.equal(sentCall.options.quoted.key.id, "3EB0C4F2A1B2C3D4E5F6");
+  assert.notEqual(sentCall.options.quoted.key.id, repliedToId);
   assert.equal(sentCall.options.quoted.key.remoteJid, "5547993334444@s.whatsapp.net");
+  assert.equal(sentCall.options.quoted.key.fromMe, false);
+  assert.equal(sentCall.options.quoted.key.participant, "5547993334444@s.whatsapp.net");
   assert.equal(sentCall.options.quoted.message.conversation, "Mensagem original");
 
   // O reply é persistido via markMessageReplied.
@@ -2486,7 +2496,13 @@ test("responde (reply) com quote via options.quoted e persiste replied_to_messag
   const retry = await runtime.send(LEGACY_ID, "5547993334444", "Minha resposta", {
     requestId: replyReqId,
     repliedToMessageId: repliedToId,
-    quotedMessage: { conversation: "Mensagem original", senderName: "Maria", senderJid: "5547993334444@s.whatsapp.net" },
+    quotedMessage: {
+      externalMessageId: "3EB0C4F2A1B2C3D4E5F6",
+      fromMe: false,
+      messageType: "text",
+      content: "Mensagem original",
+      senderJid: "5547993334444@s.whatsapp.net",
+    },
   });
   assert.equal(retry.duplicate, true);
   assert.equal(retry.messageId, "outbound-1");
