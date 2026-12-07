@@ -20,6 +20,9 @@ O produto está em operação e utiliza o Supabase como fonte de verdade dos dad
 - Envio e recebimento de mensagens de texto.
 - Envio, recebimento e visualização de imagens, áudios, vídeos e documentos compatíveis.
 - Encaminhamento de mensagens dentro do escopo autorizado da organização.
+- Resposta direta a uma mensagem, com referência visual no compositor e no histórico; no desktop, ação contextual por hover/foco e, no celular, botão acessível por toque.
+- A citação enviada ao WhatsApp usa o identificador externo real da mensagem original; quando os metadados históricos não existem, a aplicação mantém o vínculo interno sem inventar uma citação no WhatsApp.
+- Exclusão local de mensagens no painel, com confirmação e aviso explícito: a mensagem continua existindo no WhatsApp. O registro é preservado para auditoria e as mídias não são apagadas automaticamente.
 - Indicadores de envio e entrega, com reconciliação de estados e recuperação de operações incertas.
 - Armazenamento privado de mídia no Supabase Storage.
 - Respostas rápidas acessíveis pelo atalho `/` no compositor; inserir uma resposta rápida não envia a mensagem automaticamente.
@@ -66,8 +69,10 @@ A integração WhatsApp utiliza Baileys, uma biblioteca não oficial. O uso depe
 
 As funcionalidades abaixo ainda estão em planejamento/desenvolvimento e **não devem ser consideradas disponíveis na aplicação**:
 
-- **Responder diretamente a uma mensagem e melhorar as ações contextuais de mensagem** — [Issue #144](https://github.com/deividjmoura/Customer-Conversations/issues/144). No desktop, responder e encaminhar devem aparecer no hover (com acessibilidade por teclado); no mobile, encaminhamento por seleção e resposta por gesto lateral, com alternativa acessível.
-- **Excluir mensagens com segurança** — [Issue #145](https://github.com/deividjmoura/Customer-Conversations/issues/145). A implementação depende da auditoria dos recursos reais do Baileys e deverá distinguir claramente exclusão local de solicitação de exclusão para todos.
+- **Ações mobile inspiradas no WhatsApp** — [Issue #148](https://github.com/deividjmoura/Customer-Conversations/issues/148): selecionar mensagens para encaminhar e responder com gesto de arrastar lateralmente. Até essa melhoria, os botões acessíveis por toque continuam disponíveis.
+- **Exclusão para todos pelo WhatsApp**: não está disponível na integração Baileys 7.0.0 utilizada pelo produto. A exclusão atualmente implementada é somente local no painel; qualquer mudança dependerá de suporte técnico comprovado e de nova avaliação.
+
+As issues [#144](https://github.com/deividjmoura/Customer-Conversations/issues/144) e [#145](https://github.com/deividjmoura/Customer-Conversations/issues/145) têm implementação parcial/concluída respectivamente: o fluxo de responder está disponível com botões acessíveis, mas os gestos/seleção mobile ainda estão na #148; a exclusão local foi implementada e não remove mensagens do WhatsApp.
 
 Novas propostas devem ser acompanhadas por issues e só passam para a lista de funcionalidades disponíveis depois de implementadas, testadas e integradas.
 
