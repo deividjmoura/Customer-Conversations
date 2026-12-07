@@ -93,16 +93,34 @@ begin
   )
   values (v_org_id, v_customer_id, v_seller_id, p_connection_id, v_chat_jid,
     p_chat_type, case when p_chat_type = 'direct' then null else coalesce(v_chat_name, p_customer_name) end)
-  on conflict (organization_id, whatsapp_connection_id, chat_jid)
-  do update set
-    customer_id = coalesce(excluded.customer_id, public.conversations.customer_id),
-    chat_name = case when p_chat_type = 'direct' then null else coalesce(excluded.chat_name, public.conversations.chat_name) end,
-    updated_at = now()
-  where public.conversations.customer_id is distinct from
-        coalesce(excluded.customer_id, public.conversations.customer_id)
-     or public.conversations.chat_name is distinct from
-        case when p_chat_type = 'direct' then null else coalesce(excluded.chat_name, public.conversations.chat_name) end
+  on conflict (organization_id, whatsapp_connection_id, chat_jid) do nothing
   returning id into v_conversation_id;
+
+  -- DO NOTHING does not return the conflicting row. Resolve it explicitly so
+  -- history replays can avoid no-op UPDATE events without losing the ID.
+  if v_conversation_id is null then
+    select c.id into v_conversation_id
+    from public.conversations c
+    where c.organization_id = v_org_id
+      and c.whatsapp_connection_id = p_connection_id
+      and c.chat_jid = v_chat_jid;
+
+    update public.conversations c
+    set customer_id = coalesce(v_customer_id, c.customer_id),
+        chat_name = case
+          when p_chat_type = 'direct' then null
+          else coalesce(v_chat_name, p_customer_name, c.chat_name)
+        end,
+        updated_at = now()
+    where c.id = v_conversation_id
+      and (
+        c.customer_id is distinct from coalesce(v_customer_id, c.customer_id)
+        or c.chat_name is distinct from case
+          when p_chat_type = 'direct' then null
+          else coalesce(v_chat_name, p_customer_name, c.chat_name)
+        end
+      );
+  end if;
 
   insert into public.messages (
     organization_id, conversation_id, origin_connection_id, external_message_id, direction,
