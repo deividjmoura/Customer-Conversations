@@ -86,6 +86,28 @@ describe("ConversationPanel — responder mensagem (reply)", () => {
     expect(message.id).toBe("msg-1");
   });
 
+  it("responde ao deslizar a mensagem para a direita no mobile", async () => {
+    const onReplyMessage = vi.fn();
+    await render({ onReplyMessage });
+    const bubble = container.querySelector('[data-direction="inbound"]') as HTMLElement;
+    const start = new Event("touchstart", { bubbles: true });
+    Object.defineProperty(start, "touches", {
+      value: [{ clientX: 10, clientY: 20 }],
+    });
+    const end = new Event("touchend", { bubbles: true });
+    Object.defineProperty(end, "changedTouches", {
+      value: [{ clientX: 90, clientY: 24 }],
+    });
+
+    await act(async () => {
+      bubble.dispatchEvent(start);
+      bubble.dispatchEvent(end);
+    });
+
+    expect(onReplyMessage).toHaveBeenCalledTimes(1);
+    expect(onReplyMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "msg-1" }));
+  });
+
   it("mostra o trecho da mensagem original quando ela está no histórico carregado", async () => {
     await render({
       onReplyMessage: noop,
