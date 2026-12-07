@@ -669,6 +669,64 @@ function MessageBubble({
   const forwardable = onForwardMessage ? isMessageForwardable(message) : null;
   const replyable = onReplyMessage !== undefined;
   const deletable = onDeleteMessage !== undefined;
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0];
+    const target = event.target as HTMLElement;
+    if (!touch || target.closest("button, a, input, textarea, video, audio")) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTriggeredRef.current = false;
+
+    // Mobile: press and hold opens the forward picker; swipe right replies.
+    if (onForwardMessage && forwardable?.allowed && window.innerWidth < 768) {
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTriggeredRef.current = true;
+        onForwardMessage(message);
+      }, 500);
+    }
+  };
+
+  const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    const touch = event.touches[0];
+    if (!start || !touch) return;
+    if (Math.abs(touch.clientX - start.x) > 12 || Math.abs(touch.clientY - start.y) > 12) {
+      clearLongPress();
+    }
+  };
+
+  const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    clearLongPress();
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (replyable && deltaX >= 64 && deltaX > Math.abs(deltaY) * 1.25) {
+      onReplyMessage?.(message);
+    }
+  };
+
+  const handleTouchCancel = () => {
+    clearLongPress();
+    touchStartRef.current = null;
+    longPressTriggeredRef.current = false;
+  };
 
   const meta = (
     <span
@@ -741,9 +799,13 @@ function MessageBubble({
   return (
     <div
       className={cn(
-        "group/msg flex items-center gap-1.5",
+        "group/msg flex items-center gap-1.5 touch-pan-y",
         outbound ? "justify-end" : "justify-start",
       )}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
     >
       {outbound && replyAction}
       {outbound && deleteAction}
