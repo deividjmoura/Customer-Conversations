@@ -190,7 +190,7 @@ export function ConnectionsContent({
                 key={connection.id}
                 className="flex min-w-0 flex-col gap-4"
               >
-                {/* Esquerda: ícone + telefone (nunca quebra) + pílula + subtítulo */}
+                {/* Identificação e estado: ocupa a largura disponível e permite quebra de linha. */}
                 <div className="flex min-w-0 items-start gap-3">
                   <span
                     className={cn(
@@ -259,7 +259,7 @@ export function ConnectionsContent({
                   </div>
                 </div>
 
-                {/* Direita: ações contextuais + menu ⋯ isolando a exclusão */}
+                {/* Ações em linha flexível: os controles quebram para novas linhas quando necessário. */}
                 <div className="flex min-w-0 flex-wrap items-center gap-2 pl-0 min-[561px]:pl-[52px]">
                   {isConnected ? (
                     <>
