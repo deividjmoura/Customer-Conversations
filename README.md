@@ -134,7 +134,7 @@ Estrutura em `supabase/migrations/`:
 | `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
 | `0029` | Sincronização de nomes dos contatos WhatsApp. |
 | `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
-| `0031`–`0034`, `0037`–`0038`, `0048`–`0049` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
+| `0031`–`0034`, `0037`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
 | `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
 | `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
 | `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail, convites, aceites legais e rate limit atômico em PostgreSQL. |
@@ -173,4 +173,4 @@ O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
 
 ## Escopo atual
 
-O escopo atual inclui cadastro e login exclusivamente por e-mail, atendimento em caixa de entrada e quadro Kanban, conexões WhatsApp multi-sessão via Baileys (integração não oficial, mediante declaração expressa do administrador), recebimento e histórico disponível, envio de texto/mídia, encaminhar, responder (com citação visual) e excluir mensagens do painel (exclusão local) autorizados por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios, vídeos e documentos compatíveis. Agendamentos não fazem parte do produto neste estágio.
+O escopo atual inclui cadastro e login exclusivamente por e-mail, atendimento em caixa de entrada e quadro Kanban, conexões WhatsApp multi-sessão via Baileys (integração não oficial, mediante declaração expressa do administrador), recebimento e histórico disponível, envio de texto/mídia e encaminhamento autorizados por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios, vídeos e documentos compatíveis. Agendamentos não fazem parte do produto neste estágio.
