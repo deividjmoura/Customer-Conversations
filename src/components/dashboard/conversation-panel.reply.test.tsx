@@ -86,14 +86,26 @@ describe("ConversationPanel — responder mensagem (reply)", () => {
     expect(message.id).toBe("msg-1");
   });
 
-  it("mostra o indicador de resposta em uma mensagem que é reply", async () => {
+  it("mostra o trecho da mensagem original quando ela está no histórico carregado", async () => {
     await render({
       onReplyMessage: noop,
       messages: [
-        { ...sample, id: "msg-1", direction: "outbound", replied_to_message_id: "msg-src" },
+        { ...sample, id: "msg-src", direction: "inbound", content: "Trecho da mensagem original" },
+        { ...sample, id: "msg-1", direction: "outbound", content: "Minha resposta", replied_to_message_id: "msg-src" },
       ],
     });
-    expect(container.textContent).toContain("Respondendo");
+    expect(container.textContent).toContain("Você");
+    expect(container.textContent).toContain("Trecho da mensagem original");
+  });
+
+  it("mantém um fallback quando a mensagem original não está carregada", async () => {
+    await render({
+      onReplyMessage: noop,
+      messages: [
+        { ...sample, id: "msg-1", direction: "outbound", replied_to_message_id: "msg-antiga" },
+      ],
+    });
+    expect(container.textContent).toContain("Mensagem original não carregada");
   });
 
   it("mantém o botão Encaminhar já existente (não regride o forwarding)", async () => {
