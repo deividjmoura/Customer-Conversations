@@ -114,7 +114,9 @@ begin
     raise exception 'conversation_not_found' using errcode = 'P0002';
   end if;
 
-  select src.id, src.message_type, src.content, src.sender_name
+  select src.id, src.external_message_id, src.direction, src.sender_jid,
+         src.message_type, src.content, src.sender_name,
+         src.media_filename, src.media_mime_type
     into v_src
   from public.messages src
   where src.id = p_replied_to_message_id
@@ -128,9 +130,14 @@ begin
   return jsonb_build_object(
     'allowed', true,
     'message_id', v_src.id,
+    'external_message_id', v_src.external_message_id,
+    'direction', v_src.direction,
+    'sender_jid', v_src.sender_jid,
     'message_type', v_src.message_type,
     'content', v_src.content,
-    'sender_name', v_src.sender_name
+    'sender_name', v_src.sender_name,
+    'media_filename', v_src.media_filename,
+    'media_mime_type', v_src.media_mime_type
   );
 end;
 $$;
