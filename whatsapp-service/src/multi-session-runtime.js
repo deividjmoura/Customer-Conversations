@@ -1766,30 +1766,65 @@ export class WhatsAppSession {
       ? { text, contextInfo: { isForwarded: true, forwardingScore: 1 } }
       : { text };
 
-    // Quote (reply): Baileys suporta quotedMessage via options.quoted. A
-    // aplicação valida a referência (mesma conversa/org) e envia um objeto
-    // quote canônico; aqui reconstruímos um WAMessage mínimo para o WhatsApp.
-    // Se a mensagem citada não estiver disponível (histórico sem metadados),
-    // enviamos sem quote — nunca inventamos uma referência inexistente.
+    // WhatsApp quote keys use external stanza IDs, not the database UUID
+    // (repliedToMessageId). The API validates the source row and forwards its
+    // canonical WhatsApp key metadata. For legacy rows without an external ID,
+    // retain the internal reply relation but send without a quote.
     let sendOptions;
-    if (repliedToMessageId && options?.quotedMessage) {
-      const quotedConversation =
-        typeof options.quotedMessage.conversation === "string"
-          ? options.quotedMessage.conversation
-          : "";
-      if (quotedConversation) {
-        sendOptions = {
-          quoted: {
-            key: {
-              remoteJid: jid,
-              id: repliedToMessageId,
-              fromMe: false,
-              participant: options.quotedMessage.senderJid ?? null,
-            },
-            message: { conversation: quotedConversation },
+    const quote = options?.quotedMessage;
+    const quoteId =
+      typeof quote?.externalMessageId === "string" ? quote.externalMessageId.trim() : "";
+    const quoteType = quote?.messageType;
+    const quoteParticipant =
+      typeof quote?.senderJid === "string" && quote.senderJid.trim()
+        ? quote.senderJid.trim()
+        : null;
+    const quoteFromMe = quote?.fromMe === true;
+    const groupQuoteMissingParticipant = jid.endsWith("@g.us") && !quoteFromMe && !quoteParticipant;
+
+    let quotedContent = null;
+    if (quoteType === "text" && typeof quote?.content === "string" && quote.content.length > 0) {
+      quotedContent = { conversation: quote.content };
+    } else if (quoteType === "image") {
+      quotedContent = {
+        imageMessage: typeof quote?.content === "string" && quote.content
+          ? { caption: quote.content }
+          : {},
+      };
+    } else if (quoteType === "video") {
+      quotedContent = {
+        videoMessage: typeof quote?.content === "string" && quote.content
+          ? { caption: quote.content }
+          : {},
+      };
+    } else if (quoteType === "audio") {
+      quotedContent = { audioMessage: {} };
+    } else if (quoteType === "document") {
+      quotedContent = {
+        documentMessage: {
+          ...(typeof quote?.content === "string" && quote.content ? { caption: quote.content } : {}),
+          ...(typeof quote?.mediaFilename === "string" && quote.mediaFilename
+            ? { fileName: quote.mediaFilename, title: quote.mediaFilename }
+            : {}),
+          ...(typeof quote?.mediaMimeType === "string" && quote.mediaMimeType
+            ? { mimetype: quote.mediaMimeType }
+            : {}),
+        },
+      };
+    }
+
+    if (repliedToMessageId && quoteId && quotedContent && !groupQuoteMissingParticipant) {
+      sendOptions = {
+        quoted: {
+          key: {
+            remoteJid: jid,
+            id: quoteId,
+            fromMe: quoteFromMe,
+            ...(quoteParticipant ? { participant: quoteParticipant } : {}),
           },
-        };
-      }
+          message: quotedContent,
+        },
+      };
     }
 
     let result;
