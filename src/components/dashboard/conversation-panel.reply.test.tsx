@@ -94,7 +94,7 @@ describe("ConversationPanel — responder mensagem (reply)", () => {
         { ...sample, id: "msg-1", direction: "outbound", content: "Minha resposta", replied_to_message_id: "msg-src" },
       ],
     });
-    expect(container.textContent).toContain("Você");
+    expect(container.textContent).toContain("Maria Oliveira");
     expect(container.textContent).toContain("Trecho da mensagem original");
   });
 
