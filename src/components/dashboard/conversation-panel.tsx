@@ -24,6 +24,7 @@ import {
   PauseIcon,
   PlayIcon,
   RefreshIcon,
+  TrashIcon,
   VideoIcon,
   WifiOffIcon,
   XIcon,
@@ -77,6 +78,8 @@ interface ConversationPanelProps {
   repliedTo?: { id: string; senderName: string | null; snippet: string } | null;
   /** Cancela a resposta em curso. */
   onCancelReply?: () => void;
+  /** Abre o diálogo de exclusão local da mensagem. */
+  onDeleteMessage?: (message: Message) => void;
 }
 
 const URL_SPLIT = /(https?:\/\/[^\s<]+)/g;
@@ -626,17 +629,20 @@ function MessageBubble({
   showSender,
   onForwardMessage,
   onReplyMessage,
+  onDeleteMessage,
 }: {
   message: Message;
   isFirstInGroup: boolean;
   showSender: boolean;
   onForwardMessage?: (message: Message) => void;
   onReplyMessage?: (message: Message) => void;
+  onDeleteMessage?: (message: Message) => void;
 }) {
   const outbound = message.direction === "outbound";
   const showStatus = outbound && message.status;
   const forwardable = onForwardMessage ? isMessageForwardable(message) : null;
   const replyable = onReplyMessage !== undefined;
+  const deletable = onDeleteMessage !== undefined;
 
   const meta = (
     <span
@@ -689,6 +695,23 @@ function MessageBubble({
       </button>
     ) : null;
 
+  const deleteAction =
+    deletable ? (
+      <button
+        type="button"
+        onClick={() => onDeleteMessage?.(message)}
+        aria-label="Excluir mensagem"
+        title="Excluir mensagem"
+        className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-transparent text-ink-3 transition-[opacity,background-color,color] duration-150",
+          "md:opacity-0 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100 focus-visible:opacity-100",
+          "hover:border-line hover:bg-surface hover:text-ink hover:text-danger",
+        )}
+      >
+        <TrashIcon className="h-3.5 w-3.5" />
+      </button>
+    ) : null;
+
   return (
     <div
       className={cn(
@@ -697,6 +720,7 @@ function MessageBubble({
       )}
     >
       {outbound && replyAction}
+      {outbound && deleteAction}
       {outbound && forwardAction}
       <div
         className={cn(
@@ -743,6 +767,7 @@ function MessageBubble({
         )}
       </div>
       {!outbound && forwardAction}
+      {!outbound && deleteAction}
       {!outbound && replyAction}
     </div>
   );
@@ -754,12 +779,14 @@ function MessageList({
   chatType,
   onForwardMessage,
   onReplyMessage,
+  onDeleteMessage,
 }: {
   messages: Message[];
   centered: boolean;
   chatType: "direct" | "group" | "broadcast";
   onForwardMessage?: (message: Message) => void;
   onReplyMessage?: (message: Message) => void;
+  onDeleteMessage?: (message: Message) => void;
 }) {
   return (
     <div className={cn("w-full px-4 pb-6 pt-4 sm:px-6", centered && "mx-auto max-w-[880px]")}>
@@ -799,6 +826,7 @@ function MessageList({
               showSender={chatType !== "direct"}
               onForwardMessage={onForwardMessage}
               onReplyMessage={onReplyMessage}
+              onDeleteMessage={onDeleteMessage}
             />
           </div>
         );
@@ -855,6 +883,7 @@ export function ConversationPanel({
   onReplyMessage,
   repliedTo,
   onCancelReply,
+  onDeleteMessage,
 }: ConversationPanelProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
@@ -1134,6 +1163,7 @@ export function ConversationPanel({
                 chatType={chatType}
                 onForwardMessage={onForwardMessage}
                 onReplyMessage={onReplyMessage}
+                onDeleteMessage={onDeleteMessage}
               />
             </div>
           )}

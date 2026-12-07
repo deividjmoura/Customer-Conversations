@@ -50,6 +50,7 @@ import { ArrowLeft, Columns3, Settings } from "lucide-react";
 import { AppSidebar } from "./app-sidebar";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
+import { DeleteMessageDialog } from "./delete-message-dialog";
 import { ChatHistory } from "./ChatHistory";
 import { SidebarConversations } from "./SidebarConversations";
 import { SettingsPage, type WallpaperChoice } from "./SettingsPage";
@@ -1136,6 +1137,61 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     [conversations, fetchMessages, forwardingState, router, canAct, conversationConnection],
   );
 
+  // Estado de exclusão local de mensagem (#145). O Baileys 7.0.0 não oferece
+  // exclusão de mensagens; a ação remove a mensagem apenas do painel local.
+  const [deletingState, setDeletingState] = useState<{
+    conversationId: string;
+    message: Message;
+  } | null>(null);
+
+  const handleDeleteMessage = useCallback(
+    async (message: Message): Promise<{ ok: boolean; error?: string }> => {
+      if (!deletingState || !canAct(deletingState.conversationId)) {
+        return { ok: false, error: "A conversa de origem não está mais disponível." };
+      }
+      try {
+        const response = await fetch(
+          `/api/conversations/${deletingState.conversationId}/messages/${message.id}`,
+          {
+            method: "DELETE",
+            headers: { "x-whatsapp-connection-id": conversationConnection(deletingState.conversationId) },
+            cache: "no-store",
+          },
+        );
+        const result = (await response.json().catch(() => ({}))) as {
+          deleted?: boolean;
+          error?: string;
+          scope?: { local_only?: boolean; whatsapp_revoked?: boolean };
+        };
+        if (!response.ok || result.deleted !== true) {
+          return { ok: false, error: result.error || "Não foi possível excluir a mensagem." };
+        }
+        // Remove a mensagem do cache local imediatamente (o histórico recarregado
+        // já a oculta via locally_deleted_at).
+        const cache = messagesRef.current[deletingState.conversationId];
+        if (cache) {
+          messagesRef.current[deletingState.conversationId] = cache.filter(
+            (item) => item.id !== message.id,
+          );
+          setMessagesCache((prev) => ({
+            ...prev,
+            [deletingState.conversationId]: messagesRef.current[deletingState.conversationId],
+          }));
+        }
+        setToast({
+          id: `deleted-${message.id}`,
+          tone: "success",
+          message: "Mensagem removida do painel local. A mensagem permanece no WhatsApp.",
+        });
+        void fetchMessages(deletingState.conversationId, { force: true });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Falha de comunicação ao excluir." };
+      }
+    },
+    [deletingState, canAct, conversationConnection, fetchMessages, setToast],
+  );
+
   const handleLogout = useCallback(async () => {
     try {
       if (isSupabaseConfigured()) {
@@ -1743,6 +1799,11 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                             ? () => cancelReply(chatId)
                             : undefined
                         }
+                        onDeleteMessage={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (message) => setDeletingState({ conversationId: chatId, message })
+                            : undefined
+                        }
                       />
                     </div>
                   );
@@ -2200,6 +2261,13 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         conversations={conversations}
         onClose={() => setForwardingState(null)}
         onConfirm={handleForwardMessage}
+      />
+
+      <DeleteMessageDialog
+        open={!switching && Boolean(deletingState)}
+        message={deletingState?.message ?? null}
+        onClose={() => setDeletingState(null)}
+        onConfirm={handleDeleteMessage}
       />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
