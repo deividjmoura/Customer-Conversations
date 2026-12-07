@@ -23,6 +23,7 @@ import { requestServerLogout } from "@/lib/auth/logout-client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { hasMetadataOnlyConversationUpdate, mergeRealtimeConversationRow, mergeRealtimeMessageSummary, type RealtimeConversationRow } from "@/lib/whatsapp/realtime-inbox";
+import { createRealtimeResilienceTracker, type RealtimeHealthState } from "@/lib/whatsapp/realtime-resilience";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -155,6 +156,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   eventGate.update(phoneScope, authorizedIds); // Synchronous fence, BEFORE effects/async callbacks.
   const scopeVersion = eventGate.token();
   const [switching, setSwitching] = useState(false);
+  const [realtimeHealth, setRealtimeHealth] = useState<RealtimeHealthState>("connecting");
   const scopeActive = useRef(true);
   const [conversationRows, setConversations] = useState(data.conversations);
   const conversations = useMemo(
@@ -685,6 +687,25 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     let listening = true;
     const token = eventGate.token();
     const isCurrent = () => listening && scopeActive.current && eventGate.isCurrent(token);
+    const resilience = createRealtimeResilienceTracker();
+    let fallbackTimer: number | null = null;
+
+    const rehydrateAfterGap = () => {
+      if (!isCurrent()) return;
+      scheduleRefresh();
+      for (const id of displayedChatIdsRef.current) {
+        void fetchMessages(id, { force: true });
+      }
+    };
+
+    const resetFallbackTimer = () => {
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
+      fallbackTimer = window.setInterval(() => {
+        if (!isCurrent() || document.visibilityState !== "visible") return;
+        rehydrateAfterGap();
+      }, resilience.fallbackPollIntervalMs());
+    };
+
     const channel = supabase
       .channel("dashboard:conversations")
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, (payload) => {
@@ -747,15 +768,21 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
             }));
           }
 
-          if (payload.eventType === "INSERT") {
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
             setConversations((previous) => {
               const index = previous.findIndex((item) => item.id === conversationId);
-              if (index < 0) return [...previous, mergeRealtimeMessageSummary(origin, incoming)];
+              if (index < 0) {
+                return payload.eventType === "INSERT"
+                  ? [...previous, mergeRealtimeMessageSummary(origin, incoming)]
+                  : previous;
+              }
               return previous.map((item) => item.id === conversationId
                 ? mergeRealtimeMessageSummary(item, incoming)
                 : item);
             });
+          }
 
+          if (payload.eventType === "INSERT") {
             const isHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
             if (
               incoming.direction === "inbound" &&
@@ -768,29 +795,50 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           }
         });
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (!isCurrent()) return;
+        const decision = resilience.onChannelStatus("conversations", status);
+        setRealtimeHealth(decision.health);
+        resetFallbackTimer();
+        if (decision.shouldRehydrate) rehydrateAfterGap();
+      });
 
     const connectionChannel = supabase
       .channel("dashboard:whatsapp-connections")
       .on("postgres_changes", { event: "*", schema: "public", table: "whatsapp_connections" }, () => {
-        router.refresh();
+        scheduleRefresh();
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (!isCurrent()) return;
+        const decision = resilience.onChannelStatus("connections", status);
+        setRealtimeHealth(decision.health);
+        resetFallbackTimer();
+        if (decision.shouldRehydrate) rehydrateAfterGap();
+      });
 
-    // Reconciliação discreta: não troca o histórico visível por skeleton e roda só com a aba ativa.
-    const fallbackTimer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      scheduleRefresh();
-      for (const id of displayedChatIdsRef.current) {
-        void fetchMessages(id, { force: true });
-      }
-    }, 60_000);
+    const handleVisibilityRecovery = () => {
+      if (!isCurrent()) return;
+      const decision = resilience.onVisibilityChange(document.visibilityState);
+      if (decision.shouldRehydrate) rehydrateAfterGap();
+    };
+
+    const handleNetworkOnline = () => {
+      if (!isCurrent()) return;
+      const decision = resilience.onNetworkOnline();
+      if (decision.shouldRehydrate) rehydrateAfterGap();
+    };
+
+    resetFallbackTimer();
+    document.addEventListener("visibilitychange", handleVisibilityRecovery);
+    window.addEventListener("online", handleNetworkOnline);
 
     return () => {
       listening = false;
+      document.removeEventListener("visibilitychange", handleVisibilityRecovery);
+      window.removeEventListener("online", handleNetworkOnline);
       void supabase.removeChannel(channel);
       void supabase.removeChannel(connectionChannel);
-      window.clearInterval(fallbackTimer);
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
     };
   }, [
     data.mode,
@@ -1452,6 +1500,16 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {data.mode === "supabase" && realtimeHealth === "degraded" ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1 text-xs font-medium text-ink"
+          >
+            <span className="h-2 w-2 rounded-full bg-warning animate-pulse" aria-hidden="true" />
+            <span>Reconectando canal em tempo real · sincronização automática ativa</span>
+          </div>
+        ) : null}
         {switching ? <p role="status" className="p-6 text-body text-ink-2">Carregando caixa de entrada…</p> : <>
         <main className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
           {selectedId === null && boardOpen ? (

@@ -364,17 +364,20 @@ export async function sendConnectionReadReceipts(
 }
 
 /** Consulta agregada usada pelo painel de conexões. */
-export async function fetchServiceConnections(): Promise<
+export async function fetchServiceConnections(
+  { timeoutMs = 3_000 }: { timeoutMs?: number } = {},
+): Promise<
   { ok: true; connections: Record<string, unknown>[] } | { ok: false; error: string }
 > {
   const { url, token } = getServiceConfig();
   if (!url || !token) return { ok: false, error: "O serviço de conexão ainda não está configurado." };
+  const boundedTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs >= 100 ? Math.trunc(timeoutMs) : 3_000;
   try {
     const response = await fetch(`${url}/connections`, {
       method: "GET",
       headers: { authorization: `Bearer ${token}` },
       cache: "no-store",
-      signal: AbortSignal.timeout(3_000),
+      signal: AbortSignal.timeout(boundedTimeoutMs),
     });
     if (!response.ok) return { ok: false, error: "O serviço WhatsApp não respondeu." };
     const parsed = (await response.json()) as { connections?: unknown };

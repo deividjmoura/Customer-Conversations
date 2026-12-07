@@ -36,6 +36,9 @@ jobs:
       - name: Tests
         run: npm test
 
+      - name: Dashboard synthetic performance benchmark
+        run: npm run bench:dashboard
+
       - name: Build
         run: npm run build
 

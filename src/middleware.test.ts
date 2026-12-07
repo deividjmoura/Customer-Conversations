@@ -75,6 +75,7 @@ describe("middleware", () => {
       new NextRequest("https://app.example.com/api/conversations/123/messages"),
     );
     expect(apiRes.headers.get("location")).toBeNull();
+    expect(updateSessionMock).not.toHaveBeenCalled();
   });
 
   it("redireciona rotas protegidas não autenticadas para /login sem segunda chamada getUser()", async () => {

@@ -1,8 +1,9 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ConnectionOverview, WhatsAppAccountType, WhatsAppConnectionStatus } from "@/lib/types";
 import { createClient } from "@/lib/supabase/server";
 import { fetchServiceConnections } from "@/lib/whatsapp/connection-service";
 
-interface ConnectionRecord {
+export interface ConnectionRecord {
   id: string;
   seller_id: string;
   phone_number: string;
@@ -10,10 +11,15 @@ interface ConnectionRecord {
   account_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
   auto_connect: boolean | null;
+  /** Envio de confirmações de leitura ao WhatsApp (opcional, padrão off). */
+  send_read_receipts?: boolean | null;
   disconnected_at: string | null;
   deletion_requested_at?: string | null;
   sellers: { name: string } | { name: string }[] | null;
 }
+
+export const CONNECTION_OVERVIEW_SELECT =
+  "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, send_read_receipts, disconnected_at, deletion_requested_at, sellers ( name )";
 
 function sellerName(sellers: ConnectionRecord["sellers"]): string {
   if (!sellers) return "";
@@ -30,40 +36,12 @@ function serviceStatusMap(connections: Record<string, unknown>[]) {
   return map;
 }
 
-/**
- * Lista as conexões da organização com o estado ao vivo do serviço.
- * O serviço é best-effort: se estiver fora, a lista do banco continua válida e
- * a interface mostra que o estado ao vivo está indisponível.
- */
-export async function getConnectionOverview(
-  { withService = true }: { withService?: boolean } = {},
-): Promise<{
-  connections: ConnectionOverview[];
-  serviceAvailable: boolean;
-}> {
-  const supabase = await createClient();
-  if (!supabase) return { connections: [], serviceAvailable: false };
-
-  const { data, error } = await supabase
-    .from("whatsapp_connections")
-    .select(
-      "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, send_read_receipts, disconnected_at, deletion_requested_at, sellers ( name )",
-    )
-    .order("created_at", { ascending: true });
-
-  if (error) {
-    console.error("WhatsApp connections query failed.");
-    return { connections: [], serviceAvailable: false };
-  }
-
-  // O estado ao vivo só é necessário para o painel administrativo; não pagar
-  // a latência do serviço para membros que nem veem o painel.
-  const service = withService
-    ? await fetchServiceConnections()
-    : { ok: false as const, error: "not_requested" };
+export function mergeConnectionOverviewRows(
+  rows: ConnectionRecord[],
+  service: { ok: true; connections: Record<string, unknown>[] } | { ok: false; error: string },
+): { connections: ConnectionOverview[]; serviceAvailable: boolean } {
   const live = serviceStatusMap(service.ok ? service.connections : []);
-
-  const connections = ((data ?? []) as ConnectionRecord[]).map((row) => {
+  const connections = rows.map((row) => {
     const state = live.get(row.id);
     const flag = (key: string) => (typeof state?.[key] === "boolean" ? (state[key] as boolean) : null);
     const closeCode = state?.lastCloseCode;
@@ -76,6 +54,7 @@ export async function getConnectionOverview(
       account_type: row.account_type,
       connection_status: row.connection_status,
       auto_connect: row.auto_connect !== false,
+      send_read_receipts: row.send_read_receipts === true,
       disconnected_at: row.disconnected_at,
       service_connected: flag("connected"),
       service_registered: flag("registered"),
@@ -86,4 +65,44 @@ export async function getConnectionOverview(
   });
 
   return { connections, serviceAvailable: service.ok };
+}
+
+/**
+ * Lista as conexões da organização com o estado ao vivo do serviço.
+ * O serviço é best-effort: se estiver fora, a lista do banco continua válida e
+ * a interface mostra que o estado ao vivo está indisponível.
+ */
+export async function getConnectionOverview(
+  {
+    withService = true,
+    serviceTimeoutMs = 3_000,
+    supabase: existingClient,
+  }: {
+    withService?: boolean;
+    serviceTimeoutMs?: number;
+    supabase?: SupabaseClient | null;
+  } = {},
+): Promise<{
+  connections: ConnectionOverview[];
+  serviceAvailable: boolean;
+}> {
+  const supabase = existingClient ?? (await createClient());
+  if (!supabase) return { connections: [], serviceAvailable: false };
+
+  const [dbResult, service] = await Promise.all([
+    supabase
+      .from("whatsapp_connections")
+      .select(CONNECTION_OVERVIEW_SELECT)
+      .order("created_at", { ascending: true }),
+    withService
+      ? fetchServiceConnections({ timeoutMs: serviceTimeoutMs })
+      : Promise.resolve({ ok: false as const, error: "not_requested" }),
+  ]);
+
+  if (dbResult.error) {
+    console.error("WhatsApp connections query failed.");
+    return { connections: [], serviceAvailable: false };
+  }
+
+  return mergeConnectionOverviewRows((dbResult.data ?? []) as ConnectionRecord[], service);
 }

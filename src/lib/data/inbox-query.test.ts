@@ -26,6 +26,10 @@ describe("server inbox query + user preference", () => {
       },
     });
   });
+  it("preserves the existing PostgREST row ceiling instead of truncating the inbox at 200", async () => {
+    await getDashboardData();
+    expect(calls.limit).toHaveBeenCalledWith(1_000);
+  });
   it("starts on connected, not mixed, and queries only the inbox", async () => {
     const data = await getDashboardData();
     expect(data?.selectedConnectionId).toBe(connA);
@@ -65,5 +69,58 @@ describe("server inbox query + user preference", () => {
   it("does not trust a deleted or foreign connection cookie", async () => {
     mocks.cookie.mockReturnValue({ value: "other-tenant" });
     expect((await getDashboardData())?.selectedConnectionId).toBe(connA);
+  });
+  it("applies bounded conversation page limit, embeds tag links, and strips admin telemetry for non-admin members", async () => {
+    mocks.client.mockResolvedValueOnce({
+      auth: { getUser: async () => ({ data: { user: { id: "bob", email: "bob@example.test" } } }) },
+      from: (table: string) => {
+        const result = {
+          data:
+            table === "profiles"
+              ? { role: "member", organization_id: "org" }
+              : table === "conversations"
+                ? [
+                    {
+                      id: "c1",
+                      organization_id: "org",
+                      status: "open",
+                      unread_count: 1,
+                      last_message_at: "2026-12-04T12:00:00Z",
+                      created_at: "2026-12-04T12:00:00Z",
+                      updated_at: "2026-12-04T12:00:00Z",
+                      whatsapp_connection_id: connA,
+                      archived_at: null,
+                      customers: { name: "Ana", phone_number: "+5547999999999", avatar_url: null },
+                      sellers: { id: "s1", name: "Vendedor", avatar_url: null },
+                      whatsapp_connections: { phone_number: "+5547988888888", account_type: "business", connection_status: "connected" },
+                      messages: [],
+                      conversation_tag_links: [{ tag_id: "tag-1" }, { tag_id: "tag-2" }],
+                    },
+                  ]
+                : [],
+          error: null,
+        };
+        const chain = {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          in: vi.fn().mockReturnThis(),
+          is: vi.fn().mockReturnThis(),
+          not: vi.fn().mockReturnThis(),
+          order: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue(result),
+          then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve),
+        };
+        if (table === "conversations") calls.limit = chain.limit;
+        return chain;
+      },
+    });
+
+    const data = await getDashboardData({ conversationLimit: 120 });
+    expect(calls.limit).toHaveBeenCalledWith(120);
+    expect(data?.isAdmin).toBe(false);
+    expect(data?.serviceAvailable).toBe(false);
+    expect(data?.connections[0]?.service_connected).toBeNull();
+    expect(data?.conversations[0]?.tag_ids).toEqual(["tag-1", "tag-2"]);
   });
 });

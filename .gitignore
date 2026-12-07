@@ -45,3 +45,7 @@ next-env.d.ts
 # Browser test artifacts
 /test-results/
 /playwright-report/
+
+# Local encrypted production backup archives
+backups/
+*.tar.gz.age
