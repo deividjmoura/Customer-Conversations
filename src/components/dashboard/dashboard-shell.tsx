@@ -24,6 +24,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { hasMetadataOnlyConversationUpdate, mergeRealtimeConversationRow, mergeRealtimeMessageSummary, type RealtimeConversationRow } from "@/lib/whatsapp/realtime-inbox";
 import { createRealtimeResilienceTracker, type RealtimeHealthState } from "@/lib/whatsapp/realtime-resilience";
+import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -853,6 +854,48 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     markRead,
     fetchMessages,
   ]);
+
+  // Keep full message updates (including history-media completion) only for
+  // chats that are actually open. The organization-wide channel above is
+  // restricted to live messages, preventing history backfills from flooding
+  // every connected browser session.
+  useEffect(() => {
+    if (data.mode !== "supabase" || openChatIds.length === 0) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    const token = eventGate.token();
+    const isCurrent = () => scopeActive.current && eventGate.isCurrent(token);
+    const activeIds = [...new Set(openChatIds)].filter((id) => canAct(id));
+    const unsubscribe = activeIds.map((id) =>
+      subscribeConversationRealtime(
+        supabase,
+        id,
+        (message) => {
+          if (!isCurrent() || !canAct(id)) return;
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
+          }));
+          setConversations((previous) =>
+            previous.map((item) => item.id === id ? mergeRealtimeMessageSummary(item, message) : item),
+          );
+        },
+        (message) => {
+          if (!isCurrent() || !canAct(id)) return;
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
+          }));
+          setConversations((previous) =>
+            previous.map((item) => item.id === id ? mergeRealtimeMessageSummary(item, message) : item),
+          );
+        },
+      ),
+    );
+
+    return () => unsubscribe.forEach((stop) => stop());
+  }, [data.mode, openChatIds, canAct, eventGate, scopeVersion]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
