@@ -144,7 +144,15 @@ export async function POST(
   // Devolve a quote canônica (sender + trecho) para o compositor; em caso de
   // falha a resposta não cita nada — nunca inventamos referências inexistentes.
   let repliedToMessageId: string | null = null;
-  let quotedMessage: { conversation: string; senderName: string | null; senderJid: string | null } | null = null;
+  let quotedMessage: {
+    externalMessageId: string;
+    fromMe: boolean;
+    messageType: "text" | "image" | "audio" | "video" | "document";
+    content: string | null;
+    senderJid: string | null;
+    mediaFilename: string | null;
+    mediaMimeType: string | null;
+  } | null = null;
   if (body.repliedToMessageId !== undefined && body.repliedToMessageId !== null) {
     if (typeof body.repliedToMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.repliedToMessageId)) {
       return NextResponse.json({ error: "Identificador de mensagem citada inválido." }, { status: 400 });
@@ -165,12 +173,30 @@ export async function POST(
       return NextResponse.json({ error: "Não foi possível validar a mensagem citada." }, { status: 422 });
     }
     if (quote && typeof quote.allowed === "boolean" && quote.allowed === true) {
-      const conv = typeof quote.content === "string" ? quote.content : "";
-      quotedMessage = {
-        conversation: conv ? conv.slice(0, 1000) : "",
-        senderName: typeof quote.sender_name === "string" ? quote.sender_name : null,
-        senderJid: null,
-      };
+      const externalMessageId =
+        typeof quote.external_message_id === "string" ? quote.external_message_id.trim() : "";
+      const messageType = quote.message_type;
+      const isSupportedMessageType =
+        messageType === "text" ||
+        messageType === "image" ||
+        messageType === "audio" ||
+        messageType === "video" ||
+        messageType === "document";
+
+      // A quote sent to WhatsApp must use the actual WhatsApp stanza ID,
+      // never the database UUID. Messages without that metadata keep the
+      // internal reply relation but are sent without a WhatsApp quote.
+      if (externalMessageId && isSupportedMessageType) {
+        quotedMessage = {
+          externalMessageId,
+          fromMe: quote.direction === "outbound",
+          messageType,
+          content: typeof quote.content === "string" ? quote.content : null,
+          senderJid: typeof quote.sender_jid === "string" ? quote.sender_jid : null,
+          mediaFilename: typeof quote.media_filename === "string" ? quote.media_filename : null,
+          mediaMimeType: typeof quote.media_mime_type === "string" ? quote.media_mime_type : null,
+        };
+      }
     } else {
       repliedToMessageId = null;
     }
