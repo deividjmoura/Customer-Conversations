@@ -11,13 +11,15 @@ export interface ConnectionRecord {
   account_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
   auto_connect: boolean | null;
+  /** Envio de confirmações de leitura ao WhatsApp (opcional, padrão off). */
+  send_read_receipts?: boolean | null;
   disconnected_at: string | null;
   deletion_requested_at?: string | null;
   sellers: { name: string } | { name: string }[] | null;
 }
 
 export const CONNECTION_OVERVIEW_SELECT =
-  "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, disconnected_at, deletion_requested_at, sellers ( name )";
+  "id, seller_id, phone_number, display_name, account_type, connection_status, auto_connect, send_read_receipts, disconnected_at, deletion_requested_at, sellers ( name )";
 
 function sellerName(sellers: ConnectionRecord["sellers"]): string {
   if (!sellers) return "";
@@ -52,6 +54,7 @@ export function mergeConnectionOverviewRows(
       account_type: row.account_type,
       connection_status: row.connection_status,
       auto_connect: row.auto_connect !== false,
+      send_read_receipts: row.send_read_receipts === true,
       disconnected_at: row.disconnected_at,
       service_connected: flag("connected"),
       service_registered: flag("registered"),

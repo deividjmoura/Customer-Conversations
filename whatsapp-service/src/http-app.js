@@ -260,6 +260,23 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     }
   }
 
+  async function handleReadMessages(connectionId, body, response) {
+    // Envio de confirmações de leitura: melhor esforço, nunca bloqueia a
+    // fila. Chaves inválidas são ignoradas individualmente.
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    if (messages.length === 0) {
+      return sendJson(response, 200, { accepted: true, sent: 0, skipped: "empty" });
+    }
+    try {
+      const result = typeof runtime.readMessages === "function"
+        ? await runtime.readMessages(connectionId, messages)
+        : { sent: 0, skipped: "not_supported" };
+      return sendJson(response, 200, { accepted: true, ...result });
+    } catch (error) {
+      return failed(response, error, { connectionId, action: "read-messages" });
+    }
+  }
+
   async function handleSendMedia(connectionId, body, response) {
     if (requireEnabled(response)) return;
     try {
@@ -388,6 +405,15 @@ export function createWhatsAppApp({ config, runtime, logger }) {
           });
         }
         return handleSendMedia(scoped.connectionId, body, response);
+      }
+      if (scoped.action === "read-messages" && request.method === "POST") {
+        let body = {};
+        try {
+          body = await readJson(request);
+        } catch {
+          return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" });
+        }
+        return handleReadMessages(scoped.connectionId, body, response);
       }
       return sendJson(response, 405, { error: "method_not_allowed", code: "method_not_allowed" });
     }

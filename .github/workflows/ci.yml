@@ -125,6 +125,7 @@ jobs:
           node supabase/rls-audit/contact-name-sync-audit.mjs
           node supabase/rls-audit/connection-purge-audit.mjs
           node supabase/rls-audit/connection-display-name-audit.mjs
+          node supabase/rls-audit/connection-read-receipts-audit.mjs
           node supabase/rls-audit/organization-deletion-audit.mjs
           node supabase/rls-audit/auth-provisioning-audit.mjs
           node supabase/rls-audit/outbound-text-idempotency-audit.mjs

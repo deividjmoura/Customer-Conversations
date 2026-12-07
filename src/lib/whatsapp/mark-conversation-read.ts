@@ -2,16 +2,21 @@
  * Confirma no servidor a leitura de uma conversa e devolve o contador
  * persistido. Respostas HTTP de erro não podem ser tratadas como sucesso:
  * isso deixaria o badge zerado apenas no estado otimista do navegador.
+ *
+ * `messages` opcionalmente transporta as chaves Baileys das mensagens
+ * lidas, para que o servidor possa repassar a confirmação de leitura ao
+ * WhatsApp quando a conexão ativa a opção. É melhor esforço.
  */
 export async function markConversationRead(
   conversationId: string,
   fetcher: typeof fetch = fetch,
   connectionId?: string,
+  messages?: Array<{ remoteJid: string; id: string; participant?: string | null }>,
 ): Promise<number> {
   const response = await fetcher(`/api/conversations/${encodeURIComponent(conversationId)}/read`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(connectionId ? { "x-whatsapp-connection-id": connectionId } : {}) },
-    body: "{}",
+    body: JSON.stringify(messages && messages.length > 0 ? { messages } : {}),
     cache: "no-store",
   });
 

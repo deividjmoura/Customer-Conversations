@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type UIEvent } from "react";
-import { Archive, LayoutGrid } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { Archive, LayoutGrid, Check, X, ListChecks } from "lucide-react";
 import type { ConversationSummary, ConversationTag } from "@/lib/types";
 import type { InboxPresentation } from "@/lib/inbox-presentation";
 import { cn } from "@/lib/utils";
 import { SearchInput } from "@/components/ui/inputs";
-import { IconButton } from "@/components/ui/button";
+import { IconButton, Button } from "@/components/ui/button";
 import { ConversationCard } from "./conversation-card";
 
 export const INITIAL_SIDEBAR_RENDER_COUNT = 60;
@@ -22,6 +22,7 @@ export interface SidebarConversationsProps {
   onOpenInfo: (id: string) => void;
   onArchive: (id: string) => void;
   onMarkUnread: (id: string) => void;
+  onMarkReadMany: (ids: string[]) => Promise<{ succeeded: string[]; failed: string[] }>;
   presentation: InboxPresentation;
   onTogglePreference: (kind: "pinned" | "muted", id: string) => void;
   onOpenBoard: () => void;
@@ -50,8 +51,64 @@ export function SidebarConversations(props: SidebarConversationsProps) {
     return () => window.clearTimeout(timer);
   }, [search, props.search, props.onSearchChange]);
 
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const longPressTimer = useRef<number | null>(null);
+  const longPressMoved = useRef(false);
+
   const pinnedIds = useMemo(() => new Set(props.presentation.pinned), [props.presentation.pinned]);
   const mutedIds = useMemo(() => new Set(props.presentation.muted), [props.presentation.muted]);
+
+  const enterSelection = (id?: string) => {
+    setSelectionMode(true);
+    setSelectedIds(id ? new Set([id]) : new Set());
+  };
+  const exitSelection = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  };
+  const toggleSelection = (id: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const confirmMarkRead = async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) {
+      exitSelection();
+      return;
+    }
+    const result = await props.onMarkReadMany(ids);
+    // Falha parcial: mantém o modo de seleção com apenas as conversas que
+    // falharam, para que o usuário possa retificar sem perder a capacidade
+    // de corrigir. Só sai do modo quando todas foram marcadas (ou a ação
+    // não reporta falhas, e.g. mocks/ações não-supabase).
+    if (result?.failed?.length) {
+      const failedSet = new Set(result.failed);
+      setSelectedIds(new Set([...selectedIds].filter((id) => failedSet.has(id))));
+    } else {
+      exitSelection();
+    }
+  };
+
+  // Pressão prolongada (touch) inicia o modo de seleção sem abrir a conversa.
+  const startLongPress = (id: string) => {
+    longPressMoved.current = false;
+    if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current);
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null;
+      if (!longPressMoved.current) enterSelection(id);
+    }, 450);
+  };
+  const cancelLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
   const visible = useMemo(
     () =>
       props.conversations
@@ -99,21 +156,40 @@ export function SidebarConversations(props: SidebarConversationsProps) {
       <header className="flex h-16 shrink-0 items-center justify-between px-4">
         <h2 className="text-[22px] font-semibold tracking-tight">Conversas</h2>
         <div className="flex gap-1">
-          <button
-            type="button"
-            title={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
-            aria-label={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
-            aria-pressed={props.archived}
-            onClick={props.onOpenArchived}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
-          >
-            <Archive className="h-[18px] w-[18px]" aria-hidden="true" />
-          </button>
-          <IconButton label="Abrir quadro de atendimento" onClick={props.onOpenBoard}><LayoutGrid className="h-5 w-5" /></IconButton>
+          {selectionMode ? (
+            <>
+              <span className="mr-1 self-center text-aux tabular-nums text-ink-2">{selectedIds.size}</span>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={selectedIds.size === 0}
+                onClick={confirmMarkRead}
+              >
+                <Check className="h-4 w-4" />
+                Marcar lidas
+              </Button>
+              <IconButton label="Cancelar seleção" onClick={exitSelection}><X className="h-5 w-5" /></IconButton>
+            </>
+          ) : (
+            <>
+              <IconButton label="Selecionar conversas (marcar como lidas em lote)" onClick={() => enterSelection()}><ListChecks className="h-5 w-5" /></IconButton>
+              <button
+                type="button"
+                title={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
+                aria-label={props.archived ? "Voltar à caixa de entrada" : "Arquivadas"}
+                aria-pressed={props.archived}
+                onClick={props.onOpenArchived}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
+              >
+                <Archive className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+              <IconButton label="Abrir quadro de atendimento" onClick={props.onOpenBoard}><LayoutGrid className="h-5 w-5" /></IconButton>
+            </>
+          )}
         </div>
       </header>
       <div className="shrink-0 px-3 pb-2">
-        <SearchInput value={search} onChange={setSearch} label="Pesquisar nesta conexão" placeholder="Pesquisar conversas desta conexão" />
+        <SearchInput value={search} onChange={setSearch} label="Pesquisar nesta conexão" placeholder="Pesquisar conversas dessa conexão" />
       </div>
       <div role="tablist" aria-label="Filtrar conversas" className="flex shrink-0 gap-2 px-3 pb-3">
         {TABS.map(({ id, label }, index) => <button key={id} id={`inbox-tab-${id}`} type="button" role="tab"
@@ -136,13 +212,24 @@ export function SidebarConversations(props: SidebarConversationsProps) {
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
       >
         {renderedConversations.length === 0 ? <div className="px-6 py-12 text-center text-body text-ink-2">
-          <p>{search ? "Nenhuma conversa encontrada nesta conexão" : tab === "groups" ? "Nenhum grupo nesta conexão" : tab === "unread" ? "Nenhuma conversa não lida" : "Nenhuma conversa nesta conexão"}</p>
+          <p>{search ? "Nenhuma conversa encontrada nessa conexão" : tab === "groups" ? "Nenhum grupo nessa conexão" : tab === "unread" ? "Nenhuma conversa não lida" : "Nenhuma conversa nessa conexão"}</p>
         </div> : <>
-          {renderedConversations.map((conversation) => <ConversationCard key={conversation.id} conversation={conversation} tags={props.tags}
-            selected={conversation.id === props.selectedId} onSelect={() => props.onSelect(conversation.id)} onOpenInfo={() => props.onOpenInfo(conversation.id)}
-            onArchive={() => props.onArchive(conversation.id)} onMarkUnread={() => props.onMarkUnread(conversation.id)}
-            pinned={pinnedIds.has(conversation.id)} muted={mutedIds.has(conversation.id)}
-            onTogglePin={() => props.onTogglePreference("pinned", conversation.id)} onToggleMute={() => props.onTogglePreference("muted", conversation.id)} />)}
+          {renderedConversations.map((conversation) => {
+            const isSelected = selectedIds.has(conversation.id);
+            return (<ConversationCard key={conversation.id} conversation={conversation} tags={props.tags}
+              selected={selectionMode ? isSelected : conversation.id === props.selectedId}
+              selectionMode={selectionMode}
+              onSelect={() => { if (selectionMode) toggleSelection(conversation.id); else props.onSelect(conversation.id); }}
+              onToggleSelect={() => toggleSelection(conversation.id)}
+              onOpenInfo={() => { if (!selectionMode) props.onOpenInfo(conversation.id); }}
+              onPointerDown={selectionMode ? undefined : (() => startLongPress(conversation.id))}
+              onPointerUp={selectionMode ? undefined : cancelLongPress}
+              onPointerLeave={selectionMode ? undefined : cancelLongPress}
+              onPointerCancel={selectionMode ? undefined : cancelLongPress}
+              onArchive={() => props.onArchive(conversation.id)} onMarkUnread={() => props.onMarkUnread(conversation.id)}
+              pinned={pinnedIds.has(conversation.id)} muted={mutedIds.has(conversation.id)}
+              onTogglePin={() => props.onTogglePreference("pinned", conversation.id)} onToggleMute={() => props.onTogglePreference("muted", conversation.id)} />);
+          })}
           {remainingCount > 0 && (
             <div className="border-t border-line px-4 py-3 text-center">
               <button

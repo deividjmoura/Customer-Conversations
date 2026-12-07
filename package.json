@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers 2 --execArgv=--max-old-space-size=4096",
     "test:watch": "vitest",
     "supabase:types": "supabase gen types typescript --linked > src/lib/supabase/database.types.ts",
     "lint": "eslint src whatsapp-service/src whatsapp-service/scripts scripts/backup-production.mjs next.config.mjs",

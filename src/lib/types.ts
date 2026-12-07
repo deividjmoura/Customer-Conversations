@@ -158,6 +158,8 @@ export interface ConnectionOverview {
   account_type: WhatsAppAccountType;
   connection_status: WhatsAppConnectionStatus;
   auto_connect: boolean;
+  /** Envio de confirmações de leitura ao WhatsApp (opcional, padrão off). */
+  send_read_receipts?: boolean;
   disconnected_at: string | null;
   service_connected: boolean | null;
   service_registered: boolean | null;
