@@ -60,6 +60,20 @@ describe("ConnectionsContent", () => {
     expect(html).toContain('aria-haspopup="menu"');
   });
 
+  it("mantém os dados e as ações da conexão em blocos responsivos sem forçar uma linha horizontal", () => {
+    const html = renderToString(
+      <ConnectionsContent
+        connections={[data.connections[0]!]}
+        serviceAvailable={data.serviceAvailable}
+        onPair={noop}
+        onNewConnection={noop}
+        onChanged={noop}
+      />,
+    );
+    expect(html).toContain("flex min-w-0 flex-col gap-4");
+    expect(html).toContain("flex min-w-0 flex-wrap items-center gap-2 pl-0");
+  });
+
   it("orienta usar Nova conexão quando não há números cadastrados", () => {
     const html = renderToString(
       <ConnectionsContent
