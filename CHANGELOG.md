@@ -7,7 +7,8 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
-- Modal de conexões WhatsApp: reorganiza os dados e as ações em blocos flexíveis, com quebra de linha adequada em desktop e mobile; o controle de confirmações de leitura passa a ficar alinhado ao grupo de ações.\n- Seleção múltipla (marcar lidas em lote): falhas parciais não deixam conversas como lidas sem terem sido atualizadas — os contadores das que falharam são revertidos e o modo de seleção permanece com elas para retificação, sem perder a capacidade de corrigir.
+- Modal de conexões WhatsApp: reorganiza os dados e as ações em blocos flexíveis, com quebra de linha adequada em desktop e mobile; o controle de confirmações de leitura passa a ficar alinhado ao grupo de ações.
+- Seleção múltipla (marcar lidas em lote): falhas parciais não deixam conversas como lidas sem terem sido atualizadas — os contadores das que falharam são revertidos e o modo de seleção permanece com elas para retificação, sem perder a capacidade de corrigir.
 - Exclusão individual de conexão: preserva todos os aceites imutáveis de pareamento ao desvincular a conexão, sem colisão com a unicidade dos aceites de conta.
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.
 - Encerra retries de mídia histórica definitivamente indisponível após 404/reupload NOT_FOUND, mantendo falhas transitórias no WAL para recuperação.
