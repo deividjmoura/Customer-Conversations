@@ -934,7 +934,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     });
 
     return () => unsubscribe.forEach((stop) => stop());
-  }, [data.mode, openChatIds, canAct, eventGate, scopeVersion]);
+  }, [data.mode, openChatIds, canAct, eventGate, scopeVersion, fetchMessages]);
 
   useEffect(() => {
     if (!pairingExpiresAt) {
