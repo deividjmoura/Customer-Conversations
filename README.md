@@ -1,93 +1,176 @@
-# Customer Conversations
+# Customer-Conversations
 
-Plataforma de atendimento e relacionamento com clientes pelo WhatsApp, com caixa de entrada compartilhada, múltiplas conexões independentes, recursos de CRM e gestão multiusuário por organização.
+Painel de atendimento WhatsApp integrado ao **Supabase**, com múltiplas
+conexões Baileys isoladas por telefone, histórico centralizado e envio de
+mensagens de texto pelo painel.
 
-O produto está em operação e utiliza o Supabase como fonte de verdade dos dados e o serviço Baileys como conector de sessões WhatsApp. Cada número possui sessão própria e escopo independente.
+O Supabase continua sendo a fonte de verdade para usuários, organizações,
+conexões, conversas e mensagens. O serviço Baileys mantém uma sessão e um
+diretório de credenciais independentes para cada telefone.
 
-## Funcionalidades disponíveis
+## Stack
 
-### Atendimento e conversas
-- Caixa de entrada com conversas e histórico de mensagens recebidas e enviadas.
-- Atualização em tempo real, indicadores de mensagens não lidas e histórico paginado.
-- Pesquisa e filtros de conversas, incluindo filtros por vendedor, data e conexão.
-- Visualização por uma conexão, várias conexões selecionadas ou todas as conexões permitidas.
-- Arquivamento e restauração de conversas sem apagar o histórico.
-- Quadro Kanban para acompanhar o estado de atendimento, com retorno à caixa de conversas.
-- Suporte a conversas individuais, grupos e listas de transmissão, com identificação apropriada do chat e do remetente quando disponível.
-- Perfil do contato com informações, última interação, contagem de mensagens e conteúdo relacionado.
+- **Frontend:** Next.js 15, TypeScript, Tailwind CSS, componentes
+  reutilizáveis — hospedada no **Railway** (produção).
+- **Backend:** Supabase, PostgreSQL, Supabase Auth, Realtime,
+  Row Level Security (RLS).
 
-### Mensagens e arquivos
-- Envio e recebimento de mensagens de texto.
-- Envio, recebimento e visualização de imagens, áudios, vídeos e documentos compatíveis.
-- Encaminhamento de mensagens dentro do escopo autorizado da organização.
-- Resposta direta a uma mensagem, com referência visual no compositor e no histórico; no desktop, ação contextual por hover/foco e, no celular, botão acessível por toque.
-- A citação enviada ao WhatsApp usa o identificador externo real da mensagem original; quando os metadados históricos não existem, a aplicação mantém o vínculo interno sem inventar uma citação no WhatsApp.
-- Exclusão local de mensagens no painel, com confirmação e aviso explícito: a mensagem continua existindo no WhatsApp. O registro é preservado para auditoria e as mídias não são apagadas automaticamente.
-- Indicadores de envio e entrega, com reconciliação de estados e recuperação de operações incertas.
-- Armazenamento privado de mídia no Supabase Storage.
-- Respostas rápidas acessíveis pelo atalho `/` no compositor; inserir uma resposta rápida não envia a mensagem automaticamente.
-- Seleção de várias conversas e ação para marcá-las como lidas.
-- Confirmações de leitura ao WhatsApp configuráveis por conexão e desligadas por padrão. A leitura interna do painel funciona independentemente dessa configuração.
+## O que o projeto entrega
 
-### CRM e organização do atendimento
-- Etiquetas por organização, com aplicação e filtros nas conversas.
-- Notas internas e fluxo de trabalho/estado de atendimento.
-- Atribuição e identificação de vendedor.
-- Arquivamento persistente e organização da caixa por conexão.
-- Preferências individuais de visualização e escopo de conexões.
+Uma interface **SaaS profissional** com três áreas:
 
-### Conexões WhatsApp
-- Múltiplos números conectados simultaneamente, cada um com sessão e credenciais isoladas.
-- Pareamento por código e retomada de sessão existente.
-- Desconexão e reconexão administrativa.
-- Nome visual personalizado por conexão, exibido junto ao telefone, com criação e renomeação.
-- Configuração individual de envio de confirmações de leitura.
-- Exclusão definitiva de uma conexão com prévia, confirmação, proteção da conexão principal e retomada de operações interrompidas.
-- Exclusão integral da organização, incluindo conexões, conversas, arquivos e membros vinculados, com fluxo de confirmação.
+- **A. Lista de conversas** (lateral esquerda): nome do cliente,
+  telefone, avatar, última mensagem, horário, indicador de não
+  lidas, pesquisa e filtros (vendedor, data), ordenada por
+  recência.
+- **B. Visualizador de mensagens** (centro): histórico completo,
+  mensagens recebidas/enviadas, horários, separação por dia,
+  indicadores de lida/enviada e arquivos (imagem, áudio, vídeo,
+  documento). O painel permite enviar mensagens de texto pela conta WhatsApp associada à conversa.
+- **C. Informações do cliente** (lateral direita): nome, telefone,
+  vendedor, última interação, quantidade de mensagens, status e
+  **etiquetas** da conversa.
+- **Conexões**: cada número WhatsApp tem sessão própria e pode receber
+  um nome visual personalizado (sempre exibido junto ao telefone); o
+  administrador pode parear, renomear, desconectar, reconectar e retomar
+  exclusões definitivas parciais sem afetar outras conexões.
+- **Etiquetas** e **respostas rápidas**: CRUD por organização; `/` no campo
+  de rascunho abre sugestões (inserir nunca envia).
 
-### Contas, equipe e segurança
-- Cadastro e acesso por e-mail usando link mágico e fluxo PKCE.
-- Provisionamento da organização após confirmação do e-mail e registro dos aceites obrigatórios.
-- Convites para membros vinculados à organização.
-- Controle de permissões administrativas e isolamento dos dados por organização.
-- Row Level Security (RLS) nas tabelas operacionais e validações de autorização no servidor.
-- Registro auditável de aceites legais e operações administrativas relevantes.
-- Documentos institucionais e de privacidade publicados nas rotas próprias do produto.
-- Exportação manual criptografada do PostgreSQL e do volume WhatsApp existente, com hashes SHA-256 e verificação local; não há backup automático nem infraestrutura adicional criada por esse recurso.
+## Dois modos de funcionamento
 
-## Aplicações e arquitetura
+O projeto roda automaticamente em um dos dois modos:
 
-- **Painel web:** Next.js 15, React 19, TypeScript e Tailwind CSS.
-- **Dados e autenticação:** Supabase Auth, PostgreSQL, Realtime e Storage privado.
-- **Conector WhatsApp:** serviço independente em Node.js com Baileys, responsável pelas sessões e integração com o WhatsApp.
-- **Hospedagem operacional:** Railway para o painel e o serviço WhatsApp; Supabase para dados e arquivos.
-- **Testes e qualidade:** Vitest, Playwright, auditorias PostgreSQL/RLS e GitHub Actions.
+| Modo | Onde | Descrição |
+| --- | --- | --- |
+| **Demo** | variáveis Supabase ausentes | Dados **fictícios** rotulados como "Demonstração". Ideal para conhecer a interface. |
+| **Supabase** | variáveis presentes | Autenticação e dados **reais**, protegidos por RLS. |
 
-A integração WhatsApp utiliza Baileys, uma biblioteca não oficial. O uso depende de autorização do titular do número e está sujeito às limitações e mudanças do protocolo/serviço WhatsApp.
+## Documentação
 
-## Roadmap
+- **[SETUP.md](./SETUP.md)** — guia completo passo a passo (do início
+  ao fim).
+- **[ENVIRONMENT.md](./ENVIRONMENT.md)** — variáveis de ambiente.
+- **[SUPABASE.md](./SUPABASE.md)** — configuração do Supabase,
+  migrations, auth, RLS.
+- **[docs/railway-operations.md](./docs/railway-operations.md)** — inventário da
+  produção no Railway, checklist de verificação e recomendação sobre o serviço
+  de referência `conversations`.
+- **[docs/architecture/connection-management.md](./docs/architecture/connection-management.md)** — arquitetura, ownership multi-tenant, nomes e exclusão retomável de conexões.
+- **[docs/navigation-and-auth.md](./docs/navigation-and-auth.md)** — histórico Voltar/Avançar, diálogos e encerramento de sessão.
+- **[docs/testing.md](./docs/testing.md)** — comandos de CI, cobertura de regressão e integração local/descartável sem staging hospedado.
+- **[whatsapp-service/docs/multi-session-rollout.md](./whatsapp-service/docs/multi-session-rollout.md)**
+  — ordem de aplicação das migrações, deploy, verificação e rollback do
+  pareamento por número.
+- **[DEPLOY.md](./DEPLOY.md)** — fluxo de deploy no Railway (migrations →
+  Baileys → web) e checklist.
+- **[docs/auth-email-and-smtp.md](./docs/auth-email-and-smtp.md)** — templates de
+  e-mail transacional de acesso (`supabase/templates/`) e status/checklist do SMTP.
+- **[CONTRIBUTING.md](./CONTRIBUTING.md)** — padrão de changelog, versionamento
+  semântico e preparação de releases.
+- **[docs/legal/](./docs/legal/README.md)** — documentos jurídicos e institucionais
+  (minutas alinhadas ao código e servidas nas rotas públicas `/privacidade`, `/termos`,
+  `/uso-aceitavel`, `/seguranca`, `/dpa`, `/retencao-e-exclusao`,
+  `/consentimento-whatsapp`, `/resposta-a-incidentes` e `/contato`, sujeitas a revisão jurídica).
 
-As funcionalidades abaixo ainda estão em planejamento/desenvolvimento e **não devem ser consideradas disponíveis na aplicação**:
+## Começando
 
-- **Ações mobile inspiradas no WhatsApp** — [Issue #148](https://github.com/deividjmoura/Customer-Conversations/issues/148): selecionar mensagens para encaminhar e responder com gesto de arrastar lateralmente. Até essa melhoria, os botões acessíveis por toque continuam disponíveis.
-- **Exclusão para todos pelo WhatsApp**: não está disponível na integração Baileys 7.0.0 utilizada pelo produto. A exclusão atualmente implementada é somente local no painel; qualquer mudança dependerá de suporte técnico comprovado e de nova avaliação.
+### Demonstração (sem configurar nada)
 
-As issues [#144](https://github.com/deividjmoura/Customer-Conversations/issues/144) e [#145](https://github.com/deividjmoura/Customer-Conversations/issues/145) têm implementação parcial/concluída respectivamente: o fluxo de responder está disponível com botões acessíveis, mas os gestos/seleção mobile ainda estão na #148; a exclusão local foi implementada e não remove mensagens do WhatsApp.
+```bash
+npm install
+npm run dev
+```
 
-Novas propostas devem ser acompanhadas por issues e só passam para a lista de funcionalidades disponíveis depois de implementadas, testadas e integradas.
+Abra `http://localhost:3000`. Entrará no modo de demonstração com
+dados fictícios.
 
-## Documentação técnica
+### Modo real (com Supabase)
 
-A documentação abaixo é voltada à manutenção e operação do projeto; este README não é um tutorial de instalação ou configuração.
+Siga o **[SETUP.md](./SETUP.md)**. Em resumo:
 
-- [CHANGELOG.md](./CHANGELOG.md) — histórico de alterações e versionamento.
-- [CONTRIBUTING.md](./CONTRIBUTING.md) — política de contribuição, changelog e releases.
-- [docs/architecture/connection-management.md](./docs/architecture/connection-management.md) — ciclo de vida e isolamento das conexões.
-- [docs/whatsapp-connection-purge.md](./docs/whatsapp-connection-purge.md) — exclusão definitiva de conexões.
-- [docs/whatsapp-media-download-recovery.md](./docs/whatsapp-media-download-recovery.md) — recuperação de mídia.
-- [docs/navigation-and-auth.md](./docs/navigation-and-auth.md) — navegação, diálogos e sessão.
-- [docs/testing.md](./docs/testing.md) — estratégia e suítes de teste.
-- [SUPABASE.md](./SUPABASE.md) — inventário de banco, migrations, RLS e Auth.
-- [DEPLOY.md](./DEPLOY.md) — fluxo operacional de publicação.
-- [ENVIRONMENT.md](./ENVIRONMENT.md) — inventário de variáveis de ambiente.
-- [docs/legal/README.md](./docs/legal/README.md) — documentos institucionais e legais.
+```bash
+cp .env.example .env.local   # preencha com os dados do Supabase
+npm run dev
+```
+
+E aplique as migrations no SQL Editor do Supabase (ordem numérica).
+
+## Comandos
+
+```bash
+npm run dev        # ambiente de desenvolvimento
+npm run build      # build de produção
+npm start          # roda o build de produção
+npm run typecheck  # checagem de tipos
+npm test           # testes (Vitest)
+```
+
+## Testes
+
+O projeto tem testes automatizados (Vitest) cobrindo o contrato da
+integração WhatsApp, os formatters, utilitários, a detecção de modo
+e os dados de demonstração.
+
+```bash
+npm test
+```
+
+## Banco de dados
+
+Estrutura em `supabase/migrations/`:
+
+| Migration | Descrição |
+| --- | --- |
+| `0001_init_schema.sql` | Tabelas (organizations, profiles, sellers, whatsapp_connections, customers, conversations, messages, audit), enums, índices e a view `conversation_summaries`. |
+| `0002_rls_policies.sql` | Row Level Security, funções de sessão e trigger de novo usuário. |
+| `0004_audit_log.sql` | Função de auditoria `record_admin_access`. |
+| `0005_realtime.sql` | Publicação Realtime e índice. |
+| `0006`–`0015` | Endurecimento de RLS, privilégios mínimos, ingestão Baileys, cadastro/reutilização de conexão e mensagens enviadas. |
+| `0016`–`0018` | Inventário e ciclo de vida das conexões, desconectar/reconectar, status e leitura de conversa. |
+| `0019`–`0021` | Etiquetas, respostas rápidas, origem inbound/history e paginação do histórico. |
+| `0022`–`0024` | Proteção contra reassociação de telefone, CRM (notas/workflow) e RPCs com RLS/grants. |
+| `0025`–`0027` | Bucket privado de mídia, unicidade global de telefone e filtro de vendedores ativos no inventário. |
+| `0028` | Autorização de envio de texto escopada à organização da conversa, da conexão e do cliente. |
+| `0029` | Sincronização de nomes dos contatos WhatsApp. |
+| `0030` | Sincronização de nomes verificados e fotos de perfil WhatsApp. |
+| `0031`–`0034`, `0037`–`0038` | Chats em grupo/transmissão, documentos e mídia outbound idempotente, encaminhamento escopado por tenant, diagnóstico de ingestão e caixa de entrada/arquivamento por conexão. |
+| `0038_connection_scoped_inbox.sql` | Escopo explícito por conexão WhatsApp, imutabilidade de `origin_connection_id` e arquivamento persistente. |
+| `0039_whatsapp_connection_purge.sql` | Exclusão definitiva e segura de conexão WhatsApp por `connection_id`, proteção da conexão principal e trilha `whatsapp_connection_purges`. |
+| `0040_email_auth_provisioning_and_consents.sql` | Provisionamento pós-confirmação de e-mail, convites, aceites legais e rate limit atômico em PostgreSQL. |
+| `0040_backfill_legacy_message_origin.sql` | Backfill conservador da origem de mensagens históricas; registros sem origem comprovável permanecem sem atribuição. |
+| `0041_organization_account_deletion.sql` | Exclusão integral, retomável e multi-tenant da organização e contas associadas. |
+| `0042_organization_deletion_legal_acceptance_fk.sql` | Ajusta a FK de aceites legais para a exclusão integral da organização. |
+| `0043_whatsapp_connection_display_name.sql` | Adiciona nome visual opcional por conexão e RPC de renomeação restrita ao admin da mesma organização (validada em PostgreSQL 17 descartável no CI e aplicada em produção em 2026-12-04). |
+
+**Histórico de migrations:** os dois arquivos locais com prefixo `0040` são migrations distintas, já registradas no Supabase em versões timestampadas diferentes. O histórico remoto registra primeiro `0040_email_auth_provisioning_and_consents` e depois `0040_backfill_legacy_message_origin`. Não renumerar, sobrescrever ou reordenar silenciosamente esses arquivos.
+
+Dados fictícios opcionais ficam em `supabase/seed/demo.sql`, fora do conjunto de migrations e nunca devem ser executados em produção.
+
+Detalhes em **[SUPABASE.md](./SUPABASE.md)**.
+
+## Integração WhatsApp
+
+O serviço Baileys independente está em `whatsapp-service/`. Ele mantém
+sessões isoladas por `whatsapp_connection_id`, persiste eventos inbound e
+outbound no Supabase e aceita solicitações autenticadas de envio do painel.
+O navegador nunca recebe a chave `service_role` nem o token privado do serviço.
+
+## Segurança
+
+- Autenticação exclusivamente por e-mail via link mágico (Supabase Auth + PKCE), sem senhas e com criação de organização somente após confirmação do e-mail.
+- Row Level Security em todas as tabelas operacionais (isolamento estrito por organização).
+- Nenhuma chave secreta no frontend (`service_role` nunca é exposta).
+- Acessos administrativos e aceites legais (`Termos`, `Privacidade` e `Conexão WhatsApp`) registrados em auditoria.
+
+## Identificação institucional do fornecedor
+
+- **Produto:** Customer Conversations
+- **Nome empresarial:** 69.987.201 DEIVID DE JESUS DE MOURA
+- **Titular:** Deivid de Jesus de Moura
+- **CNPJ:** 69.987.201/0001-20 (Empresário individual — MEI · Situação: ATIVA)
+- **Contato e privacidade (LGPD):** `servicosdegestaoqradmin@gmail.com`
+
+## Escopo atual
+
+O escopo atual inclui cadastro e login exclusivamente por e-mail, atendimento em caixa de entrada e quadro Kanban, conexões WhatsApp multi-sessão via Baileys (integração não oficial, mediante declaração expressa do administrador), recebimento e histórico disponível, envio de texto/mídia e encaminhamento autorizados por administradores, etiquetas, respostas rápidas, notas/workflow de CRM e armazenamento privado de imagens, áudios, vídeos e documentos compatíveis. Agendamentos não fazem parte do produto neste estágio.
