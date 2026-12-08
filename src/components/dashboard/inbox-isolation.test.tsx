@@ -48,6 +48,7 @@ vi.mock("./conversation-panel", () => ({ ConversationPanel: (props: ComponentPro
     <button onClick={props.onMinimize}>minimize {props.conversation.id}</button>
     <button onClick={props.onToggleSplit}>split {props.conversation.id}</button>
     <button onClick={props.onToggleInfo}>info {props.conversation.id}</button>
+    <button onClick={props.onClose}>close {props.conversation.id}</button>
   </section>;
 } }));
 vi.mock("./SettingsPage", () => ({
@@ -318,6 +319,17 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     await inbound("same-message", A);
     expect(mocks.chime).toHaveBeenCalledTimes(1);
     expect(mocks.desktop).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores callbacks from a conversation channel after that chat is closed", async () => {
+    await render(fixture(), "a");
+    const retired = mocks.conversationHandlers.get("conversation:a:INSERT")!.callback;
+    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "close a") ?? null);
+    await act(async () => {
+      retired({ eventType: "INSERT", new: { id: "retired-chat-message", conversation_id: "a", direction: "inbound", source: "history" } });
+    });
+    await click(container.querySelector('article button') ?? null);
+    expect(mocks.panels.get("a")!.messages?.some((message) => message.id === "retired-chat-message")).toBe(false);
   });
 
   it("reconciles the open chat after a Realtime reconnect and removes DELETE/soft-deleted rows", async () => {
