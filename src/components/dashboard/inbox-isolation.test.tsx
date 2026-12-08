@@ -308,6 +308,12 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     });
     expect(mocks.chime).toHaveBeenCalledTimes(1);
     expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      mocks.conversationHandlers.get("conversation:a:INSERT")!.callback({ eventType: "INSERT", new: message });
+    });
+    expect(mocks.chime).toHaveBeenCalledTimes(1);
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    expect(mocks.panels.get("a")!.messages?.filter((item) => item.id === "same-message")).toHaveLength(1);
     await render(fixture()); // Different route key remounts DashboardShell, same UI user/session.
     await inbound("same-message", A);
     expect(mocks.chime).toHaveBeenCalledTimes(1);
