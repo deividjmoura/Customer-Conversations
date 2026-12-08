@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 
 const MAX_MEDIA_FAILURES_PER_FLUSH = 10;
+const MAX_AUTOMATIC_ATTEMPTS = 100;
 
 function isSerializedMediaKey(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -64,6 +65,7 @@ export class IngestionJournal {
       connectionId: record?.payload?.connectionId ?? null,
       isMedia,
       nextAttempt: record?.nextAttempt ?? 0,
+      quarantined: record?.quarantined === true,
       unreadable: false,
     };
   }
@@ -186,6 +188,9 @@ export class IngestionJournal {
     await this.init();
     return this.locked(id, async () => {
       const record = await this.read(id);
+      // A duplicate live/history event must not bypass quarantine. Only the
+      // explicit requeueQuarantined operation may make this WAL eligible again.
+      if (record?.quarantined) return;
       if (record) return this.deliver(id, record);
     });
   }
@@ -204,9 +209,54 @@ export class IngestionJournal {
       return result;
     } catch (error) {
       record.attempts += 1;
-      record.nextAttempt = this.now() + Math.min(300_000, 1000 * 2 ** Math.min(record.attempts, 9));
+      const terminalCodes = new Set([
+        "invalid_message",
+        "invalid_external_message_id",
+        "invalid_direction",
+        "invalid_message_type",
+        "invalid_sent_at",
+        "invalid_source",
+        "invalid_chat_type",
+        "invalid_chat_jid",
+        "invalid_customer_phone",
+        "invalid_sender_jid",
+        "unsupported_media_type",
+        "not_authorized",
+        "connection_not_found_or_invalid",
+        "ingestion_origin_unverified",
+        "normalization_failed",
+      ]);
+      const permanentClientError = Number.isInteger(error?.status)
+        && error.status >= 400
+        && error.status < 500
+        && ![408, 409, 425, 429].includes(error.status);
+      const retryExhausted = record.attempts >= MAX_AUTOMATIC_ATTEMPTS;
+      const terminalReason = terminalCodes.has(error?.code)
+        ? error.code
+        : permanentClientError
+          ? `http_${error.status}`
+          : retryExhausted
+            ? "retry_exhausted"
+            : null;
+      if (terminalReason) {
+        // Keep the encrypted WAL for manual review/replay, but stop retrying
+        // deterministic failures and exhausted retries on every flush cycle.
+        record.quarantined = true;
+        record.terminalReason = terminalReason;
+        record.quarantinedAt = new Date(this.now()).toISOString();
+        record.nextAttempt = Number.MAX_SAFE_INTEGER;
+      } else {
+        record.nextAttempt = this.now() + Math.min(300_000, 1000 * 2 ** Math.min(record.attempts, 9));
+      }
       await this.write(id, record);
-      this.onFailure(record.payload, error);
+      this.metaIndex.set(id, this.recordMeta(record));
+      const reportedError = terminalReason
+        ? Object.assign(error instanceof Error ? error : new Error("journal_record_quarantined"), {
+            journalQuarantined: true,
+            journalTerminalReason: terminalReason,
+          })
+        : error;
+      this.onFailure(record.payload, reportedError);
       throw error;
     }
   }
@@ -330,7 +380,7 @@ export class IngestionJournal {
         candidates.push({ id, isMedia: false, nextAttempt: 0 });
         continue;
       }
-      if (!this.managed(meta.connectionId) || meta.nextAttempt > nowTs) continue;
+      if (!this.managed(meta.connectionId) || meta.quarantined || meta.nextAttempt > nowTs) continue;
       candidates.push({ id, isMedia: meta.isMedia, nextAttempt: meta.nextAttempt });
     }
     for (const indexedId of [...this.metaIndex.keys()]) {
@@ -352,7 +402,7 @@ export class IngestionJournal {
           this.onFailure({}, Object.assign(new Error("journal_unreadable"), { code: "journal_unreadable" }));
           return; // Preserve corrupt/encryption-key-mismatched records for investigation.
         }
-        if (!record || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) return;
+        if (!record || record.quarantined || !this.managed(record.payload.connectionId) || record.nextAttempt > this.now()) return;
         attempts += 1;
         await this.deliver(candidate.id, record).catch((error) => {
           // A media download failure is isolated to its own WAL item. Preserve
@@ -367,6 +417,36 @@ export class IngestionJournal {
         });
       });
     }
+  }
+  async requeueQuarantined({ connectionId, reason, limit = 25 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw Object.assign(new Error("invalid_requeue_limit"), { code: "invalid_requeue_limit" });
+    }
+    await this.init();
+    let requeued = 0;
+    const files = (await readdir(this.directory))
+      .filter((file) => /^[a-f0-9]{64}\.wal$/.test(file))
+      .sort();
+    for (const file of files) {
+      if (requeued >= limit) break;
+      const id = file.slice(0, -4);
+      await this.locked(id, async () => {
+        let record;
+        try { record = await this.read(id, { silent: true }); } catch { return; }
+        if (!record?.quarantined) return;
+        if (connectionId && record.payload?.connectionId !== connectionId) return;
+        if (reason && record.terminalReason !== reason) return;
+        delete record.quarantined;
+        delete record.terminalReason;
+        delete record.quarantinedAt;
+        record.attempts = 0;
+        record.nextAttempt = 0;
+        await this.write(id, record);
+        this.metaIndex.set(id, this.recordMeta(record));
+        requeued += 1;
+      });
+    }
+    return requeued;
   }
   start() {
     if (this.timer) return;

@@ -7,6 +7,13 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 ## [Unreleased]
 
 ### Fixed
+- Corrige diagnósticos de ingestão para não classificar evento ainda não normalizado como `invalid_external_message_id`; valida o stanza ID original durante replay do journal.
+- Coloca erros permanentes de validação/segurança do journal em quarentena criptografada, interrompendo retries automáticos e permitindo reprocessamento explícito.
+- Disponibiliza reprocessamento explícito e autenticado de registros em quarentena do journal, escopado à conexão gerenciada, limitado a lotes pequenos e bloqueado durante purga.
+- Classifica falhas de mídia por categoria segura (GCM/retry, CDN, transporte, HTTP ou rejeição do dispositivo) sem registrar texto de exceção, URLs, JIDs ou bytes da mediaKey.
+- Adiciona rota de compatibilidade `/d` com redirecionamento para `/dashboard`, mantendo a proteção de autenticação no middleware.
+
+### Fixed
 - Seleção múltipla (marcar lidas em lote): falhas parciais não deixam conversas como lidas sem terem sido atualizadas — os contadores das que falharam são revertidos e o modo de seleção permanece com elas para retificação, sem perder a capacidade de corrigir.
 - Exclusão individual de conexão: preserva todos os aceites imutáveis de pareamento ao desvincular a conexão, sem colisão com a unicidade dos aceites de conta.
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.

@@ -2103,6 +2103,53 @@ test("requestId com conteúdo real inclui inbound e mensagens de outros disposit
   } finally { await runtime.shutdown(); await removeRecoveryFiles(authDir); }
 });
 
+
+test("mídia histórica usa o PN resolvido do LID também no reupload do Baileys", async () => {
+  const downloaded = [];
+  const { runtime, authDir, supabase } = await createRuntime({
+    downloadMedia: async (message) => {
+      downloaded.push(message);
+      return Readable.from([Buffer.from("synthetic-media")]);
+    },
+  });
+  const session = runtime.getSession(SECOND_ID);
+  const socket = createFakeSocket();
+  socket.user = { id: `${SECOND_PHONE}@s.whatsapp.net` };
+  socket.signalRepository.lidMapping = {
+    async getPNForLID(lid) {
+      return lid === "opaque-media-chat@lid" ? "5511999999999@s.whatsapp.net" : null;
+    },
+  };
+  session.socket = socket;
+  const raw = {
+    key: { id: "lid-media-reupload", remoteJid: "opaque-media-chat@lid", fromMe: false },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: {
+      imageMessage: {
+        mimetype: "image/jpeg",
+        mediaKey: Buffer.alloc(32, 7),
+        url: "https://mmg.whatsapp.net/synthetic",
+        directPath: "/synthetic",
+        fileLength: 15,
+      },
+    },
+  };
+  try {
+    await runtime.ingest(session, [raw], "history");
+    assert.equal(await waitFor(() => downloaded.length === 1), true);
+    assert.equal(downloaded[0].key.remoteJid, "opaque-media-chat@lid");
+    assert.equal(downloaded[0].key.remoteJidAlt, "5511999999999@s.whatsapp.net");
+    assert.equal(await waitFor(() => supabase.mediaUploads.length === 1), true);
+    const event = supabase.calls.find((call) => call.op === "ingest")?.event;
+    assert.equal(event.chat_jid, "5511999999999@s.whatsapp.net");
+    assert.equal(event.source, "history");
+    assert.equal(runtime.journal.pending, 0);
+  } finally {
+    await runtime.shutdown();
+    await removeRecoveryFiles(authDir);
+  }
+});
+
 test("LID sem PN permanece no journal até o mapping ficar disponível", async () => {
   const { runtime, authDir, supabase } = await createRuntime();
   const session = runtime.getSession(SECOND_ID);

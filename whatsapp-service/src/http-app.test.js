@@ -16,7 +16,7 @@ const TOKEN = "secret-pairing-token";
 const AUTH = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 
 function createFakeRuntime() {
-  const calls = { pairing: [], send: [], sendMedia: [], status: [], readMessages: [], organizationPurges: [] };
+  const calls = { pairing: [], send: [], sendMedia: [], status: [], readMessages: [], organizationPurges: [], journalRequeues: [] };
   let pairingBehavior = async (connectionId, phone) => ({
     code: `CODE-${phone.slice(-4)}`,
     expiresInSeconds: 60,
@@ -77,6 +77,10 @@ function createFakeRuntime() {
     async purgeOrganizationConnections(organizationId, connections) {
       calls.organizationPurges.push({ organizationId, connections });
       return { ok: true, complete: true, organizationId, purgedConnections: connections.length };
+    },
+    async requeueQuarantinedJournal(options) {
+      calls.journalRequeues.push(options);
+      return 3;
     },
     async listStatus() {
       return [];
@@ -666,6 +670,55 @@ test("/connections/:id/read-messages rejeita método incorreto", async () => {
   try {
     const { status } = await call(server, `/connections/${SECOND_ID}/read-messages`, { method: "GET" });
     assert.equal(status, 405);
+  } finally {
+    server.close();
+  }
+});
+
+
+test("POST /journal/requeue exige bearer, conexão válida e repassa filtro de motivo", async () => {
+  const runtime = createFakeRuntime();
+  const server = await startServer(runtime);
+  try {
+    const unauthorized = await call(server, "/journal/requeue", {
+      headers: { "content-type": "application/json" },
+      body: { connectionId: SECOND_ID, reason: "retry_exhausted" },
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const invalidId = await call(server, "/journal/requeue", {
+      body: { connectionId: "not-a-uuid", reason: "retry_exhausted" },
+    });
+    assert.equal(invalidId.status, 400);
+    assert.equal(invalidId.payload.code, "invalid_connection_id");
+
+    const invalidReason = await call(server, "/journal/requeue", {
+      body: { connectionId: SECOND_ID, reason: "retry exhausted; select *" },
+    });
+    assert.equal(invalidReason.status, 400);
+    assert.equal(invalidReason.payload.code, "invalid_quarantine_reason");
+
+    const invalidLimit = await call(server, "/journal/requeue", {
+      body: { connectionId: SECOND_ID, reason: "retry_exhausted", limit: 101 },
+    });
+    assert.equal(invalidLimit.status, 400);
+    assert.equal(invalidLimit.payload.code, "invalid_requeue_limit");
+
+    const accepted = await call(server, "/journal/requeue", {
+      body: { connectionId: SECOND_ID, reason: "retry_exhausted" },
+    });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.payload, {
+      connectionId: SECOND_ID,
+      reason: "retry_exhausted",
+      limit: 25,
+      requeued: 3,
+    });
+    assert.deepEqual(runtime.calls.journalRequeues, [{
+      connectionId: SECOND_ID,
+      reason: "retry_exhausted",
+      limit: 25,
+    }]);
   } finally {
     server.close();
   }
