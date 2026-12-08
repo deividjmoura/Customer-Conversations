@@ -188,9 +188,9 @@ export function ConnectionsContent({
             return (
               <ListItem
                 key={connection.id}
-                className="flex flex-col gap-3 max-[560px]:items-stretch min-[561px]:flex-row min-[561px]:items-center min-[561px]:justify-between"
+                className="flex min-w-0 flex-col gap-4"
               >
-                {/* Esquerda: ícone + telefone (nunca quebra) + pílula + subtítulo */}
+                {/* Identificação e estado: ocupa a largura disponível e permite quebra de linha. */}
                 <div className="flex min-w-0 items-start gap-3">
                   <span
                     className={cn(
@@ -207,11 +207,11 @@ export function ConnectionsContent({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="whitespace-nowrap text-base font-semibold tracking-tight text-ink">
+                      <h3 className="min-w-0 break-words text-base font-semibold tracking-tight text-ink">
                         {connection.display_name || prettyPhone(connection.phone_number)}
                       </h3>
                       {connection.display_name && (
-                        <span className="text-aux tabular-nums text-ink-2">{prettyPhone(connection.phone_number)}</span>
+                        <span className="break-words text-aux tabular-nums text-ink-2">{prettyPhone(connection.phone_number)}</span>
                       )}
                       <StatusPill
                         tone={connectionTone(connection.connection_status)}
@@ -259,8 +259,8 @@ export function ConnectionsContent({
                   </div>
                 </div>
 
-                {/* Direita: ações contextuais + menu ⋯ isolando a exclusão */}
-                <div className="flex shrink-0 flex-wrap items-center gap-2 max-[560px]:pl-[52px]">
+                {/* Ações em linha flexível: os controles quebram para novas linhas quando necessário. */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 pl-0 min-[561px]:pl-[52px]">
                   {isConnected ? (
                     <>
                       <Button

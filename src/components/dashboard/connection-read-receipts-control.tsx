@@ -47,7 +47,7 @@ export function ConnectionReadReceiptsControl({
   };
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
       <button
         type="button"
         role="switch"
