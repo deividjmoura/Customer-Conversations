@@ -18,6 +18,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Message } from "@/lib/types";
 
 export type RealtimeMessageHandler = (message: Message) => void;
+export type RealtimeDeleteHandler = (message: Partial<Message>) => void;
+export type RealtimeStatusHandler = (status: string) => void;
+
+export interface ConversationRealtimeCallbacks {
+  onDelete?: RealtimeDeleteHandler;
+  onStatus?: RealtimeStatusHandler;
+}
 
 /**
  * Insere os listeners de canal do Realtime para uma conversa e retorna
@@ -36,6 +43,7 @@ export function subscribeConversationRealtime(
   conversationId: string,
   onMessage: RealtimeMessageHandler,
   onMessageUpdate?: RealtimeMessageHandler,
+  callbacks: ConversationRealtimeCallbacks = {},
 ): () => void {
   const updateHandler = onMessageUpdate ?? onMessage;
   const channel = supabase
@@ -56,6 +64,18 @@ export function subscribeConversationRealtime(
     .on(
       "postgres_changes",
       {
+        event: "DELETE",
+        schema: "public",
+        table: "messages",
+        filter: `conversation_id=eq.${conversationId}`,
+      },
+      (payload) => {
+        callbacks.onDelete?.(payload.old as Partial<Message>);
+      },
+    )
+    .on(
+      "postgres_changes",
+      {
         event: "UPDATE",
         schema: "public",
         table: "messages",
@@ -66,7 +86,7 @@ export function subscribeConversationRealtime(
         updateHandler(message);
       },
     )
-    .subscribe();
+    .subscribe((status) => callbacks.onStatus?.(status));
 
   return () => {
     void supabase.removeChannel(channel);
