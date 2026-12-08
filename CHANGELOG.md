@@ -15,7 +15,6 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - A timeline mostra autor e trecho da mensagem original quando ela está carregada, com fallback para mensagens antigas fora da página.
 - Exclusão local usa soft-delete auditável e não apaga fisicamente o registro nem as mídias.
 
-### Fixed
 - Seleção múltipla (marcar lidas em lote): falhas parciais não deixam conversas como lidas sem terem sido atualizadas — os contadores das que falharam são revertidos e o modo de seleção permanece com elas para retificação, sem perder a capacidade de corrigir.
 - Exclusão individual de conexão: preserva todos os aceites imutáveis de pareamento ao desvincular a conexão, sem colisão com a unicidade dos aceites de conta.
 - Persiste status de entrega com progressão monotônica, registra atualizações em WAL recuperável e reconcilia ecos do WhatsApp para envios de texto com resultado incerto sem retransmissão. A chave idempotente de mídia também é mantida ao recarregar a conversa.
@@ -25,7 +24,6 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 - Otimiza o carregamento inicial do dashboard: paraleliza metadados, elimina a consulta adicional de vínculos de etiquetas, preserva a faixa efetiva padrão de até 1.000 conversas do PostgREST e reduz o trabalho de SSR com renderização progressiva da lista lateral.
 - Evita renovar/verificar o mesmo refresh token duas vezes em chamadas de API: o middleware deixa a autenticação para o Route Handler, que já valida sessão e CSRF.
 
-### Fixed
 - Nomes de contatos diretos: além de contatos e chats, o serviço aproveita o pushName/nome comercial verificado das mensagens recebidas em conversas individuais; a sincronização é executada em segundo plano para não atrasar a persistência da mensagem e ignora grupos, transmissões e mensagens enviadas pela própria conta.
 - Inicialização Baileys: quando a listagem do banco contém outras conexões, não restaura nem tenta proteger uma sessão legada cujo ID não aparece nela; evita sockets órfãos e chamadas repetidas de status para IDs removidos, preservando o fallback legado se a lista estiver vazia/indisponível.
 - Mensagens em tempo real: elimina a assinatura duplicada por conversa e atualizações completas do dashboard a cada mensagem; o canal global atualiza o histórico aberto e a prévia localmente, deixando o refresh completo para mudanças de metadados e novas conversas.
