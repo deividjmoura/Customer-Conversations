@@ -864,8 +864,9 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     const supabase = createClient();
     if (!supabase) return;
 
+    let listening = true;
     const token = eventGate.token();
-    const isCurrent = () => scopeActive.current && eventGate.isCurrent(token);
+    const isCurrent = () => listening && scopeActive.current && eventGate.isCurrent(token);
     const activeIds = [...new Set(openChatIds)].filter((id) => canAct(id));
     const unsubscribe = activeIds.map((id) => {
       // The initial SUBSCRIBED and every recovery after an interruption must
@@ -933,7 +934,10 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       );
     });
 
-    return () => unsubscribe.forEach((stop) => stop());
+    return () => {
+      listening = false;
+      unsubscribe.forEach((stop) => stop());
+    };
   }, [data.mode, openChatIds, canAct, eventGate, scopeVersion, fetchMessages]);
 
   useEffect(() => {
