@@ -289,3 +289,135 @@ test("WAL grava mediaKey Base64 como bytes e recupera strings legadas", async ()
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("erros permanentes de validação são colocados em quarentena sem apagar o WAL nem repetir em loop", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-quarantine-"));
+  const id = journalId("connection-a", "chat", "invalid-stanza");
+  let attempts = 0;
+  let shouldFail = true;
+  const journal = new IngestionJournal({
+    directory,
+    process: async () => {
+      attempts += 1;
+      if (shouldFail) {
+        throw Object.assign(new Error("invalid external id"), {
+          code: "invalid_external_message_id",
+        });
+      }
+    },
+  });
+  try {
+    await assert.rejects(journal.submit(id, payload));
+    const quarantined = await journal.read(id);
+    assert.equal(quarantined.quarantined, true);
+    assert.equal(quarantined.terminalReason, "invalid_external_message_id");
+    assert.equal(journal.pending, 1);
+    await journal.flush();
+    assert.equal(attempts, 1, "registro em quarentena não deve ser reprocessado automaticamente");
+    await journal.submit(id, payload);
+    assert.equal(attempts, 1, "evento duplicado não pode contornar a quarentena");
+    shouldFail = false;
+    assert.equal(await journal.requeueQuarantined({ reason: "invalid_external_message_id" }), 1);
+    await journal.flush();
+    assert.equal(attempts, 2);
+    assert.equal(journal.pending, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("respostas HTTP 4xx permanentes são preservadas em quarentena; 429 continua transitório", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-http-quarantine-"));
+  const permanentId = journalId("connection-a", "chat", "permanent");
+  const transientId = journalId("connection-a", "chat", "rate-limit");
+  let permanentAttempts = 0;
+  let transientAttempts = 0;
+  const journal = new IngestionJournal({
+    directory,
+    process: async (data) => {
+      if (data.event.external_message_id === "permanent") {
+        permanentAttempts += 1;
+        throw Object.assign(new Error("bad request"), { status: 400 });
+      }
+      transientAttempts += 1;
+      throw Object.assign(new Error("rate limited"), { status: 429 });
+    },
+  });
+  try {
+    await assert.rejects(journal.submit(permanentId, {
+      connectionId: "connection-a",
+      event: { external_message_id: "permanent", message_type: "text" },
+    }));
+    await assert.rejects(journal.submit(transientId, {
+      connectionId: "connection-a",
+      event: { external_message_id: "rate-limit", message_type: "text" },
+    }));
+    assert.equal((await journal.read(permanentId)).quarantined, true);
+    assert.equal((await journal.read(transientId)).quarantined, undefined);
+    await journal.flush();
+    assert.equal(permanentAttempts, 1);
+    assert.equal(transientAttempts, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("retry transitório atinge limite, entra em quarentena e só volta por replay explícito", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-retry-exhausted-"));
+  const clock = { value: 0 };
+  const id = journalId("connection-a", "chat", "retry-exhausted");
+  let attempts = 0;
+  const journal = new IngestionJournal({
+    directory,
+    now: () => clock.value,
+    process: async () => {
+      attempts += 1;
+      throw Object.assign(new Error("temporary upstream failure"), { code: "ECONNRESET" });
+    },
+  });
+  try {
+    await assert.rejects(journal.submit(id, payload));
+    for (let i = 1; i < 100; i += 1) {
+      const record = await journal.read(id);
+      clock.value = record.nextAttempt;
+      await journal.flush();
+    }
+    const exhausted = await journal.read(id);
+    assert.equal(exhausted.attempts, 100);
+    assert.equal(exhausted.quarantined, true);
+    assert.equal(exhausted.terminalReason, "retry_exhausted");
+    assert.equal(attempts, 100);
+    await journal.flush();
+    assert.equal(attempts, 100, "não deve haver novo ciclo automático após esgotar tentativas");
+    assert.equal(await journal.requeueQuarantined({ reason: "retry_exhausted" }), 1);
+    assert.equal((await journal.read(id)).quarantined, undefined);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("replay de quarentena respeita o limite de lote e preserva o restante", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wal-requeue-limit-"));
+  const ids = ["one", "two", "three"].map((value) => journalId("connection-a", "chat", value));
+  const journal = new IngestionJournal({
+    directory,
+    process: async () => {
+      throw Object.assign(new Error("permanent validation failure"), {
+        code: "invalid_external_message_id",
+      });
+    },
+  });
+  try {
+    for (const id of ids) await assert.rejects(journal.submit(id, payload));
+    assert.equal(await journal.requeueQuarantined({ connectionId: "connection-a", limit: 2 }), 2);
+    const records = await Promise.all(ids.map((id) => journal.read(id)));
+    assert.equal(records.filter((record) => record.quarantined).length, 1);
+    assert.equal(records.filter((record) => !record.quarantined).length, 2);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

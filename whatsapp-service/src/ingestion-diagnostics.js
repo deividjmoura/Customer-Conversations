@@ -5,8 +5,14 @@ export const VALIDATION_REASONS = new Set([
   "invalid_message_type", "invalid_sent_at", "invalid_source", "invalid_chat_type",
   "invalid_chat_jid", "invalid_customer_phone", "invalid_sender_jid", "not_authorized",
   "connection_not_found_or_invalid", "media_download_failed", "unsupported_media_type",
+  "identity_mapping_pending", "ingestion_origin_unverified", "normalization_failed",
+  "retry_exhausted",
 ]);
 export function validationReason(event) {
+  // A missing normalized event is not proof of an invalid WhatsApp stanza ID.
+  // Raw Baileys records can be waiting for LID/identity mapping or can fail
+  // normalization for another reason; keep that distinction in diagnostics.
+  if (!event || typeof event !== "object") return null;
   if (typeof event.external_message_id !== "string" || !event.external_message_id.trim() || event.external_message_id.length > 200) return "invalid_external_message_id";
   if (!["inbound", "outbound"].includes(event.direction)) return "invalid_direction";
   if (!["text", "image", "audio", "video", "document"].includes(event.message_type)) return "invalid_message_type";
@@ -19,6 +25,16 @@ export function validationReason(event) {
   return null;
 }
 export function persistenceDiagnostic(connectionId, event, error, origin) {
+  const normalizedEvent = event && typeof event === "object";
+  const knownCode = VALIDATION_REASONS.has(error?.code) ? error.code : null;
+  const knownReason = VALIDATION_REASONS.has(error?.reason) ? error.reason : null;
+  const derivedReason = normalizedEvent ? validationReason(event) : null;
+  const reasonFromCode = knownCode && knownCode !== "invalid_message" ? knownCode : null;
+  const journalTerminalReason =
+    VALIDATION_REASONS.has(error?.journalTerminalReason)
+    || (typeof error?.journalTerminalReason === "string" && /^http_4\d{2}$/.test(error.journalTerminalReason))
+      ? error.journalTerminalReason
+      : null;
   return {
     connection: createHash("sha256").update(String(connectionId)).digest("hex").slice(0, 16),
     origin: ["live", "history", "outbound"].includes(origin) ? origin : "unknown",
@@ -26,8 +42,9 @@ export function persistenceDiagnostic(connectionId, event, error, origin) {
     messageType: ["text", "image", "audio", "video", "document"].includes(event?.message_type) ? event.message_type : "unknown",
     rpcStatus: Number.isInteger(error?.status) ? error.status : null,
     sqlstate: typeof error?.sqlstate === "string" && /^[0-9A-Z]{5}$/.test(error.sqlstate) ? error.sqlstate : null,
-    validationCode: VALIDATION_REASONS.has(error?.code) ? error.code : "rpc_failure",
-    reason: VALIDATION_REASONS.has(error?.reason) ? error.reason : validationReason(event ?? {}) ?? "unclassified",
+    validationCode: knownCode ?? "rpc_failure",
+    journalQuarantined: error?.journalQuarantined === true,
+    reason: knownReason ?? journalTerminalReason ?? derivedReason ?? reasonFromCode ?? (normalizedEvent ? "unclassified" : "event_not_normalized"),
   };
 }
 
@@ -103,6 +120,21 @@ export function mediaFailureDiagnostic(error, stage, message) {
     if (typeof entry.message !== "string") return null;
     return /^Media re-upload failed by device \((SUCCESS|DECRYPTION_ERROR|NOT_FOUND|GENERAL_ERROR)\)$/.exec(entry.message)?.[1] ?? null;
   }).find(Boolean) ?? null;
+  const safeMessages = chain.map((entry) => typeof entry.message === "string" ? entry.message : "");
+  const mediaFailureClass = safeMessages.some((value) =>
+    /unsupported state or unable to authenticate data|ERR_OSSL_BAD_DECRYPT|bad decrypt/i.test(value))
+    ? "media_retry_decryption_failed"
+    : safeMessages.some((value) => /failed to fetch stream/i.test(value))
+      ? "media_cdn_fetch_failed"
+      : safeMessages.some((value) => /terminated|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET/i.test(value))
+        ? "media_transport_failed"
+        : retryResult
+          ? "media_device_reupload_rejected"
+          : Number.isInteger(rawStatus) && rawStatus >= 500
+            ? "media_http_server_error"
+            : Number.isInteger(rawStatus) && [403, 404, 410].includes(rawStatus)
+              ? "media_http_expired_or_denied"
+              : "unclassified";
   const keyShape = mediaKeyShape(message);
 
   return {
@@ -111,6 +143,7 @@ export function mediaFailureDiagnostic(error, stage, message) {
     mediaErrorCode: typeof rawCode === "string" ? rawCode : "unclassified",
     mediaHttpStatus: Number.isInteger(rawStatus) ? rawStatus : null,
     mediaRetryResult: retryResult,
+    mediaFailureClass,
     mediaKeyKind: keyShape.kind,
     mediaKeyLength: keyShape.length,
   };

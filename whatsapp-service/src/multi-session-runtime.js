@@ -2959,10 +2959,26 @@ export class MultiSessionRuntime {
       }
       let candidate = payload.raw;
       const key = candidate.key;
+      // The original WAL may predate current ingress guards. Validate the
+      // Baileys stanza ID again at replay time; never call the RPC with a
+      // missing/blank/oversized external identifier.
+      if (typeof key?.id !== "string" || !key.id.trim() || key.id.length > 200) {
+        throw Object.assign(new Error("invalid_external_message_id"), {
+          code: "invalid_external_message_id",
+          reason: "invalid_external_message_id",
+        });
+      }
       if (key.remoteJid?.endsWith("@lid") && !key.remoteJidAlt?.endsWith("@s.whatsapp.net")) {
         const pn = await session.socket?.signalRepository?.lidMapping?.getPNForLID?.(key.remoteJid);
-        candidate = { ...candidate, key: { ...key, remoteJidAlt: pn } };
+        if (typeof pn === "string" && pn.endsWith("@s.whatsapp.net")) {
+          candidate = { ...candidate, key: { ...key, remoteJidAlt: pn } };
+        }
       }
+      // Keep the resolved PN/LID mapping in the durable raw record too. The
+      // normalizer and the later media re-upload path must use the same key;
+      // otherwise media retry receives the original LID-only key even though
+      // the event was persisted under its resolved PN conversation.
+      if (candidate !== payload.raw) payload.raw = candidate;
       event = normalizeBaileysMessage(candidate);
       if (!event) {
         const mutation = extractBaileysMessageMutation(candidate);
@@ -4067,6 +4083,14 @@ export class MultiSessionRuntime {
       ok: this.journal.healthy && this.outboundReceipts.healthy,
       ready: this.ready().ready,
     };
+  }
+
+  async requeueQuarantinedJournal({ connectionId, reason, limit = 25 } = {}) {
+    if (!isConnectionId(connectionId)) {
+      throw Object.assign(new Error("invalid_connection_id"), { code: "invalid_connection_id" });
+    }
+    if (!this.isManaged(connectionId) || this.isPurgeLocked(connectionId)) return 0;
+    return this.journal.requeueQuarantined({ connectionId, reason, limit });
   }
 
   diagnostics() {

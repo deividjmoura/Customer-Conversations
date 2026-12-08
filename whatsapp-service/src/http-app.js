@@ -357,6 +357,33 @@ export function createWhatsAppApp({ config, runtime, logger }) {
       return sendJson(response, 200, payload, request._requestId);
     }
 
+    if (request.method === "POST" && path === "/journal/requeue") {
+      let body = {};
+      try {
+        body = await readJson(request);
+      } catch {
+        return sendJson(response, 400, { error: "Corpo da solicitação inválido.", code: "invalid_body" }, request._requestId);
+      }
+      if (!isConnectionId(body.connectionId)) {
+        return sendJson(response, 400, { error: "Identificador de conexão inválido.", code: "invalid_connection_id" }, request._requestId);
+      }
+      const reason = typeof body.reason === "string" && body.reason.trim()
+        ? body.reason.trim()
+        : undefined;
+      if (reason && !/^[a-z0-9_]{1,64}$/i.test(reason)) {
+        return sendJson(response, 400, { error: "Motivo de quarentena inválido.", code: "invalid_quarantine_reason" }, request._requestId);
+      }
+      const limit = body.limit === undefined ? 25 : body.limit;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return sendJson(response, 400, { error: "Limite de reprocessamento inválido (1–100).", code: "invalid_requeue_limit" }, request._requestId);
+      }
+      if (typeof runtime.requeueQuarantinedJournal !== "function") {
+        return sendJson(response, 503, { error: "Recuperação do journal indisponível.", code: "journal_requeue_unavailable" }, request._requestId);
+      }
+      const requeued = await runtime.requeueQuarantinedJournal({ connectionId: body.connectionId, reason, limit });
+      return sendJson(response, 200, { connectionId: body.connectionId, reason: reason ?? null, limit, requeued }, request._requestId);
+    }
+
     const organizationPurge = /^\/organizations\/([^/]+)\/purge\/?$/.exec(path);
     if (organizationPurge && (request.method === "GET" || request.method === "POST")) {
       if (!isConnectionId(organizationPurge[1])) {
