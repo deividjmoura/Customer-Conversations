@@ -204,14 +204,15 @@ export function ForwardMessageDialog({
       title="Encaminhar mensagem"
       description="Selecione um ou mais contatos individuais com WhatsApp conectado."
       icon={<ForwardIcon className="h-5 w-5" />}
-      size="md"
+      size="lg"
       disableOverlayClose={submitting}
       footer={
-        <div className="flex w-full items-center justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+        <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+          <Button className="w-full sm:w-auto" variant="secondary" onClick={onClose} disabled={submitting}>
             Cancelar
           </Button>
           <Button
+            className="w-full sm:w-auto sm:min-w-[220px]"
             variant="primary"
             onClick={() => completed ? onClose() : void handleConfirm(failed.length > 0)}
             loading={submitting}
@@ -230,16 +231,16 @@ export function ForwardMessageDialog({
       }
     >
       {message && (
-        <div className="space-y-4">
-          <div className="flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 px-3.5 py-2.5">
+        <div className="space-y-3.5 sm:space-y-4">
+          <div className="flex min-w-0 items-start gap-3 rounded-xl border border-line bg-surface-2 p-3 sm:gap-3.5 sm:px-4 sm:py-3">
             <span className="mt-0.5">
               <MessageTypePreviewIcon type={message.message_type} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-caption font-semibold uppercase tracking-wide text-ink-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-3">
                 Mensagem selecionada
               </p>
-              <p className="mt-0.5 line-clamp-2 break-words text-body text-ink">
+              <p className="mt-1 line-clamp-2 break-words text-sm leading-5 text-ink sm:text-body">
                 {getMessagePreviewLabel(message)}
               </p>
             </div>
@@ -262,7 +263,7 @@ export function ForwardMessageDialog({
             role="listbox"
             aria-label="Conversas disponíveis para encaminhamento"
             aria-multiselectable="true"
-            className="max-h-[300px] space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-1.5"
+            className="min-h-[180px] max-h-[min(46dvh,420px)] space-y-1 overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-1.5 sm:max-h-[420px]"
           >
             {filteredConversations.length === 0 ? (
               <p className="px-3 py-6 text-center text-body text-ink-3">
@@ -282,7 +283,7 @@ export function ForwardMessageDialog({
                     disabled={!eligibility.eligible || isSource || submitting}
                     onClick={() => handleSelectTarget(conv.id)}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-control px-3 py-2.5 text-left transition-colors",
+                      "flex min-h-14 w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left transition-colors sm:gap-3 sm:px-3",
                       selected
                         ? "bg-primary-tint text-ink ring-1 ring-primary-border"
                         : eligibility.eligible && !isSource

@@ -11,12 +11,28 @@ const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), refresh: vi.fn(), replace: vi.fn() },
   fetch: vi.fn(), desktop: vi.fn(), chime: vi.fn(), read: vi.fn(), unsub: vi.fn(),
   handlers: new Map<string, { options: Record<string, string>; callback: (payload: unknown) => void }>(),
+  conversationHandlers: new Map<string, { options: Record<string, string>; callback: (payload: unknown) => void }>(),
+  statusHandlers: new Map<string, (status: string) => void>(),
   panels: new Map<string, ComponentProps<typeof ConversationPanel>>(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
-  channel: () => {
-    const channel = { on: (_type: string, options: Record<string, string>, callback: (payload: unknown) => void) => { mocks.handlers.set(options.table, { options, callback }); return channel; }, subscribe: () => channel };
+  channel: (name: string) => {
+    const channel = {
+      on: (_type: string, options: Record<string, string>, callback: (payload: unknown) => void) => {
+        const entry = { options, callback };
+        if (name === "dashboard:conversations") mocks.handlers.set(options.table, entry);
+        else mocks.conversationHandlers.set(`${name}:${options.event}`, entry);
+        return channel;
+      },
+      subscribe: (onStatus?: (status: string) => void) => {
+        if (onStatus) {
+          mocks.statusHandlers.set(name, onStatus);
+          onStatus("SUBSCRIBED");
+        }
+        return channel;
+      },
+    };
     return channel;
   }, removeChannel: mocks.unsub,
 }) }));
@@ -32,6 +48,7 @@ vi.mock("./conversation-panel", () => ({ ConversationPanel: (props: ComponentPro
     <button onClick={props.onMinimize}>minimize {props.conversation.id}</button>
     <button onClick={props.onToggleSplit}>split {props.conversation.id}</button>
     <button onClick={props.onToggleInfo}>info {props.conversation.id}</button>
+    <button onClick={props.onClose}>close {props.conversation.id}</button>
   </section>;
 } }));
 vi.mock("./SettingsPage", () => ({
@@ -88,7 +105,7 @@ async function changeConnection(value: string) {
   if (current && current.dataset.connectionId !== value) await act(async () => { current.click(); });
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.handlers.clear(); mocks.panels.clear(); localStorage.clear(); sessionStorage.clear();
+  vi.clearAllMocks(); mocks.handlers.clear(); mocks.conversationHandlers.clear(); mocks.statusHandlers.clear(); mocks.panels.clear(); localStorage.clear(); sessionStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -292,10 +309,57 @@ describe("phone scope notification pipeline (no new visual selector)", () => {
     });
     expect(mocks.chime).toHaveBeenCalledTimes(1);
     expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      mocks.conversationHandlers.get("conversation:a:INSERT")!.callback({ eventType: "INSERT", new: message });
+    });
+    expect(mocks.chime).toHaveBeenCalledTimes(1);
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    expect(mocks.panels.get("a")!.messages?.filter((item) => item.id === "same-message")).toHaveLength(1);
     await render(fixture()); // Different route key remounts DashboardShell, same UI user/session.
     await inbound("same-message", A);
     expect(mocks.chime).toHaveBeenCalledTimes(1);
     expect(mocks.desktop).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores callbacks from a conversation channel after that chat is closed", async () => {
+    await render(fixture(), "a");
+    const retired = mocks.conversationHandlers.get("conversation:a:INSERT")!.callback;
+    await click(Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "close a") ?? null);
+    await act(async () => {
+      retired({ eventType: "INSERT", new: { id: "retired-chat-message", conversation_id: "a", direction: "inbound", source: "history" } });
+    });
+    await click(container.querySelector('article button') ?? null);
+    expect(mocks.panels.get("a")!.messages?.some((message) => message.id === "retired-chat-message")).toBe(false);
+  });
+
+  it("reconciles the open chat after a Realtime reconnect and removes DELETE/soft-deleted rows", async () => {
+    await render(fixture(), "a");
+    const status = mocks.statusHandlers.get("conversation:a");
+    expect(status).toBeTypeOf("function");
+    mocks.fetch.mockClear();
+    await act(async () => {
+      status!("CHANNEL_ERROR");
+      status!("SUBSCRIBED");
+    });
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/api/conversations/a/messages?limit=50",
+      expect.objectContaining({ headers: { "x-whatsapp-connection-id": A } }),
+    );
+
+    const sample = { ...getDemoMessages(demo.conversations[0].id)[0], id: "delete-me", conversation_id: "a" };
+    await act(async () => {
+      mocks.conversationHandlers.get("conversation:a:INSERT")!.callback({ eventType: "INSERT", new: sample });
+    });
+    expect(mocks.panels.get("a")!.messages?.some((message) => message.id === "delete-me")).toBe(true);
+    await act(async () => {
+      mocks.conversationHandlers.get("conversation:a:DELETE")!.callback({ eventType: "DELETE", old: { id: "delete-me", conversation_id: "a" } });
+    });
+    expect(mocks.panels.get("a")!.messages?.some((message) => message.id === "delete-me")).toBe(false);
+
+    await act(async () => {
+      mocks.conversationHandlers.get("conversation:a:UPDATE")!.callback({ eventType: "UPDATE", new: { ...sample, locally_deleted_at: "2026-12-08T12:00:00.000Z" } });
+    });
+    expect(mocks.panels.get("a")!.messages?.some((message) => message.id === "delete-me")).toBe(false);
   });
 
   it("updating unread totals/polling never fabricates a second live message or alerts on history", async () => {

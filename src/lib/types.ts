@@ -82,6 +82,10 @@ export interface Message {
   media_is_gif?: boolean;
   is_forwarded?: boolean;
   forwarded_from_message_id?: string | null;
+  /** ID da mensagem citada quando esta é uma resposta (reply). */
+  replied_to_message_id?: string | null;
+  /** Timestamp de soft-delete local; mensagens marcadas não devem permanecer na timeline. */
+  locally_deleted_at?: string | null;
   status: MessageStatus | null;
   sender_name: string | null;
   sender_jid?: string | null;

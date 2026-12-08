@@ -238,7 +238,7 @@ export function createWhatsAppApp({ config, runtime, logger }) {
     if (requireEnabled(response)) return;
     try {
       const hasSendOptions = Boolean(
-        body?.requestId !== undefined || body?.isForwarded === true || body?.forwardedFromMessageId,
+        body?.requestId !== undefined || body?.isForwarded === true || body?.forwardedFromMessageId || body?.repliedToMessageId,
       );
       // Destino tipado explícito (group/broadcast) ou telefone individual.
       const target = body?.target !== undefined ? body.target : undefined;
@@ -247,6 +247,8 @@ export function createWhatsAppApp({ config, runtime, logger }) {
             requestId: body?.requestId,
             isForwarded: body?.isForwarded === true,
             forwardedFromMessageId: body?.forwardedFromMessageId ?? null,
+            ...(body?.repliedToMessageId ? { repliedToMessageId: body.repliedToMessageId } : {}),
+            ...(body?.quotedMessage ? { quotedMessage: body.quotedMessage } : {}),
             ...(target !== undefined ? { target } : {}),
           })
         : await runtime.send(connectionId, body?.phone, body?.text);

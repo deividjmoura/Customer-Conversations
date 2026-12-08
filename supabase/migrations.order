@@ -43,3 +43,5 @@ supabase/migrations/0044_contact_name_sync_realtime.sql
 supabase/migrations/0045_outbound_text_unknown_state.sql
 supabase/migrations/0046_preserve_connection_legal_acceptance_audit.sql
 supabase/migrations/0047_whatsapp_connection_read_receipts.sql
+supabase/migrations/0048_message_reply.sql
+supabase/migrations/0049_message_local_delete.sql

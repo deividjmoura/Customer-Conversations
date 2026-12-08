@@ -24,6 +24,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { mergeConversationMessages } from "@/lib/whatsapp/merge-conversation-messages";
 import { hasMetadataOnlyConversationUpdate, mergeRealtimeConversationRow, mergeRealtimeMessageSummary, type RealtimeConversationRow } from "@/lib/whatsapp/realtime-inbox";
 import { createRealtimeResilienceTracker, type RealtimeHealthState } from "@/lib/whatsapp/realtime-resilience";
+import { subscribeConversationRealtime } from "@/lib/whatsapp/realtime";
 import { markConversationRead } from "@/lib/whatsapp/mark-conversation-read";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -50,6 +51,7 @@ import { ArrowLeft, Columns3, Settings } from "lucide-react";
 import { AppSidebar } from "./app-sidebar";
 import { ConversationBoard } from "./conversation-board";
 import { ForwardMessageDialog } from "./forward-message-dialog";
+import { DeleteMessageDialog } from "./delete-message-dialog";
 import { ChatHistory } from "./ChatHistory";
 import { SidebarConversations } from "./SidebarConversations";
 import { SettingsPage, type WallpaperChoice } from "./SettingsPage";
@@ -743,7 +745,7 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
           item.id === row.id ? mergeRealtimeConversationRow(item, row as RealtimeConversationRow) : item,
         ));
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "source=eq.live" }, (payload) => {
         if (!isCurrent()) return;
         const incoming = (payload.eventType === "DELETE" ? payload.old : payload.new) as Message;
         if (!incoming?.conversation_id) return;
@@ -853,6 +855,91 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     fetchMessages,
   ]);
 
+  // Keep full message updates (including history-media completion) only for
+  // chats that are actually open. The organization-wide channel above is
+  // restricted to live messages, preventing history backfills from flooding
+  // every connected browser session.
+  useEffect(() => {
+    if (data.mode !== "supabase" || openChatIds.length === 0) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    let listening = true;
+    const token = eventGate.token();
+    const isCurrent = () => listening && scopeActive.current && eventGate.isCurrent(token);
+    const activeIds = [...new Set(openChatIds)].filter((id) => canAct(id));
+    const unsubscribe = activeIds.map((id) => {
+      // The initial SUBSCRIBED and every recovery after an interruption must
+      // reconcile the open conversation: Postgres Changes does not replay
+      // events missed while the socket was disconnected.
+      let needsReconciliation = true;
+      return subscribeConversationRealtime(
+        supabase,
+        id,
+        (message) => {
+          if (!isCurrent() || !canAct(id)) return;
+          if (message.locally_deleted_at) {
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+            return;
+          }
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
+          }));
+          setConversations((previous) =>
+            previous.map((item) => item.id === id ? mergeRealtimeMessageSummary(item, message) : item),
+          );
+        },
+        (message) => {
+          if (!isCurrent() || !canAct(id)) return;
+          if (message.locally_deleted_at) {
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+            return;
+          }
+          setMessagesCache((previous) => ({
+            ...previous,
+            [id]: mergeConversationMessages(previous[id] ?? [], [message]),
+          }));
+          setConversations((previous) =>
+            previous.map((item) => item.id === id ? mergeRealtimeMessageSummary(item, message) : item),
+          );
+        },
+        {
+          onDelete: (message) => {
+            if (!isCurrent() || !canAct(id) || typeof message.id !== "string") return;
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+          },
+          onStatus: (status) => {
+            if (!isCurrent() || !canAct(id)) return;
+            const normalized = String(status || "").toUpperCase();
+            if (normalized === "SUBSCRIBED") {
+              if (needsReconciliation) {
+                needsReconciliation = false;
+                void fetchMessages(id, { force: true });
+              }
+            } else if (normalized === "CHANNEL_ERROR" || normalized === "TIMED_OUT" || normalized === "CLOSED") {
+              needsReconciliation = true;
+            }
+          },
+        },
+      );
+    });
+
+    return () => {
+      listening = false;
+      unsubscribe.forEach((stop) => stop());
+    };
+  }, [data.mode, openChatIds, canAct, eventGate, scopeVersion, fetchMessages]);
+
   useEffect(() => {
     if (!pairingExpiresAt) {
       setPairingSecondsLeft(0);
@@ -936,6 +1023,37 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
   );
 
   const pendingTextRequests = useRef(new Map<string, { text: string; requestId: string }>());
+
+  // Estado de resposta (reply) por conversa: guarda a mensagem citada para a
+  // quote visual no compositor. O envio cita a mensagem validada pelo backend.
+  const [replyTo, setReplyTo] = useState<Record<string, { id: string; senderName: string | null; snippet: string }>>({});
+
+  const replySnippet = (message: Message): string => {
+    const text = message.content ?? "";
+    const trimmed = text.trim();
+    if (!trimmed) return "";
+    return trimmed.length > 120 ? `${trimmed.slice(0, 120)}…` : trimmed;
+  };
+
+  const startReply = useCallback((conversationId: string, message: Message) => {
+    setReplyTo((prev) => ({
+      ...prev,
+      [conversationId]: {
+        id: message.id,
+        senderName: message.sender_name,
+        snippet: replySnippet(message),
+      },
+    }));
+  }, []);
+
+  const cancelReply = useCallback((conversationId: string) => {
+    setReplyTo((prev) => {
+      if (!prev[conversationId]) return prev;
+      const next = { ...prev };
+      delete next[conversationId];
+      return next;
+    });
+  }, []);
   const handleSendMessage = useCallback(
     async (conversationId: string, text: string) => {
       if (!canAct(conversationId)) throw new Error("Conversa fora da conexão selecionada.");
@@ -956,7 +1074,11 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       const response = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-whatsapp-connection-id": conversationConnection(conversationId) },
-        body: JSON.stringify({ text, requestId: pending.requestId }),
+        body: JSON.stringify({
+          text,
+          requestId: pending.requestId,
+          ...(replyTo[conversationId] ? { repliedToMessageId: replyTo[conversationId].id } : {}),
+        }),
         cache: "no-store",
       });
       const result = (await response.json().catch(() => ({}))) as {
@@ -969,13 +1091,14 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
 
       pendingTextRequests.current.delete(conversationId);
       try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
+      cancelReply(conversationId);
       // O realtime já insere a mensagem no cache assim que o banco confirma.
       // A leitura imediata é best-effort e não deve manter o compositor em
       // estado "enviando" depois do aceite durável do serviço WhatsApp.
       void fetchMessages(conversationId, { force: true });
       scheduleRefresh();
     },
-    [fetchMessages, scheduleRefresh, canAct, conversationConnection],
+    [fetchMessages, scheduleRefresh, canAct, conversationConnection, replyTo, cancelReply],
   );
 
   const handleSendMedia = useCallback(
@@ -1098,6 +1221,61 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
       return { succeededIds, failed };
     },
     [conversations, fetchMessages, forwardingState, router, canAct, conversationConnection],
+  );
+
+  // Estado de exclusão local de mensagem (#145). O Baileys 7.0.0 não oferece
+  // exclusão de mensagens; a ação remove a mensagem apenas do painel local.
+  const [deletingState, setDeletingState] = useState<{
+    conversationId: string;
+    message: Message;
+  } | null>(null);
+
+  const handleDeleteMessage = useCallback(
+    async (message: Message): Promise<{ ok: boolean; error?: string }> => {
+      if (!deletingState || !canAct(deletingState.conversationId)) {
+        return { ok: false, error: "A conversa de origem não está mais disponível." };
+      }
+      try {
+        const response = await fetch(
+          `/api/conversations/${deletingState.conversationId}/messages/${message.id}`,
+          {
+            method: "DELETE",
+            headers: { "x-whatsapp-connection-id": conversationConnection(deletingState.conversationId) },
+            cache: "no-store",
+          },
+        );
+        const result = (await response.json().catch(() => ({}))) as {
+          deleted?: boolean;
+          error?: string;
+          scope?: { local_only?: boolean; whatsapp_revoked?: boolean };
+        };
+        if (!response.ok || result.deleted !== true) {
+          return { ok: false, error: result.error || "Não foi possível excluir a mensagem." };
+        }
+        // Remove a mensagem do cache local imediatamente (o histórico recarregado
+        // já a oculta via locally_deleted_at).
+        const cache = messagesRef.current[deletingState.conversationId];
+        if (cache) {
+          messagesRef.current[deletingState.conversationId] = cache.filter(
+            (item) => item.id !== message.id,
+          );
+          setMessagesCache((prev) => ({
+            ...prev,
+            [deletingState.conversationId]: messagesRef.current[deletingState.conversationId],
+          }));
+        }
+        setToast({
+          id: `deleted-${message.id}`,
+          tone: "success",
+          message: "Mensagem removida do painel local. A mensagem permanece no WhatsApp.",
+        });
+        void fetchMessages(deletingState.conversationId, { force: true });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Falha de comunicação ao excluir." };
+      }
+    },
+    [deletingState, canAct, conversationConnection, fetchMessages, setToast],
   );
 
   const handleLogout = useCallback(async () => {
@@ -1692,6 +1870,26 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
                             ? (message) => setForwardingState({ conversationId: chatId, message })
                             : undefined
                         }
+                        onReplyMessage={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (message) => startReply(chatId, message)
+                            : undefined
+                        }
+                        repliedTo={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (replyTo[chatId] ?? null)
+                            : null
+                        }
+                        onCancelReply={
+                          data.mode === "supabase" && data.isAdmin
+                            ? () => cancelReply(chatId)
+                            : undefined
+                        }
+                        onDeleteMessage={
+                          data.mode === "supabase" && data.isAdmin
+                            ? (message) => setDeletingState({ conversationId: chatId, message })
+                            : undefined
+                        }
                       />
                     </div>
                   );
@@ -2149,6 +2347,13 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         conversations={conversations}
         onClose={() => setForwardingState(null)}
         onConfirm={handleForwardMessage}
+      />
+
+      <DeleteMessageDialog
+        open={!switching && Boolean(deletingState)}
+        message={deletingState?.message ?? null}
+        onClose={() => setDeletingState(null)}
+        onConfirm={handleDeleteMessage}
       />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />

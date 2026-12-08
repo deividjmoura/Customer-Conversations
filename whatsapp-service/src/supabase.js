@@ -428,6 +428,14 @@ export function createSupabaseRpc(config) {
         p_forwarded_from_message_id: forwardedFromMessageId ?? null,
       });
     },
+    markMessageReplied(connectionId, chatJid, externalMessageId, repliedToMessageId = null) {
+      return rpc("mark_baileys_message_replied", {
+        p_connection_id: connectionId,
+        p_chat_jid: chatJid,
+        p_external_message_id: externalMessageId,
+        p_replied_to_message_id: repliedToMessageId ?? null,
+      });
+    },
     listOrphanedMedia(limit = 100) {
       return rpc("list_orphaned_whatsapp_media", { p_limit: limit });
     },

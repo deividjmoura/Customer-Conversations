@@ -40,6 +40,7 @@ import {
   Mail,
   Menu,
   MessageSquare,
+  MessageSquareReply,
   Mic,
   Minimize2,
   Monitor,
@@ -121,6 +122,7 @@ export const LogoutIcon = createIcon(LogOut, "LogoutIcon");
 export const SettingsIcon = createIcon(Settings2, "SettingsIcon");
 export const CornerDownLeftIcon = createIcon(CornerDownLeft, "CornerDownLeftIcon");
 export const ForwardIcon = createIcon(CornerUpRight, "ForwardIcon");
+export const ReplyIcon = createIcon(MessageSquareReply, "ReplyIcon");
 export const PaperclipIcon = createIcon(Paperclip, "PaperclipIcon");
 export const BookmarkIcon = createIcon(Bookmark, "BookmarkIcon");
 export const SplitIcon = createIcon(Columns2, "SplitIcon");

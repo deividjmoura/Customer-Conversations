@@ -1672,6 +1672,7 @@ export class WhatsAppSession {
     };
     const isForwarded = options?.isForwarded === true;
     const forwardedFromMessageId = options?.forwardedFromMessageId ?? null;
+    const repliedToMessageId = options?.repliedToMessageId ?? null;
 
     if (requestId !== null) {
       if (
@@ -1687,6 +1688,13 @@ export class WhatsAppSession {
       ) {
         throw new PairingError("invalid_text_request", "Identificador de origem inválido.", 400);
       }
+      if (
+        repliedToMessageId !== null &&
+        (typeof repliedToMessageId !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(repliedToMessageId))
+      ) {
+        throw new PairingError("invalid_text_request", "Identificador de resposta inválido.", 400);
+      }
       if (typeof this.supabase?.claimOutboundTextRequest === "function") {
         // O JID canônico é a identidade do destino para todos os tipos
         // (individual/group/broadcast); telefone só existe para individual.
@@ -1698,6 +1706,8 @@ export class WhatsAppSession {
           .update(isForwarded ? "forwarded" : "direct")
           .update(Buffer.from([0]))
           .update(forwardedFromMessageId ?? "")
+          .update(Buffer.from([0]))
+          .update(repliedToMessageId ?? "")
           .digest("hex");
 
         const contentSha256 = createHash("sha256").update(text.trim(), "utf8").digest("hex");
@@ -1727,6 +1737,11 @@ export class WhatsAppSession {
               .markMessageForwarded(this.connectionId, jid, claim.messageId, forwardedFromMessageId)
               .catch(() => {});
           }
+          if (repliedToMessageId && typeof this.supabase?.markMessageReplied === "function") {
+            await this.supabase
+              .markMessageReplied(this.connectionId, jid, claim.messageId, repliedToMessageId)
+              .catch(() => {});
+          }
           return {
             messageId: claim.messageId,
             conversationPhone: phone ? `+${phone}` : null,
@@ -1751,11 +1766,74 @@ export class WhatsAppSession {
       ? { text, contextInfo: { isForwarded: true, forwardingScore: 1 } }
       : { text };
 
+    // WhatsApp quote keys use external stanza IDs, not the database UUID
+    // (repliedToMessageId). The API validates the source row and forwards its
+    // canonical WhatsApp key metadata. For legacy rows without an external ID,
+    // retain the internal reply relation but send without a quote.
+    let sendOptions;
+    const quote = options?.quotedMessage;
+    const quoteId =
+      typeof quote?.externalMessageId === "string" ? quote.externalMessageId.trim() : "";
+    const quoteType = quote?.messageType;
+    const quoteParticipant =
+      typeof quote?.senderJid === "string" && quote.senderJid.trim()
+        ? quote.senderJid.trim()
+        : null;
+    const quoteFromMe = quote?.fromMe === true;
+    const groupQuoteMissingParticipant = jid.endsWith("@g.us") && !quoteFromMe && !quoteParticipant;
+
+    let quotedContent = null;
+    if (quoteType === "text" && typeof quote?.content === "string" && quote.content.length > 0) {
+      quotedContent = { conversation: quote.content };
+    } else if (quoteType === "image") {
+      quotedContent = {
+        imageMessage: typeof quote?.content === "string" && quote.content
+          ? { caption: quote.content }
+          : {},
+      };
+    } else if (quoteType === "video") {
+      quotedContent = {
+        videoMessage: typeof quote?.content === "string" && quote.content
+          ? { caption: quote.content }
+          : {},
+      };
+    } else if (quoteType === "audio") {
+      quotedContent = { audioMessage: {} };
+    } else if (quoteType === "document") {
+      quotedContent = {
+        documentMessage: {
+          ...(typeof quote?.content === "string" && quote.content ? { caption: quote.content } : {}),
+          ...(typeof quote?.mediaFilename === "string" && quote.mediaFilename
+            ? { fileName: quote.mediaFilename, title: quote.mediaFilename }
+            : {}),
+          ...(typeof quote?.mediaMimeType === "string" && quote.mediaMimeType
+            ? { mimetype: quote.mediaMimeType }
+            : {}),
+        },
+      };
+    }
+
+    if (repliedToMessageId && quoteId && quotedContent && !groupQuoteMissingParticipant) {
+      sendOptions = {
+        quoted: {
+          key: {
+            remoteJid: jid,
+            id: quoteId,
+            fromMe: quoteFromMe,
+            ...(quoteParticipant ? { participant: quoteParticipant } : {}),
+          },
+          message: quotedContent,
+        },
+      };
+    }
+
     let result;
     try {
       onSendInvoked?.();
       result = await promiseWithTimeout(
-        this.socket.sendMessage(jid, messagePayload),
+        sendOptions
+          ? this.socket.sendMessage(jid, messagePayload, sendOptions)
+          : this.socket.sendMessage(jid, messagePayload),
         30_000,
       );
     } catch (error) {
@@ -1829,6 +1907,14 @@ export class WhatsAppSession {
           502,
         );
       }
+    }
+
+    // Persiste a referência de reply de forma best-effort após o envio
+    // confirmado, espelhando o markMessageForwarded da camada de forwarding.
+    if (repliedToMessageId && typeof this.supabase?.markMessageReplied === "function") {
+      await this.supabase
+        .markMessageReplied(this.connectionId, jid, messageId, repliedToMessageId)
+        .catch(() => {});
     }
 
     return { messageId, conversationPhone: event.customer_phone };
@@ -2270,7 +2356,7 @@ export class MultiSessionRuntime {
     const id = journalId(connectionId, options.requestId);
     // O JID canônico identifica o destino para todos os tipos; telefone só
     // existe para individual. A chave do recibo nunca depende de telefone.
-    const hash = journalId(connectionId, target.jid, message, options.isForwarded === true, options.forwardedFromMessageId ?? null);
+    const hash = journalId(connectionId, target.jid, message, options.isForwarded === true, options.forwardedFromMessageId ?? null, options.repliedToMessageId ?? null);
     const contentSha256 = createHash("sha256").update(message, "utf8").digest("hex");
     const receipts = this.outboundReceipts;
     await receipts.init();
@@ -2284,6 +2370,9 @@ export class MultiSessionRuntime {
         }
         if (options.isForwarded === true && this.supabase.markMessageForwarded) {
           await this.supabase.markMessageForwarded(connectionId, receipt.event.chat_jid, receipt.event.external_message_id, options.forwardedFromMessageId ?? null);
+        }
+        if (options.repliedToMessageId && this.supabase.markMessageReplied) {
+          await this.supabase.markMessageReplied(connectionId, receipt.event.chat_jid, receipt.event.external_message_id, options.repliedToMessageId);
         }
         return { connectionId, messageId: receipt.event.external_message_id, conversationPhone: receipt.event.customer_phone, duplicate: true };
       }

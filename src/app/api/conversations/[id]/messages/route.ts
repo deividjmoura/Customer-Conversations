@@ -124,9 +124,10 @@ export async function POST(
 
   let text: string;
   let requestId: string;
+  let body: { text?: unknown; requestId?: unknown; repliedToMessageId?: unknown } = {};
   try {
-    const body = await request.json();
-    requestId = body.requestId ?? randomUUID();
+    body = await request.json();
+    requestId = (body.requestId as string | undefined) ?? randomUUID();
     if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
       return NextResponse.json({ error: "Identificador de envio inválido." }, { status: 400 });
     }
@@ -136,6 +137,69 @@ export async function POST(
   }
   if (!text || text.length > 4096) {
     return NextResponse.json({ error: "A mensagem deve conter entre 1 e 4096 caracteres." }, { status: 400 });
+  }
+
+  // Referência de reply (resposta): se fornecida, valida sob a organização do
+  // usuário que a mensagem citada pertence à mesma conversa e mesma org.
+  // Devolve a quote canônica (sender + trecho) para o compositor; em caso de
+  // falha a resposta não cita nada — nunca inventamos referências inexistentes.
+  let repliedToMessageId: string | null = null;
+  let quotedMessage: {
+    externalMessageId: string;
+    fromMe: boolean;
+    messageType: "text" | "image" | "audio" | "video" | "document";
+    content: string | null;
+    senderJid: string | null;
+    mediaFilename: string | null;
+    mediaMimeType: string | null;
+  } | null = null;
+  if (body.repliedToMessageId !== undefined && body.repliedToMessageId !== null) {
+    if (typeof body.repliedToMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.repliedToMessageId)) {
+      return NextResponse.json({ error: "Identificador de mensagem citada inválido." }, { status: 400 });
+    }
+    repliedToMessageId = body.repliedToMessageId;
+    const { data: quote, error: quoteError } = await supabase.rpc("authorize_message_reply_reference", {
+      p_conversation_id: id,
+      p_replied_to_message_id: repliedToMessageId,
+    });
+    if (quoteError) {
+      const qmsg = quoteError.message ?? "";
+      if (qmsg.includes("cross_tenant_reply_reference")) {
+        return NextResponse.json({ error: "A mensagem citada não está disponível nesta conversa." }, { status: 422 });
+      }
+      if (qmsg.includes("conversation_not_found")) {
+        return NextResponse.json({ error: "Conversa não encontrada ou sem permissão." }, { status: 404 });
+      }
+      return NextResponse.json({ error: "Não foi possível validar a mensagem citada." }, { status: 422 });
+    }
+    if (quote && typeof quote.allowed === "boolean" && quote.allowed === true) {
+      const externalMessageId =
+        typeof quote.external_message_id === "string" ? quote.external_message_id.trim() : "";
+      const messageType = quote.message_type;
+      const isSupportedMessageType =
+        messageType === "text" ||
+        messageType === "image" ||
+        messageType === "audio" ||
+        messageType === "video" ||
+        messageType === "document";
+
+      // A quote sent to WhatsApp must use the actual WhatsApp stanza ID,
+      // never the database UUID. Messages without that metadata keep the
+      // internal reply relation but are sent without a WhatsApp quote.
+      if (externalMessageId && isSupportedMessageType) {
+        quotedMessage = {
+          externalMessageId,
+          fromMe: quote.direction === "outbound",
+          messageType,
+          content: typeof quote.content === "string" ? quote.content : null,
+          senderJid: typeof quote.sender_jid === "string" ? quote.sender_jid : null,
+          mediaFilename: typeof quote.media_filename === "string" ? quote.media_filename : null,
+          mediaMimeType: typeof quote.media_mime_type === "string" ? quote.media_mime_type : null,
+        };
+      }
+    } else {
+      repliedToMessageId = null;
+    }
   }
 
   // Autorização de envio com destino tipado (individual | group | broadcast):
@@ -259,6 +323,8 @@ export async function POST(
         target: targetPayload,
         text,
         requestId,
+        ...(repliedToMessageId ? { repliedToMessageId } : {}),
+        ...(quotedMessage ? { quotedMessage } : {}),
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(35_000),
