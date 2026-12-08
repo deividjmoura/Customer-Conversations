@@ -867,12 +867,23 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
     const token = eventGate.token();
     const isCurrent = () => scopeActive.current && eventGate.isCurrent(token);
     const activeIds = [...new Set(openChatIds)].filter((id) => canAct(id));
-    const unsubscribe = activeIds.map((id) =>
-      subscribeConversationRealtime(
+    const unsubscribe = activeIds.map((id) => {
+      // The initial SUBSCRIBED and every recovery after an interruption must
+      // reconcile the open conversation: Postgres Changes does not replay
+      // events missed while the socket was disconnected.
+      let needsReconciliation = true;
+      return subscribeConversationRealtime(
         supabase,
         id,
         (message) => {
           if (!isCurrent() || !canAct(id)) return;
+          if (message.locally_deleted_at) {
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+            return;
+          }
           setMessagesCache((previous) => ({
             ...previous,
             [id]: mergeConversationMessages(previous[id] ?? [], [message]),
@@ -883,6 +894,13 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
         },
         (message) => {
           if (!isCurrent() || !canAct(id)) return;
+          if (message.locally_deleted_at) {
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+            return;
+          }
           setMessagesCache((previous) => ({
             ...previous,
             [id]: mergeConversationMessages(previous[id] ?? [], [message]),
@@ -891,8 +909,29 @@ export function DashboardShell({ data, initialConversationId, phoneScope: contro
             previous.map((item) => item.id === id ? mergeRealtimeMessageSummary(item, message) : item),
           );
         },
-      ),
-    );
+        {
+          onDelete: (message) => {
+            if (!isCurrent() || !canAct(id) || typeof message.id !== "string") return;
+            setMessagesCache((previous) => ({
+              ...previous,
+              [id]: (previous[id] ?? []).filter((item) => item.id !== message.id),
+            }));
+          },
+          onStatus: (status) => {
+            if (!isCurrent() || !canAct(id)) return;
+            const normalized = String(status || "").toUpperCase();
+            if (normalized === "SUBSCRIBED") {
+              if (needsReconciliation) {
+                needsReconciliation = false;
+                void fetchMessages(id, { force: true });
+              }
+            } else if (normalized === "CHANNEL_ERROR" || normalized === "TIMED_OUT" || normalized === "CLOSED") {
+              needsReconciliation = true;
+            }
+          },
+        },
+      );
+    });
 
     return () => unsubscribe.forEach((stop) => stop());
   }, [data.mode, openChatIds, canAct, eventGate, scopeVersion]);
