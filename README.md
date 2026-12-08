@@ -20,9 +20,6 @@ O produto está em operação e utiliza Supabase como fonte de verdade dos dados
 - Envio e recebimento de mensagens de texto.
 - Envio, recebimento e visualização de imagens, áudios, vídeos e documentos compatíveis.
 - Encaminhamento de mensagens dentro do escopo autorizado da organização.
-- Resposta direta a uma mensagem com citação visual no compositor e no histórico. No desktop, responder/encaminhar são ações contextuais por hover/foco; no mobile há botões acessíveis por toque.
-- A citação enviada ao WhatsApp utiliza o identificador externo real da mensagem original, nunca o UUID interno do banco. Quando metadados históricos não existem, o sistema mantém a relação interna sem inventar uma citação WhatsApp.
-- Exclusão local de mensagens no painel, com confirmação e aviso explícito: a mensagem continua existindo no WhatsApp. O registro é preservado para auditoria e as mídias não são apagadas automaticamente.
 - Indicadores de envio e entrega com reconciliação de estados e recuperação de operações incertas.
 - Armazenamento privado de mídia no Supabase Storage.
 - Respostas rápidas pelo atalho `/` no compositor; inserir uma resposta rápida não envia a mensagem automaticamente.
@@ -67,10 +64,12 @@ A integração utiliza Baileys, uma biblioteca não oficial. O uso depende de au
 
 ## Roadmap
 
-As funcionalidades abaixo ainda não estão disponíveis e não devem ser consideradas parte da versão atual:
+As funcionalidades abaixo ainda não estão disponíveis em produção e não devem ser consideradas parte da versão atual:
 
-- **Ações mobile inspiradas no WhatsApp** — [Issue #148](https://github.com/deividjmoura/Customer-Conversations/issues/148): selecionar mensagens para encaminhar e responder com gesto de arrastar lateralmente. Até essa melhoria, os botões acessíveis por toque continuam disponíveis.
-- **Excluir para todos pelo WhatsApp:** não é suportado pela integração Baileys 7.0.0 utilizada; a exclusão implementada nesta versão é somente local no painel.
+- **Responder diretamente a uma mensagem com citação visual** — [Issue #144](https://github.com/deividjmoura/Customer-Conversations/issues/144), implementação na PR #147. Aguarda integração e aplicação aprovada da migration 0048.
+- **Excluir mensagens localmente pelo painel** — [Issue #145](https://github.com/deividjmoura/Customer-Conversations/issues/145), implementação na PR #147. Aguarda integração e aplicação aprovada da migration 0049; a mensagem continua existindo no WhatsApp.
+- **Ações mobile inspiradas no WhatsApp** — [Issue #148](https://github.com/deividjmoura/Customer-Conversations/issues/148): selecionar mensagens para encaminhar e responder com gesto de arrastar lateralmente. Até essa melhoria, os botões acessíveis por toque da implementação inicial continuam sendo a alternativa.
+- **Excluir para todos pelo WhatsApp:** não é suportado pela integração Baileys atual; a exclusão local não revoga a mensagem no WhatsApp.
 
 Novas propostas devem ser acompanhadas por issues e só passam para a lista de funcionalidades disponíveis depois de implementadas, testadas e integradas.
 
