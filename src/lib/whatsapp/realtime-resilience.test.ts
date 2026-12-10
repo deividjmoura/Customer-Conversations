@@ -14,6 +14,7 @@ describe("createRealtimeResilienceTracker", () => {
     expect(r1.shouldRehydrate).toBe(false);
     expect(r2.shouldRehydrate).toBe(false);
     expect(tracker.getHealth()).toBe("subscribed");
+    expect(HEALTHY_SAFETY_SWEEP_MS).toBe(30_000);
     expect(tracker.fallbackPollIntervalMs()).toBe(HEALTHY_SAFETY_SWEEP_MS);
   });
 
