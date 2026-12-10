@@ -2,7 +2,9 @@ export type RealtimeChannelKey = "conversations" | "connections";
 export type RealtimeHealthState = "connecting" | "subscribed" | "degraded";
 
 export const DEGRADED_FALLBACK_POLL_MS = 20_000;
-export const HEALTHY_SAFETY_SWEEP_MS = 180_000;
+// Catch silent Realtime gaps quickly even when Supabase still reports SUBSCRIBED.
+// This is a lightweight safety net; realtime remains the primary delivery path.
+export const HEALTHY_SAFETY_SWEEP_MS = 30_000;
 export const HIDDEN_GAP_THRESHOLD_MS = 15_000;
 export const MIN_REHYDRATE_INTERVAL_MS = 3_000;
 
